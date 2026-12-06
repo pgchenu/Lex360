@@ -25,3 +25,7 @@ token.env
 
 # OS
 .DS_Store
+
+# Résultats d'expériences
+scripts/results/
+*.headers

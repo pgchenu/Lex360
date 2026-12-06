@@ -4,7 +4,9 @@ build-backend = "hatchling.build"
 
 [project]
 name = "lex360"
-version = "0.2.0"
+version = "0.3.0"
+license = "MIT"
+license-files = ["LICENSE"]
 description = "Client Python pour l'API privée de Lexis 360 Intelligence"
 requires-python = ">=3.11"
 dependencies = [
@@ -19,7 +21,12 @@ dependencies = [
 dev = [
     "pytest>=8.0",
     "pytest-asyncio>=0.23",
-    "mcp>=1.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.23",
 ]
 
 [project.scripts]

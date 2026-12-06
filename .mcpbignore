@@ -17,6 +17,7 @@ token.env
 # Projet — non nécessaire au runtime
 tests/
 scripts/
+.github/
 docs/
 screenshots/
 CLAUDE.md
@@ -29,5 +30,4 @@ bookmarklet.txt
 # OS / outils
 .DS_Store
 .git/
-uv.lock
 *.mcpb

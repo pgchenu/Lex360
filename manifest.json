@@ -5,6 +5,7 @@
   "version": "0.3.0",
   "description": "Doctrine juridique française, jurisprudence enrichie et navigation inter-documents via Lexis 360 Intelligence.",
   "icon": "logo.png",
+  "license": "MIT",
   "author": {
     "name": "Pierre-Gilles Chenu"
   },

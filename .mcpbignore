@@ -18,18 +18,11 @@ token.env
 tests/
 scripts/
 docs/
-web/
 screenshots/
 CLAUDE.md
 .claude/
 bookmarklet.txt
 
-# Remote MCP gateway — déploiement Docker, hors bundle Claude Desktop
-gateway/
-Dockerfile
-compose.yml
-Caddyfile
-.dockerignore
 .env
 .env.*
 

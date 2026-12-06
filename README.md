@@ -102,19 +102,6 @@ Le `${LEX_TOKEN}` est résolu depuis l'environnement du processus client. Si vot
 
 ---
 
-## Interface web
-
-Application Flask avec recherche, lecture de documents, export PDF/DOCX et navigation (liens, frise chronologique, arborescence des codes).
-
-![Recherche avec filtres](screenshots/screenshot1.png)
-![Consultation de document](screenshots/screenshot2.png)
-
-```bash
-pip install -e ".[web]"
-python web/app.py
-# → http://localhost:5000
-```
-
 ## Installation (développement)
 
 ```bash

@@ -430,8 +430,8 @@ def _format_timeline(timeline: dict) -> str:
             date_str = ""
             if entry.date:
                 date_str = "/".join(str(d) for d in reversed(entry.date))
-            juridiction = entry.classeJuridiction or ""
-            solution = entry.solutionLabel or ""
+            juridiction = entry.classe_juridiction or ""
+            solution = entry.solution_label or ""
             numeros = ", ".join(entry.numeros) if entry.numeros else ""
 
             line = f"- **{date_str}** — {juridiction}"
@@ -441,7 +441,7 @@ def _format_timeline(timeline: dict) -> str:
                 line += f" (n° {numeros})"
             if entry.title:
                 line += f"\n  {entry.title}"
-            line += f"\n  `{entry.docId}`"
+            line += f"\n  `{entry.doc_id}`"
             parts.append(line)
 
     return "\n".join(parts)

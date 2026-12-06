@@ -110,7 +110,7 @@ Champs communs de ciblage (tous optionnels, aucun obligatoire individuellement) 
 
 ## Utilisation avec Claude Code et autres clients MCP
 
-Le bundle `.mcpb` lance le serveur avec `uv run --directory ${__dirname} lex360-mcp` en passant `LEX_TOKEN` (voir `manifest.json`). Pour un autre client, clonez le dépôt et définissez `LEX_TOKEN` dans l'environnement. La configuration ci-dessous ne contient pas le token.
+Le bundle `.mcpb` lance le serveur avec `uv run --directory ${__dirname} lex360-mcp` en passant `LEX_TOKEN` (voir `manifest.json`). Dans Claude Desktop, c'est le runtime `uv` fourni par l'application elle-même qui lance le serveur : les utilisateurs n'ont rien à installer (vérifié avec uv 0.9.7). `uv` n'est à installer que pour le développement et pour les autres clients. Pour un autre client, clonez le dépôt et définissez `LEX_TOKEN` dans l'environnement. La configuration ci-dessous ne contient pas le token.
 
 **Claude Code** :
 

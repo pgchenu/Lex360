@@ -33,25 +33,18 @@ Exemples de questions :
 
 - Un **abonnement actif à Lexis 360 Intelligence** (accès personnel ou via votre cabinet, université, etc.).
 - [Claude Desktop](https://claude.ai/download) (Windows ou macOS).
-- **`uv`**, un petit outil gratuit dont l'extension a besoin pour se lancer (il installe automatiquement Python et les composants nécessaires) :
-  - **Windows** : dans PowerShell, `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`
-  - **macOS** : dans le Terminal, `curl -LsSf https://astral.sh/uv/install.sh | sh` (ou `brew install uv`)
-  - Puis **quittez et relancez Claude Desktop**. Autres méthodes : [documentation de uv](https://docs.astral.sh/uv/getting-started/installation/).
+
+Rien d'autre à installer : Claude Desktop embarque tout ce qu'il faut pour lancer l'extension.
 
 ## Installation
 
 Le guide pas à pas, avec toutes les explications, est dans [INSTALL.md](INSTALL.md). En résumé :
 
-1. **Télécharger** le fichier `lex360-<version>.mcpb` de la [dernière version publiée](https://github.com/pgchenu/Lex360/releases/latest).
-2. **Installer** : dans Claude Desktop, ouvrez **Paramètres > Extensions** et glissez le fichier dans la zone de dépôt (ou double-cliquez dessus), puis cliquez **Installer**.
-
-   ![Page Extensions de Claude Desktop](screenshots/screenshot3.png)
-
+1. **Télécharger** le fichier `lex360-<version>.mcpb` (par exemple `lex360-0.4.0.mcpb`) dans les « Assets » de la [dernière version publiée](https://github.com/pgchenu/Lex360/releases/latest).
+2. **Installer** : dans Claude Desktop, ouvrez **Paramètres > Application de bureau > Extensions**, cliquez **« Gérer »**, puis **glissez le fichier `.mcpb` sur cette page** (ou : « Paramètres avancés » > « Install Extension… », qui ouvre un sélecteur de fichier). Cliquez **Installer**. Attention, ne le déposez ni dans la conversation, ni dans « Plug-ins », et ne double-cliquez pas dessus dans l'Explorateur : cela ne marche pas (voir [INSTALL.md](INSTALL.md#étape-3--installer-lextension)).
 3. **Installer le bookmarklet** : créez un favori « Lex360 token » dans votre navigateur et collez comme adresse le contenu du fichier [`bookmarklet.txt`](bookmarklet.txt) (code complet dans [INSTALL.md](INSTALL.md#étape-4--récupérer-le-token-lexis-360)).
 4. **Copier le token** : connectez-vous à [lexis360intelligence.fr](https://www.lexis360intelligence.fr/), puis cliquez sur le favori. Le token (jeton de connexion, valable 24 h) est copié dans le presse-papiers.
-5. **Le coller dans l'extension** : Claude Desktop vous demande le token à l'installation. Collez-le et cliquez **Enregistrer**. L'extension doit apparaître **Activée**.
-
-   ![Extension activée](screenshots/screenshot6.png)
+5. **Le coller dans l'extension** : Claude Desktop vous demande le token à l'installation. Collez-le et cliquez **Enregistrer**. L'extension apparaît ensuite dans la page **Plug-ins** (c'est aussi là qu'on la désinstalle) ; vérifiez qu'elle est **activée**.
 
 Dans la conversation, vérifiez que Lex360 est coché parmi les outils, puis posez votre question. Si Claude n'utilise pas Lexis 360 de lui-même, demandez-le : « en t'aidant de Lexis 360... ».
 
@@ -60,16 +53,19 @@ Dans la conversation, vérifiez que Lex360 est coché parmi les outils, puis pos
 Le token expire après **24 heures** : chaque jour (ou après une reconnexion à Lexis 360), il faut en copier un nouveau. L'extension indique si le token est absent, mal formé, expiré ou refusé.
 
 1. Connectez-vous à Lexis 360 et cliquez sur le bookmarklet pour copier un nouveau token.
-2. Dans **Paramètres > Extensions**, cliquez **Configurer** à côté de Lexis 360 Intelligence.
-
-   ![Bouton Configurer](screenshots/screenshot7.png)
-
+2. Dans **Paramètres > Application de bureau > Extensions**, ouvrez les réglages de Lexis 360 Intelligence (bouton **Configurer** ou équivalent).
 3. Collez le nouveau token et cliquez **Enregistrer**. Au besoin, ouvrez une nouvelle conversation.
 
 ## Dépannage
 
-**L'extension ne démarre pas / « uv introuvable » / « spawn uv ENOENT ».**
-`uv` n'est pas installé ou Claude Desktop ne le voit pas. Installez-le (voir [Prérequis](#prérequis)), puis **quittez complètement Claude Desktop** (pas seulement fermer la fenêtre : « Quitter » depuis le menu ou la barre des tâches) et relancez-le. Vérifiez dans un terminal que `uv --version` répond.
+**Je ne trouve pas « Extensions » dans les paramètres.**
+Les extensions nécessitent Claude Desktop (Windows ou macOS), pas la version web. Dans une organisation Team ou Enterprise, les administrateurs peuvent désactiver les extensions : la rubrique « Extensions » n'apparaît alors pas, il faut les contacter.
+
+**Le fichier `.mcpb` n'est pas installé (il est refusé, joint à la conversation, ou Windows demande avec quelle application l'ouvrir).**
+Seule la page **Application de bureau > Extensions** l'accepte. « Plug-ins > Importer un plug-in » le refuse (« Seuls les fichiers .zip, .plugin, .skill et .md sont acceptés »), le déposer dans la conversation ne fait que le joindre au message, et le double-clic dans l'Explorateur Windows ne fonctionne plus.
+
+**L'extension ne démarre pas.**
+**Quittez complètement Claude Desktop** (pas seulement fermer la fenêtre : « Quitter » depuis le menu ou la barre des tâches) et relancez-le. Aucune installation de `uv` ou de Python n'est nécessaire. Si le problème persiste, ouvrez une [issue](https://github.com/pgchenu/Lex360/issues) en joignant le message d'erreur.
 
 **Les outils renvoient une erreur de token.**
 Le message précise la cause : token absent, mal formé (copie incomplète, texte en trop), expiré (la date d'expiration est indiquée) ou refusé par Lexis 360. Dans la plupart des cas, il suffit de [renouveler le jeton](#renouveler-le-jeton). Vérifiez que vous collez le token en entier, sans autre texte.
@@ -78,7 +74,7 @@ Le message précise la cause : token absent, mal formé (copie incomplète, text
 Vous n'êtes pas connecté à Lexis 360 dans cet onglet : connectez-vous (portail, SSO ou ENT compris), attendez que la page s'affiche, puis cliquez à nouveau. Si le navigateur refuse la copie automatique, le token s'affiche dans une fenêtre : copiez-le à la main.
 
 **Claude n'utilise pas Lexis 360.**
-Vérifiez que l'extension est **Activée** et que Lex360 est coché dans les outils de la conversation. Vous pouvez aussi demander explicitement : « utilise Lexis 360 ».
+Vérifiez que l'extension est activée (page **Plug-ins**) et que Lex360 est coché dans les outils de la conversation. Vous pouvez aussi demander explicitement : « utilise Lexis 360 ».
 
 **Ça marchait hier et plus aujourd'hui.**
 Le token a probablement expiré (24 h). Sinon, Lexis 360 a pu modifier son service (voir l'[avertissement](#avertissement)) : consultez les [releases](https://github.com/pgchenu/Lex360/releases) pour une mise à jour, ou ouvrez une [issue](https://github.com/pgchenu/Lex360/issues).

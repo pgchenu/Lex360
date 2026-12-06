@@ -7,8 +7,12 @@ import sys
 
 import click
 
-from lex360.auth import TokenManager, decode_jwt_payload, is_token_expired
+from lex360.auth import (
+    TokenManager, _strip_token, decode_jwt_payload, is_placeholder, is_token_expired,
+    is_well_formed,
+)
 from lex360.client import Lex360Client
+from lex360.exceptions import Lex360Error, redact
 from lex360.search import detect_number_type
 
 
@@ -24,7 +28,18 @@ def _json(data) -> None:
     click.echo(json.dumps(data, indent=2, ensure_ascii=False, default=str))
 
 
-@click.group()
+class _FriendlyGroup(click.Group):
+    """Affiche les erreurs Lexis 360 en français, sans traceback."""
+
+    def invoke(self, ctx):
+        try:
+            return super().invoke(ctx)
+        except Lex360Error as e:
+            click.echo(f"Erreur : {redact(e, 1500)}", err=True)
+            sys.exit(1)
+
+
+@click.group(cls=_FriendlyGroup)
 def main():
     """Client CLI pour l'API Lexis 360 Intelligence."""
 
@@ -42,8 +57,16 @@ def login(token):
         click.echo("Collez votre access_token (depuis le localStorage du navigateur) :")
         token = click.get_text_stream("stdin").readline().strip()
 
-    if not token:
+    token = _strip_token(token or "")
+    if not token or is_placeholder(token):
         click.echo("Erreur : token vide.", err=True)
+        sys.exit(1)
+    if not is_well_formed(token):
+        click.echo(
+            "Erreur : le texte collé n'est pas un jeton valide (attendu : trois blocs "
+            "séparés par des points, commençant par « eyJ »). Rien n'a été sauvegardé.",
+            err=True,
+        )
         sys.exit(1)
 
     try:
@@ -53,7 +76,7 @@ def login(token):
         if is_token_expired(token):
             click.echo("Attention : ce token est déjà expiré.", err=True)
     except Exception as e:
-        click.echo(f"Attention : impossible de décoder le JWT ({e})", err=True)
+        click.echo(f"Attention : impossible de décoder le JWT ({type(e).__name__})", err=True)
 
     tm.save(token)
     click.echo(f"Token sauvegardé dans {tm._token_path}")

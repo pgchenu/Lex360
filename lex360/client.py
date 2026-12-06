@@ -59,10 +59,20 @@ class Lex360Client:
 
     def start(self) -> None:
         """Démarre le transport et charge le token."""
-        token = self.auth.access_token
+        token = self.auth.validated_token()
         self.transport.start(token)
         self._started = True
         logger.info("Client Lex360 démarré.")
+
+    def refresh_token(self) -> str:
+        """Relit le jeton (env / fichier), le valide et le transmet au transport.
+
+        Lève une AuthError explicite (absent, mal formé, expiré).
+        """
+        self.auth.refresh()
+        token = self.auth.validated_token()
+        self.transport.update_token(token)
+        return token
 
     def close(self) -> None:
         """Ferme la session."""

@@ -13,7 +13,7 @@ from datetime import datetime
 from mcp.server.fastmcp import FastMCP
 
 from lex360.client import Lex360Client
-from lex360.exceptions import AuthError, Lex360Error, NotFoundError
+from lex360.exceptions import AuthError, Lex360Error, NotFoundError, redact
 
 logger = logging.getLogger(__name__)
 
@@ -38,15 +38,18 @@ _client: Lex360Client | None = None
 
 
 def _get_client() -> Lex360Client:
-    """Retourne un client Lex360 prêt à l'emploi (singleton lazy)."""
+    """Retourne un client Lex360 prêt à l'emploi (singleton lazy).
+
+    À chaque appel, le jeton est relu (variable d'environnement / token.json)
+    puis validé localement : un jeton remplacé est pris en compte sans
+    redémarrage, et un jeton expiré donne un message explicite avant toute requête.
+    """
     global _client
     if _client is None or not _client._started:
         _client = Lex360Client()
-        _client.start()
-    if _client.auth.is_expired:
-        _client.close()
-        _client = Lex360Client()
-        _client.start()
+        _client.start()  # lève une AuthError explicite si le jeton est inutilisable
+        return _client
+    _client.refresh_token()
     return _client
 
 
@@ -303,14 +306,11 @@ def _guide_impl(contexte_juridique: str = "") -> str:
 
 
 def _handle_error(e: Exception) -> str:
-    """Transforme une exception en message lisible."""
-    if isinstance(e, NotFoundError):
-        return "❌ Document non trouvé. Vérifiez le doc_id."
-    if isinstance(e, AuthError):
-        return "❌ Token expiré ou invalide. Mettez à jour LEX_TOKEN."
+    """Transforme une exception en message lisible (français, sans jeton)."""
     if isinstance(e, Lex360Error):
-        return f"❌ Erreur Lexis 360 : {e}"
-    return f"❌ Erreur inattendue : {e}"
+        # Les exceptions Lex360 portent déjà un message utilisateur complet.
+        return f"❌ {redact(e, 1500)}"
+    return f"❌ Erreur inattendue ({type(e).__name__}) : {redact(e)}"
 
 
 # ──────────────────────────────────────────────

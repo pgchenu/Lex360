@@ -270,7 +270,7 @@ Stratégie retenue : délai court par tentative, puis nouvelle tentative immédi
 | légère (métadonnées, utilisateur, frise, ToC JP, code) | 1,5 | 8 |
 | recherche | 2,5 | 10 |
 | ToC générée, encyclopédies | 3 | 10 |
-| liens | 4,5 (le 500 api-graph arrive après ~2,7 s) | 12 |
+| liens | 4,5 (le 500 api-graph arrive après ~2,0 s côté serveur) | 12 |
 | contenu SSE (`records`) | 2 s sans octet, puis la lecture continue | 25 |
 | export PDF/DOCX | 3 s sans octet (2 tentatives au plus) | 60 |
 
@@ -286,6 +286,28 @@ Variables d’environnement :
 - `LEX360_MAX_ATTEMPTS` (défaut `3`, bornes 1 à 6) : nombre maximal de tentatives par appel (l’export reste limité à 2, les liens à 2).
 
 L’empreinte imitée est épinglée dans `IMPERSONATE = "chrome152"` (`lex360/transport_curl.py`) : l’alias `chrome` de curl_cffi change de cible à chaque version. À ne modifier qu’après un test avec jeton.
+
+### Articles très cités : le graphe de citations de Lexis
+
+`GET /api/navigation/links/{id}` (« Autre(s) version(s) », « Visé par la décision »…) échoue sur les articles les plus cités : HTTP 500, corps `Client 'http://api-graph:8080': Gateway Timeout`, en-tête `x-envoy-decorator-operation: api-link…`. Étude du 6 décembre 2026 (dimanche, 11 h 45-12 h 51, 337 requêtes séquentielles, les trois adresses d’entrée de Lexis) :
+
+| Décisions citant l’article (version en vigueur) | Exemples | Comportement de `/links` |
+|---|---|---|
+| ≥ 1,4 million | CPC 700 (2,3 M), CPC 450 (1,46 M) | échec systématique (CPC 700 : 33 appels sur 33, toutes variantes de requête) |
+| ~170 000 à ~600 000 | CPC 514, 696, 699, 455 | échec au premier appel « à froid », puis succès quelques secondes à une minute plus tard, et rapide pendant plus d’une heure |
+| ≤ ~110 000 | C. civ. 1240, 1103 ; C. trav. L. 1235-3… | pas d’échec observé |
+| exception | C. com. L. 442-1 (1 641 décisions) | échec à froid, puis succès |
+
+- **Délai fixe** : 42 des 45 échecs surviennent entre 2 000 et 2 015 ms de temps amont (`x-envoy-upstream-service-time`). C’est une limite de 2 s posée sur l’appel `api-link` → `api-graph`, pas une lenteur variable.
+- **Rien d’autre n’est lent** pour ces articles : métadonnées 8 ms, texte (`records`) 65 ms, recherche filtrée sur l’article 150-170 ms.
+- **Hypothèse « article martelé par un traitement interne » (clé chaude) : non retenue** sur la période observée. Elle prédirait des temps variables et des succès occasionnels ; on observe un échec constant à 2,01 s, et le CPC 450, jamais sollicité auparavant, se comporte exactement comme le CPC 700. Une seule heure un dimanche a été couverte : un effet nocturne ou de semaine n’est pas exclu.
+- **Lecture technique (déduction, non confirmée par LexisNexis)** :
+  - *Supernœud* : dans une base orientée graphe, un article cité 2,3 millions de fois est un sommet de très haut degré. La requête « citations entrantes, puis filtrage sur un type de lien » doit parcourir toutes les arêtes avant de filtrer, faute d’index sur les propriétés des arêtes : le coût est proportionnel au degré du sommet. LexisNexis utilise Amazon Neptune pour le graphe Shepard’s aux États-Unis ; rien de public ne confirme le moteur utilisé pour Lexis 360.
+  - *Délai qui n’annule pas le travail* : quand `api-link` abandonne au bout de 2 s, `api-graph` continue le calcul et met le résultat en cache. D’où le succès au deuxième appel pour les articles moyens.
+  - *Au-delà d’un seuil* (quelque part entre 600 000 et 1,4 million), le calcul n’aboutit jamais (limite de temps ou de mémoire côté graphe, ou résultat trop gros pour le cache) : rien n’est mis en cache et chaque appel échoue.
+- **Conséquences pour Lex360** : `jurisprudence_citant` passe par la recherche filtrée (`legiFiltre`), jamais par `/links` ; l’historique des versions est reconstitué d’abord par les identifiants Légifrance voisins, `/links` en dernier recours ; un échec du graphe est signalé par `GraphTimeoutError`.
+
+Le script de mesure n’est pas versionné ; une mesure de nuit (une requête toutes les 10 minutes pendant 8 h) permettrait de confirmer l’absence d’effet horaire.
 
 ## Politique de dépendances
 

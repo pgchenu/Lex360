@@ -92,6 +92,9 @@ def technical_details(e: BaseException) -> str:
             lines.append("En-têtes : " + ", ".join(f"{k}: {v}" for k, v in c["headers"].items()))
         if c.get("curl_code") is not None or c.get("network_error"):
             lines.append(f"Erreur réseau : curl {c.get('curl_code', '?')} — {c.get('network_error', '')}")
+        if c.get("attempts"):
+            lines.append("Tentatives :")
+            lines.extend(f"  {a}" for a in c["attempts"])
         if body:
             b = str(body)
             if len(b) > BODY_LIMIT:
@@ -169,3 +172,42 @@ class RateLimitError(APIError):
 
 class ServerError(APIError):
     """Erreur côté serveur Lexis 360 (5xx)."""
+
+
+class GraphTimeoutError(ServerError):
+    """Le service de liens (api-graph) de Lexis expire : déterministe, inutile de réessayer."""
+
+    def __init__(self, message: str | None = None, status_code: int | None = 500, body: str | None = None):
+        super().__init__(
+            message
+            or "Lexis 360 ne parvient pas à calculer les liens de ce document (délai dépassé "
+            "côté serveur, HTTP 500 « Gateway Timeout »). Le document est probablement très "
+            "cité : ce n'est pas une panne passagère, inutile de réessayer.",
+            status_code=status_code, body=body,
+        )
+
+
+class LexisHangError(NetworkError):
+    """Lexis 360 a ignoré la requête (0 octet reçu) à chaque tentative."""
+
+    def __init__(self, attempts: int, elapsed: float):
+        self.attempts = attempts
+        self.elapsed = elapsed
+        n = f"{attempts} tentative" + ("s" if attempts > 1 else "")
+        secs = f"{elapsed:.1f}".replace(".", ",")
+        super().__init__(
+            "Lexis 360 n'a pas répondu (le serveur de Lexis a ignoré la requête, problème "
+            f"connu de leur côté, qui touche aussi leur site web) ; {n} en {secs} s. "
+            "Réessayez dans quelques secondes."
+        )
+
+
+class FingerprintBlockedError(TransportError):
+    """Lexis a bloqué le client (403 HTML : empreinte TLS/navigateur non reconnue)."""
+
+    def __init__(self, message: str | None = None):
+        super().__init__(
+            message
+            or "Lexis 360 a bloqué le client (empreinte navigateur non reconnue) ; ce n'est "
+            "pas votre jeton. Mettez à jour Lex360."
+        )

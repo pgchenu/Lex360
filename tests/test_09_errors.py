@@ -167,3 +167,91 @@ class TestHandleError:
         monkeypatch.setattr(mcp_server, "_client", None)
         with pytest.raises(ExpiredTokenError):
             mcp_server._get_client()
+
+
+class _Resp:
+    def __init__(self, status, text, headers=None):
+        self.status_code, self.text, self.headers = status, text, headers or {}
+
+
+def _transport(resp=None, exc=None):
+    class S:
+        def get(self, *a, **k):
+            if exc:
+                raise exc
+            return resp
+    t = CurlCffiTransport()
+    t._session, t._token = S(), "x"
+    return t
+
+
+class TestTechnicalDetails:
+    def _err(self, status, body, headers):
+        t = _transport(_Resp(status, body, headers))
+        with pytest.raises(Exception) as ei:
+            t.get("/api/document/metadata/DOC_1", {"secret": "abc"})
+        return ei.value
+
+    @pytest.mark.parametrize("status,exc", [(401, TokenRejectedError), (429, RateLimitError), (500, ServerError)])
+    def test_details_block(self, status, exc):
+        tok = make_jwt(1)
+        e = self._err(status, f'{{"error":"boom","token":"{tok}"}}', {
+            "x-request-id": "req-123", "retry-after": "30", "x-envoy-upstream-service-time": "12",
+            "set-cookie": "sid=SECRETCOOKIE", "authorization": "Bearer zzz", "content-type": "x"})
+        out = mcp_server._handle_error(e)
+        assert out.startswith("❌ ")
+        assert "\n\nDétails techniques :\n```\n" in out and out.endswith("\n```")
+        assert "GET /api/document/metadata/DOC_1" in out
+        assert f"Statut HTTP : {status}" in out
+        assert "x-request-id: req-123" in out and "retry-after: 30" in out
+        assert "x-envoy-upstream-service-time: 12" in out
+        assert "boom" in out
+        assert "secret=abc" not in out and "?" not in out.split("Requête")[1].split("\n")[0]
+        for leak in (tok, "SECRETCOOKIE", "Bearer zzz", "content-type"):
+            assert leak not in out
+
+    def test_header_token_masked_in_body_and_header(self):
+        tok = make_jwt(1)
+        e = self._err(500, f"echo {tok}", {"x-request-id": tok})
+        out = mcp_server._handle_error(e)
+        assert tok not in out and "[masqué]" in out
+
+    def test_body_truncated(self):
+        e = self._err(500, "é" * 5000, {})
+        out = mcp_server._handle_error(e)
+        assert "é" * 800 in out and "é" * 801 not in out
+
+    def test_network_error_details(self):
+        class CurlErr(OSError):
+            code = 6
+        t = _transport(exc=CurlErr("Could not resolve host: x"))
+        with pytest.raises(NetworkError) as ei:
+            t.get("/api/x")
+        out = mcp_server._handle_error(ei.value)
+        assert "curl 6" in out and "resolve host" in out and "GET /api/x" in out
+
+    def test_unexpected_exception(self):
+        try:
+            {}["k"]
+        except KeyError as e:
+            out = mcp_server._handle_error(e)
+        assert "Détails techniques" in out and "KeyError" in out
+        assert "test_09_errors.py:" in out
+
+    def test_no_details_for_missing_token(self):
+        out = mcp_server._handle_error(MissingTokenError("a manque"))
+        assert out == "❌ a manque"
+
+    def test_debug_traceback_to_stderr(self, monkeypatch, capsys):
+        monkeypatch.setenv("LEX360_DEBUG", "1")
+        try:
+            raise ValueError("kaboom")
+        except ValueError as e:
+            mcp_server._handle_error(e)
+        assert "Traceback" in capsys.readouterr().err
+        monkeypatch.delenv("LEX360_DEBUG")
+        try:
+            raise ValueError("kaboom")
+        except ValueError as e:
+            mcp_server._handle_error(e)
+        assert capsys.readouterr().err == ""

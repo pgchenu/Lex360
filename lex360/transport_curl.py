@@ -19,6 +19,8 @@ from lex360.exceptions import (
     TokenRejectedError,
     TransportError,
     redact,
+    safe_path,
+    useful_headers,
 )
 from lex360.transport import BASE_URL, build_url
 
@@ -31,7 +33,24 @@ def _doc_id_from_url(url: str) -> str:
 
 
 def check_status(result: dict, url: str) -> None:
-    """Vérifie le code HTTP et lève l'exception française appropriée."""
+    """Vérifie le code HTTP et lève l'exception française appropriée.
+
+    `result` peut contenir "method", "headers" et "body" : ils alimentent les
+    détails techniques de l'exception.
+    """
+    try:
+        _check_status(result, url)
+    except Lex360Error as e:
+        raise e.with_context(
+            method=result.get("method"),
+            path=safe_path(url),
+            status=result.get("status"),
+            headers=useful_headers(result.get("headers") or {}),
+            body=result.get("body"),
+        )
+
+
+def _check_status(result: dict, url: str) -> None:
     status = result["status"]
     if status in (401, 403):
         raise TokenRejectedError(
@@ -79,8 +98,12 @@ def handle_json_response(result: dict, url: str) -> dict[str, Any] | list:
         return json.loads(result["body"])
     except json.JSONDecodeError as e:
         raise APIError(
-            f"Lexis 360 a renvoyé une réponse inattendue (non-JSON) pour {url}.",
+            f"Lexis 360 a renvoyé une réponse inattendue (non-JSON) pour {safe_path(url)}.",
+            status_code=result["status"],
             body=result["body"][:500],
+        ).with_context(
+            method=result.get("method"), path=safe_path(url), status=result["status"],
+            headers=useful_headers(result.get("headers") or {}),
         ) from e
 
 
@@ -125,14 +148,25 @@ class CurlCffiTransport:
         except Lex360Error:
             raise
         except Exception as e:  # curl_cffi (OSError/CurlError), TLS, timeout, DNS...
-            detail = re.sub(r"\s*See https?://\S+", "", str(e))
+            detail = re.sub(r"\s*See https?://\S+( first for more details\.?)?", "", str(e))
             reason = f"{type(e).__name__} : {redact(detail, 150)}"
             logger.warning("Erreur réseau sur %s %s : %s", method.upper(), url, reason)
             raise NetworkError(
                 "Impossible de joindre Lexis 360 (réseau, VPN/proxy, certificat TLS "
                 f"ou délai dépassé) : {reason}. Vérifiez votre connexion Internet "
                 "puis réessayez."
+            ).with_context(
+                method=method.upper(), path=safe_path(url),
+                curl_code=getattr(e, "code", None),
+                network_error=f"{type(e).__name__}: {detail}",
             ) from e
+
+    @staticmethod
+    def _result(method: str, url: str, resp) -> dict:
+        return {
+            "status": resp.status_code, "body": resp.text, "method": method,
+            "headers": getattr(resp, "headers", None),
+        }
 
     def _headers(self, content_type: str | None = "application/json") -> dict[str, str]:
         """Construit les headers avec le token Bearer."""
@@ -148,7 +182,7 @@ class CurlCffiTransport:
         logger.debug("GET %s", url)
 
         resp = self._request("get", url, headers=self._headers())
-        result = {"status": resp.status_code, "body": resp.text}
+        result = self._result("GET", url, resp)
         return handle_json_response(result, url)
 
     def post(self, path: str, body: dict[str, Any] | list | None = None) -> dict[str, Any] | list:
@@ -162,7 +196,7 @@ class CurlCffiTransport:
             headers=self._headers(),
             data=json.dumps(body) if body is not None else None,
         )
-        result = {"status": resp.status_code, "body": resp.text}
+        result = self._result("POST", url, resp)
         return handle_json_response(result, url)
 
     def get_text(self, path: str) -> str:
@@ -172,7 +206,7 @@ class CurlCffiTransport:
         logger.debug("GET (text) %s", url)
 
         resp = self._request("get", url, headers=self._headers(content_type=None))
-        result = {"status": resp.status_code, "body": resp.text}
+        result = self._result("GET", url, resp)
         check_status(result, url)
         return resp.text
 
@@ -187,7 +221,7 @@ class CurlCffiTransport:
             headers=self._headers(),
             data=json.dumps(body) if body is not None else None,
         )
-        result = {"status": resp.status_code, "body": resp.text}
+        result = self._result("POST", url, resp)
         check_status(result, url)
         return resp.content
 

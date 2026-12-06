@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 
 import click
@@ -12,7 +13,9 @@ from lex360.auth import (
     is_well_formed,
 )
 from lex360.client import Lex360Client
-from lex360.exceptions import Lex360Error, redact
+from lex360.exceptions import (
+    Lex360Error, debug_enabled, full_traceback, redact, technical_details,
+)
 from lex360.search import detect_number_type
 
 
@@ -36,10 +39,22 @@ class _FriendlyGroup(click.Group):
             return super().invoke(ctx)
         except Lex360Error as e:
             click.echo(f"Erreur : {redact(e, 1500)}", err=True)
+            if debug_enabled():
+                details = technical_details(e)
+                if details:
+                    click.echo(f"\nDétails techniques :\n{details}", err=True)
+                click.echo(f"\n{full_traceback(e)}", err=True)
             sys.exit(1)
 
 
+def _set_debug(ctx, param, value):
+    if value:
+        os.environ["LEX360_DEBUG"] = "1"
+
+
 @click.group(cls=_FriendlyGroup)
+@click.option("--debug", is_flag=True, expose_value=False, is_eager=True, callback=_set_debug,
+              help="Affiche les détails techniques des erreurs (équivaut à LEX360_DEBUG=1)")
 def main():
     """Client CLI pour l'API Lexis 360 Intelligence."""
 

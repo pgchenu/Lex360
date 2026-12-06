@@ -202,6 +202,18 @@ Les tests d'intégration appellent le vrai service et nécessitent un token vali
 
 L'intégration continue est définie dans `.github/workflows/tests.yml`.
 
+## Débogage des erreurs
+
+Les outils MCP renvoient le message français, suivi d'un bloc « Détails techniques » (méthode et chemin, statut HTTP, en-têtes utiles comme `x-request-id` ou `retry-after`, corps de réponse tronqué à 800 caractères, code curl pour les erreurs réseau, ou type d'exception et dernière ligne de la pile pour les erreurs inattendues). Tout passe par `redact()` : aucun jeton, cookie ni en-tête `Authorization`.
+
+Avec la variable d'environnement `LEX360_DEBUG=1`, la pile d'appels complète (redactée) est écrite sur stderr, donc dans le journal MCP de Claude Desktop. En ligne de commande, `lex360 --debug <commande>` (ou `LEX360_DEBUG=1`) affiche aussi les détails et la pile.
+
+## Politique de dépendances
+
+`uv.lock` est versionné : les installations sont reproductibles. Les mises à jour arrivent via Dependabot (`.github/dependabot.yml`) : une PR groupée (mineures et correctifs) par semaine pour `uv`, une par mois pour GitHub Actions, avec un délai (`cooldown`) de 7 jours : une version publiée depuis moins d'une semaine n'est pas proposée. Les alertes de sécurité ne sont pas retardées. `mcp` est borné à `<2` (la 2.x renomme `FastMCP`) ; la migration est à faire séparément.
+
+Mise à jour manuelle : `uv lock --upgrade`, puis vérifier l'âge des versions (option `--exclude-newer <date>` pour ignorer les publications récentes) et lancer `uv run pytest`.
+
 ## Publier une version
 
 ```bash

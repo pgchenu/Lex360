@@ -8,12 +8,16 @@ from __future__ import annotations
 
 import json
 import logging
+import sys
 from datetime import datetime
 
 from mcp.server.fastmcp import FastMCP
 
 from lex360.client import Lex360Client
-from lex360.exceptions import AuthError, Lex360Error, NotFoundError, redact
+from lex360.exceptions import (
+    AuthError, Lex360Error, NotFoundError, debug_enabled, full_traceback, redact,
+    technical_details,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -306,11 +310,18 @@ def _guide_impl(contexte_juridique: str = "") -> str:
 
 
 def _handle_error(e: Exception) -> str:
-    """Transforme une exception en message lisible (français, sans jeton)."""
+    """Message français (sans jeton) suivi des détails techniques bruts, redactés."""
+    if debug_enabled():
+        print(full_traceback(e), file=sys.stderr, flush=True)
     if isinstance(e, Lex360Error):
         # Les exceptions Lex360 portent déjà un message utilisateur complet.
-        return f"❌ {redact(e, 1500)}"
-    return f"❌ Erreur inattendue ({type(e).__name__}) : {redact(e)}"
+        head = f"❌ {redact(e, 1500)}"
+    else:
+        head = f"❌ Erreur inattendue ({type(e).__name__}) : {redact(e)}"
+    details = technical_details(e)
+    if not details:
+        return head
+    return f"{head}\n\nDétails techniques :\n```\n{details}\n```"
 
 
 # ──────────────────────────────────────────────

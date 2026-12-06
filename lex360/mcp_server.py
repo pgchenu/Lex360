@@ -551,6 +551,7 @@ def _liens_document_impl(
     jurisprudence: bool = False,
 ) -> str:
     """Implémentation de l'outil liens_document."""
+    legis.guard_links(client, doc_id)
     sections = client.get_links(doc_id, jp=jurisprudence)
     return _format_links(sections)
 

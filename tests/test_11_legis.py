@@ -82,6 +82,9 @@ class FakeTransport:
     def post(self, path, body=None):
         self.calls.append(("POST", path))
         self.last_search_body = body
+        if path.endswith("/aggregate"):  # compte exact des décisions citantes (le search plafonne à 10 000)
+            return [{"key": "typeDoc", "buckets": [
+                {"code": "JURISPRUDENCE", "docType": "JURISPRUDENCE", "count": self.citing_total, "key": "Jurisprudence"}]}, {}]
         names = {f["name"]: f["values"] for f in body["filters"]}
         if self.search_hits_override is not None and (names.get("typeDoc") or [""])[0] in ("JURISPRUDENCE", "DOCTRINE", "REVUES"):
             return self.search_hits_override
@@ -108,6 +111,7 @@ def isolated(tmp_path, monkeypatch):
     legis._tree_mem.clear()
     legis._html_cache.clear()
     legis._links_failed.clear()
+    legis._links_permanent.clear()
 
 
 @pytest.fixture
@@ -372,6 +376,23 @@ class TestReadCode:
         legis.read_legal(fc, code="CPC", article="700", date="2019-01-01")
         assert sum(1 for _, p in fc.transport.calls if "/links/" in p) == 1
 
+    def test_over_a_million_citations_never_calls_links(self):
+        fc = FakeClient(citing_total=2_305_745)
+        out = legis.read_legal(fc, code="CPC", article="700", date="2019-01-01")
+        assert not any("/links/" in p for _, p in fc.transport.calls)
+        assert "non récupérable" in out and "NE PAS" in out.upper() and "plus d’un million de fois" in out
+        assert "limite connue de Lexis" in out
+        legis.read_legal(fc, code="CPC", article="700", date="2019-01-01")  # mémorisé : plus de compte non plus
+        assert not any("/links/" in p for _, p in fc.transport.calls)
+        assert ID_700 in legis._links_permanent
+
+    def test_under_a_million_citations_still_calls_links(self):
+        fc = FakeClient(citing_total=999_999)
+        out = legis.read_legal(fc, code="CPC", article="700", date="2019-01-01")
+        assert sum(1 for _, p in fc.transport.calls if "/links/" in p) == 1
+        assert "plus d’un million" not in out and "très cité" in out
+        assert ID_700 not in legis._links_permanent and ID_700 in legis._links_failed
+
     def test_date_after_head_start_is_plain_current(self, fc):
         out = legis.read_legal(fc, code="CPC", article="700", date="2024-05-01")
         assert "non récupérable" not in out and "Le juge condamne" in out
@@ -397,6 +418,51 @@ class TestReadCode:
 # ──────────────────────────────────────────────
 # Textes non codifiés
 # ──────────────────────────────────────────────
+
+class TestLinksGuard:
+    """liens_document / CLI : pré-contrôle du nombre de décisions citantes (articles de code seulement)."""
+
+    def test_code_article_over_a_million_is_refused_without_links(self):
+        from lex360 import mcp_server
+        fc = FakeClient(citing_total=2_305_745)
+        with pytest.raises(GraphTimeoutError) as ei:
+            mcp_server._liens_document_impl(fc, ID_700)
+        assert ei.value.permanent and "plus d’un million de fois" in str(ei.value)
+        assert "inutile de réessayer" in str(ei.value) and "jurisprudence_citant" in str(ei.value)
+        assert not any("/links/" in p for _, p in fc.transport.calls)
+        out = mcp_server._handle_error(ei.value)
+        assert out.startswith("❌") and "plus d’un million" in out and "Statut HTTP" not in out
+        n = len(fc.transport.calls)
+        with pytest.raises(GraphTimeoutError):  # mémorisé : plus aucune requête
+            mcp_server._liens_document_impl(fc, ID_700)
+        assert len(fc.transport.calls) == n
+
+    def test_code_article_under_a_million_passes(self):
+        fc = FakeClient(citing_total=107_886)
+        legis.guard_links(fc, ID_1240)
+        assert sum(1 for m, p in fc.transport.calls if p.endswith("/aggregate")) == 1
+
+    def test_non_code_ids_cost_no_request(self):
+        fc = FakeClient(citing_total=5_000_000)
+        legis.guard_links(fc, "JP_KODCASS-0519779_0KRH")
+        assert fc.transport.calls == []
+
+    def test_count_failure_means_unknown_and_passes(self):
+        fc = FakeClient()
+        fc.transport.post = lambda *a, **k: (_ for _ in ()).throw(GraphTimeoutError())
+        legis.guard_links(fc, ID_700)
+
+    def test_citing_count_is_exact_beyond_search_cap(self):
+        assert legis.citing_count(FakeClient(citing_total=2_305_745), ID_700) == 2_305_745
+
+    def test_messages(self):
+        t, p = GraphTimeoutError(), GraphTimeoutError(permanent=True)
+        assert not t.permanent and p.permanent and isinstance(t, Exception)
+        assert str(t) == ("Lexis 360 n’a pas fini de calculer les liens de ce document (article très cité : "
+                          "premier calcul trop long côté serveur). Le calcul se poursuit chez Lexis : "
+                          "réessayez dans quelques secondes à une minute.")
+        assert "inutile de réessayer" not in str(t)
+
 
 class TestReadText:
     def test_ordonnance_article_9(self, fc):

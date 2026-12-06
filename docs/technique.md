@@ -270,7 +270,7 @@ Stratégie retenue : délai court par tentative, puis nouvelle tentative immédi
 | légère (métadonnées, utilisateur, frise, ToC JP, code) | 1,5 | 8 |
 | recherche | 2,5 | 10 |
 | ToC générée, encyclopédies | 3 | 10 |
-| liens | 4,5 (le 500 api-graph arrive après ~2,0 s côté serveur) | 12 |
+| liens | 8 (le 500 api-graph arrive après ~2,0 s côté serveur ; un succès « à chaud » peut prendre 3,7 à 4,4 s) | 14 (2 s + attente de 3 à 3,5 s + 8 s : 13,5 s au pire) |
 | contenu SSE (`records`) | 2 s sans octet, puis la lecture continue | 25 |
 | export PDF/DOCX | 3 s sans octet (2 tentatives au plus) | 60 |
 
@@ -278,7 +278,7 @@ Pour les classes en flux, le délai est un détecteur de blocage (`LOW_SPEED_TIM
 
 Pourquoi pas la requête « hedgée » (seconde requête parallèle après un court délai, la plus rapide gagne) : un appel perdu coûte `délai + 20 ms` dans les deux cas. Les latences saines étant 15 à 60 fois plus basses que le délai (p99 métadonnées 25 ms pour 1,5 s), le délai court ne produit pas de faux positifs. Le hedging n’apporterait un gain (hedge à ~0,4 s) qu’au prix d’un doublement des requêtes sur l’API privée d’un compte nominatif, et de threads et sessions supplémentaires. Coût d’une requête perdue : environ 1,6 s pour les appels légers, au pire 3 tentatives (≈ 4,7 s), toujours sous le budget de 8 s.
 
-Nouvelles tentatives : GET et POST de lecture (recherche, frise, export), sur curl 7/28/35/52/55/56 et HTTP 502/503/504 ou 500 « Gateway Timeout », avec un délai aléatoire de 20 à 150 ms (200 à 500 ms pour les 5xx) et une session curl neuve après un échec réseau. Jamais pour 400/401/403/404. Un 429 n’est rejoué qu’une fois, si `Retry-After` ≤ 2 s. Le 500 api-graph des liens n’est rejoué qu’une fois, puis `GraphTimeoutError`.
+Nouvelles tentatives : GET et POST de lecture (recherche, frise, export), sur curl 7/28/35/52/55/56 et HTTP 502/503/504 ou 500 « Gateway Timeout », avec un délai aléatoire de 20 à 150 ms (200 à 500 ms pour les 5xx) et une session curl neuve après un échec réseau. Jamais pour 400/401/403/404. Un 429 n’est rejoué qu’une fois, si `Retry-After` ≤ 2 s. Le 500 api-graph des liens n’est rejoué qu’une fois, après une attente de 3 à 3,5 s (mise à l’échelle) : le calcul continue côté Lexis et se met en cache, donc un nouvel essai immédiat échouerait de nouveau ; si la seconde tentative échoue aussi, `GraphTimeoutError`.
 
 Variables d’environnement :
 
@@ -306,6 +306,7 @@ L’empreinte imitée est épinglée dans `IMPERSONATE = "chrome152"` (`lex360/t
   - *Délai qui n’annule pas le travail* : quand `api-link` abandonne au bout de 2 s, `api-graph` continue le calcul et met le résultat en cache. D’où le succès au deuxième appel pour les articles moyens.
   - *Au-delà d’un seuil* (quelque part entre 600 000 et 1,4 million), le calcul n’aboutit jamais (limite de temps ou de mémoire côté graphe, ou résultat trop gros pour le cache) : rien n’est mis en cache et chaque appel échoue.
 - **Conséquences pour Lex360** : `jurisprudence_citant` passe par la recherche filtrée (`legiFiltre`), jamais par `/links` ; l’historique des versions est reconstitué d’abord par les identifiants Légifrance voisins, `/links` en dernier recours ; un échec du graphe est signalé par `GraphTimeoutError`.
+- **Seuil de 1 million** (`GRAPH_UNCOMPUTABLE_THRESHOLD`, `lex360/exceptions.py`) : avant d’appeler `/links` pour un article de code (repli de l’historique des versions, `liens_document`, `lex360 links`), Lex360 lit le nombre de décisions citantes (agrégat `TYPEDOC` avec `legiFiltre`, exact ; le `search` plafonne à 10 000). À partir de 1 000 000, `/links` n’est pas appelé et le résultat dégradé est immédiat. `GraphTimeoutError.permanent` distingue deux messages : *transitoire* (échec après la nouvelle tentative, compte < 1 M ou inconnu : « réessayez dans quelques secondes à une minute ») et *permanent* (compte ≥ 1 M ou identifiant déjà écarté dans le processus : limite connue de Lexis, « inutile de réessayer », renvoi vers `jurisprudence_citant`).
 
 Le script de mesure n’est pas versionné ; une mesure de nuit (une requête toutes les 10 minutes pendant 8 h) permettrait de confirmer l’absence d’effet horaire.
 

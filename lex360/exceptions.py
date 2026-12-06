@@ -174,15 +174,39 @@ class ServerError(APIError):
     """Erreur côté serveur Lexis 360 (5xx)."""
 
 
-class GraphTimeoutError(ServerError):
-    """Le service de liens (api-graph) de Lexis expire : déterministe, inutile de réessayer."""
+# Au-delà de ce nombre de décisions citant un article, `/navigation/links` échoue à
+# chaque appel (le calcul n'aboutit jamais côté Lexis). En dessous, l'échec est un
+# premier calcul « à froid » trop long, qui se poursuit et finit mis en cache.
+# Mesures : docs/technique.md, section « Articles très cités : le graphe de citations de Lexis ».
+GRAPH_UNCOMPUTABLE_THRESHOLD = 1_000_000
 
-    def __init__(self, message: str | None = None, status_code: int | None = 500, body: str | None = None):
+GRAPH_TRANSIENT_MESSAGE = (
+    "Lexis 360 n’a pas fini de calculer les liens de ce document (article très cité : "
+    "premier calcul trop long côté serveur). Le calcul se poursuit chez Lexis : réessayez "
+    "dans quelques secondes à une minute."
+)
+GRAPH_PERMANENT_MESSAGE = (
+    "Lexis 360 ne peut pas calculer les liens de ce document : limite connue de Lexis pour "
+    "les articles cités plus d’un million de fois (par exemple l’art. 700 du CPC). "
+    "Ce n’est pas une panne passagère, inutile de réessayer. Pour les décisions citant "
+    "l’article, utilisez `jurisprudence_citant` (avec des filtres : juridiction, dates, "
+    "mots-clés)."
+)
+
+
+class GraphTimeoutError(ServerError):
+    """Le service de liens (api-graph) de Lexis expire.
+
+    `permanent=False` : échec « à froid » d'un article très cité, le calcul continue
+    côté Lexis et un nouvel essai plus tard peut réussir. `permanent=True` : article cité
+    plus de ~1 million de fois, Lexis n'y arrive jamais, inutile de réessayer.
+    """
+
+    def __init__(self, message: str | None = None, status_code: int | None = 500,
+                 body: str | None = None, permanent: bool = False):
+        self.permanent = permanent
         super().__init__(
-            message
-            or "Lexis 360 ne parvient pas à calculer les liens de ce document (délai dépassé "
-            "côté serveur, HTTP 500 « Gateway Timeout »). Le document est probablement très "
-            "cité : ce n'est pas une panne passagère, inutile de réessayer.",
+            message or (GRAPH_PERMANENT_MESSAGE if permanent else GRAPH_TRANSIENT_MESSAGE),
             status_code=status_code, body=body,
         )
 

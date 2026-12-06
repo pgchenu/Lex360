@@ -23,7 +23,7 @@ from typing import Any
 
 from bs4 import BeautifulSoup
 
-from lex360.exceptions import Lex360Error, NotFoundError
+from lex360.exceptions import GRAPH_UNCOMPUTABLE_THRESHOLD, Lex360Error, NotFoundError
 from lex360.models import LegisTarget, LegisVersion
 
 try:  # nouvelles classes du transport (peuvent arriver après ce module)
@@ -794,13 +794,53 @@ def paginate(text: str, cap: int, page: int, hint: str = "") -> str:
 # ──────────────────────────────────────────────
 
 _links_failed: set[str] = set()
+# Articles cités plus de GRAPH_UNCOMPUTABLE_THRESHOLD fois : /links ne réussit jamais, on ne l'appelle plus.
+_links_permanent: set[str] = set()
 
 
 def citing_count(client, docid: str) -> int:
-    """Nombre (plafonné à 10 000) de décisions citant l'article : 1 requête `search` légère."""
-    resp = _raw_search(client, "", [{"name": "typeDoc", "values": ["JURISPRUDENCE"]},
-                                    {"name": "legiFiltre", "values": [docid]}], size=0)
+    """Nombre exact de décisions citant l'article : 1 requête `aggregate` légère (25-150 ms).
+
+    Le `search` plafonne `total` à 10 000 ; l'agrégat TYPEDOC donne le compte réel.
+    Repli sur `search` (plafonné) si la forme de la réponse n'est pas celle attendue.
+    """
+    filters = [{"name": "typeDoc", "values": ["JURISPRUDENCE"]}, {"name": "legiFiltre", "values": [docid]}]
+    data = client.transport.post("/api/recherche//aggregate",
+                                 _search_body("", filters, size=0, aggregations=["TYPEDOC"]))
+    if isinstance(data, list):
+        for agg in data:
+            if str(agg.get("key", "")).lower() == "typedoc":
+                return sum(int(b.get("count") or 0) for b in agg.get("buckets", [])
+                           if b.get("code") == "JURISPRUDENCE")
+        return 0
+    resp = _raw_search(client, "", filters, size=0)
     return int((resp.get("data") or {}).get("total") or 0)
+
+
+def links_skipped(docid: str, count: int | None) -> bool:
+    """Vrai (et mémorisé) si l'article est cité au-delà du seuil : /links ne doit pas être appelé."""
+    if docid in _links_permanent:
+        return True
+    if count is not None and count >= GRAPH_UNCOMPUTABLE_THRESHOLD:
+        _links_permanent.add(docid)
+        return True
+    return False
+
+
+def guard_links(client, docid: str) -> None:
+    """Avant un appel direct à /links : lève GraphTimeoutError(permanent=True) sans l'appeler
+    si l'article de code est cité plus d'~1 million de fois. Les autres ids (décisions,
+    doctrine) ne passent pas par là : pas de requête en plus."""
+    if not docid.startswith("LG_SLD-LEGIARTI"):
+        return
+    count: int | None = None
+    if docid not in _links_permanent:
+        try:
+            count = citing_count(client, docid)  # 25-150 ms, évite un appel voué à l'échec (~14 s)
+        except Lex360Error:
+            count = None
+    if links_skipped(docid, count):
+        raise GraphTimeoutError(permanent=True, status_code=None)  # aucune requête /links : pas de statut HTTP
 
 
 def _versions_from_links(client, docid: str) -> list[LegisVersion]:
@@ -846,6 +886,7 @@ class VersionLookup:
     method: str  # « liens », « ids consécutifs », « aucune »
     note: str = ""
     hot: bool = False
+    permanent: bool = False  # cité plus d'~1 million de fois : limite connue de Lexis
 
 
 def _contiguous(vs: dict[str, LegisVersion]) -> bool:
@@ -874,21 +915,27 @@ def collect_versions(client, head: LegisTarget, branch_id: str | None, date_ms: 
             method = "ids consécutifs"
 
     complete = bool(branch_id) and any(branch_id in v.id for v in versions.values()) and _contiguous(versions)
-    hot = False
-    if not complete and head.id not in _links_failed:
+    hot = permanent = False
+    if not complete and head.id not in _links_failed and head.id not in _links_permanent:
+        count: int | None
         try:
-            hot = citing_count(client, head.id) >= HOT_THRESHOLD
+            count = citing_count(client, head.id)  # exact (agrégat), déjà là pour qualifier l'article
         except Lex360Error:
-            hot = False
-        try:
-            for v in _versions_from_links(client, head.id):
-                versions.setdefault(v.id, v)
-            method = "liens" if method == "aucune" else "ids consécutifs + liens"
-        except Lex360Error:  # GraphTimeoutError et autres 5xx : mémorisé, jamais bloquant
-            _links_failed.add(head.id)
-            hot = True
-    elif head.id in _links_failed:
+            count = None
+        hot = count is not None and count >= HOT_THRESHOLD
+        if links_skipped(head.id, count):  # > ~1 M de décisions : /links échoue toujours, on ne l'appelle pas
+            hot = permanent = True
+        else:
+            try:
+                for v in _versions_from_links(client, head.id):
+                    versions.setdefault(v.id, v)
+                method = "liens" if method == "aucune" else "ids consécutifs + liens"
+            except Lex360Error:  # GraphTimeoutError et autres 5xx : mémorisé, jamais bloquant
+                _links_failed.add(head.id)
+                hot = True
+    elif head.id in _links_failed or head.id in _links_permanent:
         hot = True
+        permanent = head.id in _links_permanent
     for v in versions.values():
         if v.fin_ms is None or v.statut is None:
             try:
@@ -896,7 +943,7 @@ def collect_versions(client, head: LegisTarget, branch_id: str | None, date_ms: 
                 v.debut_ms, v.fin_ms, v.statut = c["debut_ms"] or v.debut_ms, c["fin_ms"], c["statut"]
             except Lex360Error:
                 pass
-    return VersionLookup(sorted(versions.values(), key=lambda v: v.debut_ms or 0), method, "", hot)
+    return VersionLookup(sorted(versions.values(), key=lambda v: v.debut_ms or 0), method, "", hot, permanent)
 
 
 def version_at(vl: VersionLookup, date_iso: str) -> tuple[LegisVersion | None, str]:
@@ -1050,7 +1097,11 @@ def _read_code_article(client, t: LegisTarget, date, annotations, historique, ma
             use_id = v.id
             use_parsed = parse_article_html(fetch_html(client, v.id))
         elif v is None:
-            hot = " (article très cité : Lexis ne sait pas calculer son historique)" if vl.hot else ""
+            if vl.permanent:
+                hot = (" (article cité plus d’un million de fois : limite connue de Lexis, qui ne sait pas "
+                       "calculer l’historique de tels articles ; `/links` n’a pas été appelé)")
+            else:
+                hot = " (article très cité : Lexis ne sait pas calculer son historique)" if vl.hot else ""
             notes.append(
                 f"⚠ **Version au {date} non récupérable{hot}** : {why}. "
                 f"Texte en vigueur aujourd'hui (depuis {t.debut}) ci-dessous, à ne PAS utiliser comme texte applicable au {date}. "

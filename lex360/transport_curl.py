@@ -70,7 +70,11 @@ class Policy:
 POLICY_LIGHT = Policy("light", 1.5, 8.0)
 POLICY_SEARCH = Policy("search", 2.5, 10.0)
 POLICY_TOC = Policy("toc", 3.0, 10.0)
-POLICY_LINKS = Policy("links", 4.5, 12.0)
+# Liens : le 500 api-graph tombe à ~2 s ; on attend 3 s (le calcul continue côté Lexis et
+# se met en cache), puis la seconde tentative a jusqu'à 8 s (succès « à chaud » : 3,7-4,4 s).
+# Budget : 2 + 3,5 + 8 = 13,5 s -> 14 s au pire (voir docs/technique.md).
+POLICY_LINKS = Policy("links", 8.0, 14.0)
+GRAPH_RETRY_WAIT = (3.0, 3.5)  # secondes (avant LEX360_TIMEOUT_SCALE) entre les deux tentatives
 POLICY_DOCUMENT = Policy("document", 2.0, 25.0, stream=True)
 POLICY_EXPORT = Policy("export", 3.0, 60.0, stream=True, connect=2.0, max_attempts=2)
 
@@ -383,6 +387,8 @@ class CurlCffiTransport:
                             break
                         if wait > MAX_RETRY_AFTER or n > 1:
                             break
+                    elif _is_graph_timeout(status, body, url):
+                        wait = random.uniform(*GRAPH_RETRY_WAIT) * scale
                     else:
                         wait = random.uniform(0.2, 0.5) * n
                     _debug(f"{method.upper()} {safe_path(url)} tentative {n}/{limit} : "

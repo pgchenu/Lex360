@@ -212,6 +212,35 @@ class TestStatusClassification:
     def test_graph_500_recovering_on_retry(self, make):
         assert make(Resp(500, GRAPH_500), ok("[]")).get(LINKS) == []
 
+    def test_graph_500_waits_three_seconds_scaled_before_retry(self, make, monkeypatch):
+        monkeypatch.setenv("LEX360_TIMEOUT_SCALE", "0.05")  # 3 s -> 0,15 s ; 3,5 s -> 0,175 s
+        t = make(Resp(500, GRAPH_500), ok("[]"))
+        assert t.get(LINKS, {"jp": "false"}) == []
+        gap = t.calls[1][3] - t.calls[0][3]
+        assert len(t.calls) == 2
+        assert 3.0 * 0.05 <= gap < 3.5 * 0.05 + 0.1  # marge pour une CI chargée
+
+    def test_other_5xx_keep_short_backoff(self, make, monkeypatch):
+        monkeypatch.setenv("LEX360_TIMEOUT_SCALE", "1")
+        t = make(Resp(503, "x"), ok())
+        assert t.get(META) == {"a": 1}
+        assert t.calls[1][3] - t.calls[0][3] < 1.0
+
+    def test_graph_500_twice_is_transient_message(self, make):
+        t = make(Resp(500, GRAPH_500))
+        with pytest.raises(GraphTimeoutError) as ei:
+            t.get(LINKS, {"jp": "false"})
+        assert len(t.calls) == 2 and ei.value.permanent is False
+        assert "n’a pas fini de calculer" in str(ei.value) and "inutile" not in str(ei.value)
+        assert "Gateway Timeout" in technical_details(ei.value)
+
+    def test_links_attempt_deadline_is_8_seconds(self, make):
+        assert (transport_curl.POLICY_LINKS.attempt, transport_curl.POLICY_LINKS.budget) == (8.0, 14.0)
+        t = make(ok("[]"))  # échelle 0,1 du fixture
+        t.get(LINKS)
+        assert t.calls[0][2] == pytest.approx(0.8)  # 8 s x 0,1
+        assert transport_curl.POLICY_LIGHT.attempt == 1.5
+
     def test_429_large_retry_after_fails_fast(self, make):
         t = make(Resp(429, "", {"retry-after": "30"}))
         with pytest.raises(RateLimitError):

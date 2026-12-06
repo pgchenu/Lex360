@@ -193,6 +193,8 @@ def links(doc_id, jp, as_json):
     articles citant, textes visés dans les motifs).
     """
     with _make_client() as client:
+        from lex360 import legis
+        legis.guard_links(client, doc_id)
         sections = client.get_links(doc_id, jp=jp)
 
         if as_json:

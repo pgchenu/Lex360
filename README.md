@@ -19,7 +19,15 @@ Exemples de questions :
 - « En t'aidant du JurisClasseur, trouve-moi toutes les causes de résiliation unilatérale des contrats administratifs. »
 - « Retrouve l'arrêt de cassation n° 22-84.760 et dis-moi quelles décisions le commentent. »
 - « Lis l'article 1240 du Code civil avec ses annotations et résume la jurisprudence récente. »
+- « Quel était le texte de l'article L. 1234-9 du Code du travail au 1er juin 2015 ? »
+- « Lis l'article 17 de la loi Sapin II (loi n° 2016-1691) et dis-moi ce que la doctrine en dit. »
+- « Quelles sont les clauses abusives visées par le Code de la consommation ? Montre-moi le plan, puis l'article L. 212-1. »
+- « Quels arrêts de la Cour de cassation citent l'article 1240 depuis 2024 ? »
+- « Quels fascicules JurisClasseur commentent l'article L. 442-1 du Code de commerce ? »
+- « Que dit la convention collective Syntec (IDCC 1486) ? »
 - « Quel est le parcours procédural de cette affaire, du tribunal à la Cour de cassation ? »
+
+**Textes de loi.** Lex360 lit les articles des codes (en vigueur ou, le plus souvent, à une date passée), les lois, ordonnances, décrets, arrêtés, circulaires et conventions collectives, avec ce qui fait la valeur de Lexis 360 : les **annotations LexisNexis** (commentaire, décisions citées, renvois au JurisClasseur). Claude désigne directement le texte voulu, sans recherche préalable. Deux limites à connaître : pour les articles **très cités** (art. 700 du CPC, art. 1240 du Code civil...), la liste des décisions n'est jamais exhaustive et l'historique des anciennes versions est parfois impossible à reconstituer ; pour les **textes non codifiés** (lois, décrets), seule la version consolidée actuelle est disponible. Dans ces cas, ou pour le **droit européen**, Claude le signale et vous renvoie vers Légifrance (un MCP Légifrance se combine très bien avec Lex360).
 
 ## Prérequis
 
@@ -34,7 +42,7 @@ Exemples de questions :
 
 Le guide pas à pas, avec toutes les explications, est dans [INSTALL.md](INSTALL.md). En résumé :
 
-1. **Télécharger** `lex360-0.3.0.mcpb` (ou la dernière version) depuis les [releases](https://github.com/pgchenu/Lex360/releases).
+1. **Télécharger** le fichier `lex360-<version>.mcpb` de la [dernière version publiée](https://github.com/pgchenu/Lex360/releases/latest).
 2. **Installer** : dans Claude Desktop, ouvrez **Paramètres > Extensions** et glissez le fichier dans la zone de dépôt (ou double-cliquez dessus), puis cliquez **Installer**.
 
    ![Page Extensions de Claude Desktop](screenshots/screenshot3.png)
@@ -91,7 +99,7 @@ Claude peut se tromper. Relisez toujours la source dans Lexis 360 (voir l'[avert
 
 ## Documentation technique
 
-Pour les développeurs : [docs/technique.md](docs/technique.md) (architecture, authentification, liste des 12 outils MCP et de leurs paramètres, client Python, ligne de commande, tests, publication d'une version) et [docs/api-lexis360.md](docs/api-lexis360.md) (notes de rétro-ingénierie sur l'API de Lexis 360).
+Pour les développeurs : [docs/technique.md](docs/technique.md) (architecture, authentification, liste des 16 outils MCP et de leurs paramètres, client Python, ligne de commande, tests, publication d'une version) et [docs/api-lexis360.md](docs/api-lexis360.md) (notes de rétro-ingénierie sur l'API de Lexis 360).
 
 ## Licence
 

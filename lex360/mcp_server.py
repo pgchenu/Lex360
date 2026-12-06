@@ -10,9 +10,13 @@ import json
 import logging
 import sys
 from datetime import datetime
+from typing import Annotated, Literal
 
 from mcp.server.fastmcp import FastMCP
+from pydantic import Field
 
+from lex360 import legis
+from lex360.legis import format_codes
 from lex360.client import Lex360Client
 from lex360.exceptions import (
     AuthError, Lex360Error, NotFoundError, debug_enabled, full_traceback, redact,
@@ -29,8 +33,9 @@ mcp = FastMCP(
     "lex360",
     instructions=(
         "Serveur Lexis 360 Intelligence — doctrine juridique française, "
-        "jurisprudence enrichie, codes annotés, navigation inter-documents. "
-        "Commencez par l'outil `guide` pour découvrir les outils disponibles."
+        "jurisprudence enrichie, codes annotés, législation et réglementation avec annotations "
+        "LexisNexis, navigation inter-documents. Pour lire un article de code ou un texte de loi, "
+        "appelez directement `lire_texte_legal`. Commencez par l'outil `guide` pour le panorama."
     ),
 )
 
@@ -62,46 +67,54 @@ def _get_client() -> Lex360Client:
 # ──────────────────────────────────────────────
 
 _TOOL_CATALOG = {
+    "législation_et_réglementation": {
+        "outils": [
+            "lire_texte_legal (code + article, ou nature + numero, ou nor, ou id)",
+            "plan_texte", "jurisprudence_citant", "doctrine_liee", "lister_codes",
+        ],
+        "description": (
+            "Articles de codes (avec annotations LexisNexis et versions datées), lois, ordonnances, "
+            "décrets, arrêtés, circulaires, conventions collectives : on désigne le texte directement "
+            "par des champs structurés, sans recherche préalable"
+        ),
+        "mots_clés": [
+            "code", "article", "loi", "décret", "ordonnance", "législation", "arrêté", "circulaire",
+            "réglementation", "texte", "légifrance", "code civil", "code pénal", "code du travail",
+            "annoté", "annotation", "convention collective", "idcc", "nor", "version", "abrogé",
+            "sapin", "cpc", "c. civ", "c. trav", "c. com", "plan", "livre", "titre",
+        ],
+    },
     "doctrine": {
         "outils": ["rechercher (type_doc='DOCTRINE')", "lire_doctrine", "metadata_document"],
         "description": "Fascicules JurisClasseur, articles de revue, synthèses doctrinales",
         "mots_clés": [
-            "doctrine", "fascicule", "jurisclasseur", "revue", "article",
-            "commentaire", "auteur", "analyse", "encyclopédie", "synthèse",
+            "doctrine", "fascicule", "jurisclasseur", "revue", "commentaire",
+            "auteur", "analyse", "encyclopédie", "synthèse",
         ],
     },
-    "codes_et_textes": {
-        "outils": ["arborescence_code", "lire_article_code", "lire_texte", "liens_document"],
-        "description": "Codes annotés, articles de loi, textes législatifs et réglementaires",
-        "mots_clés": [
-            "code", "article", "loi", "décret", "ordonnance", "législation",
-            "réglementation", "texte", "légifrance", "code civil", "code pénal",
-            "code du travail", "annoté", "annotation",
+    "jurisprudence": {
+        "outils": [
+            "jurisprudence_citant (décisions citant un article)", "rechercher_decision",
+            "rechercher (type_doc='JURISPRUDENCE')", "lire_decision", "frise_chronologique",
         ],
-    },
-    "analyse_procédurale": {
-        "outils": ["rechercher_decision", "frise_chronologique", "liens_document (jurisprudence=True)"],
-        "description": "Historique procédural, décisions liées, parcours d'une affaire",
+        "description": "Décisions citant un texte, recherche par numéro, historique procédural d'une affaire",
         "mots_clés": [
-            "chronologie", "frise", "procédure", "historique", "pourvoi",
-            "appel", "cassation", "renvoi", "parcours", "instance",
+            "chronologie", "frise", "procédure", "historique", "pourvoi", "appel", "cassation",
+            "renvoi", "parcours", "instance", "décision", "arrêt", "jugement", "jurisprudence", "citant",
         ],
     },
     "navigation": {
         "outils": ["liens_document", "table_des_matieres", "metadata_document"],
-        "description": "Liens croisés entre documents, textes visés, commentaires citant",
+        "description": "Liens croisés entre documents de doctrine ou de jurisprudence, sommaire d'un document",
         "mots_clés": [
-            "lien", "cité", "vise", "visé", "commentaire", "référence", "connexe",
-            "table des matières", "sommaire", "structure", "texte",
+            "lien", "cité", "vise", "visé", "référence", "connexe",
+            "table des matières", "sommaire", "structure",
         ],
     },
     "recherche": {
         "outils": ["rechercher", "rechercher_decision"],
-        "description": "Recherche full-text et par numéro de décision",
-        "mots_clés": [
-            "chercher", "trouver", "recherche", "quel", "existe",
-            "décision", "arrêt", "jugement",
-        ],
+        "description": "Recherche full-text (doctrine, jurisprudence, JORF, conventions collectives…) et par numéro de décision",
+        "mots_clés": ["chercher", "trouver", "recherche", "quel", "existe", "journal officiel", "jorf"],
     },
 }
 
@@ -115,49 +128,53 @@ _GUIDE_PROMPT_FR = """\
 
 Tu disposes du serveur MCP **Lexis 360 Intelligence**, qui donne accès à la
 base juridique éditée par LexisNexis France : encyclopédies JurisClasseur,
-revues spécialisées, jurisprudence enrichie, codes annotés, et navigation
-inter-documents. Ce guide explique pourquoi l'utiliser, ce qu'il faut en
-attendre, et comment l'interroger sans halluciner.
+revues spécialisées, jurisprudence enrichie, codes annotés, textes
+législatifs et réglementaires, et navigation inter-documents. Ce guide
+explique pourquoi l'utiliser, ce qu'il faut en attendre, et comment
+l'interroger sans halluciner.
 
 ## Pourquoi mobiliser Lexis 360
 
 - **Richesse et profondeur du contenu.** Les fascicules JurisClasseur sont
   rédigés et signés par des universitaires et des praticiens reconnus. À cela
   s'ajoutent les revues de référence (JCP, Defrénois, RTD, Procédures, etc.),
-  des synthèses, des fiches pratiques et des formules. C'est la matière
-  doctrinale la plus complète disponible en français.
+  des synthèses, des fiches pratiques et des formules.
 - **Fiabilité contre les hallucinations.** Toute affirmation appuyée sur
   Lexis 360 doit être traçable jusqu'à un document précis (`doc_id`). Si tu ne
   peux pas citer le document source, tu n'as pas de réponse — tu as une
-  intuition. Privilégie systématiquement Lexis 360 dès qu'il faut produire une
-  analyse juridique, un commentaire, une consultation, ou citer une autorité.
-- **Dimension encyclopédique du JurisClasseur.** Couverture exhaustive et
-  structurée par matière, mise à jour régulièrement. C'est l'outil de cadrage
-  d'une question avant d'aller chercher la jurisprudence pertinente : tu y
-  trouves le régime juridique, les conditions, les effets, les sanctions, et
-  les renvois aux textes et arrêts qui font autorité.
+  intuition. Une réponse sans citation Lexis 360 vérifiable doit être
+  considérée comme suspecte et reformulée.
+- **La valeur propre de Lexis : les annotations.** Sous chaque article de
+  code, les annotations LexisNexis rassemblent le commentaire, les décisions
+  citées et les renvois aux fascicules JurisClasseur. Le texte brut d'un
+  article, lui, existe aussi sur Légifrance.
 - **Éclairages sur la jurisprudence.** Les décisions sont accompagnées de
-  commentaires d'arrêts, de notes critiques, et de mises en perspective
-  doctrinales. Un arrêt brut ne se comprend pas seul : la portée, les
-  réserves, l'inscription dans une lignée jurisprudentielle se lisent dans la
-  doctrine qui l'analyse. Lexis 360 te donne les deux.
-- **Traçabilité des sources.** Chaque document a un `doc_id` stable, des
-  métadonnées enrichies (auteur, juridiction, date, thématique) et un graphe
-  de liens (`liens_document`, `frise_chronologique`) qui permet de remonter
-  aux textes visés et aux décisions liées. Une réponse sans citation Lexis 360
-  vérifiable doit être considérée comme suspecte et reformulée.
+  commentaires, de notes critiques et de mises en perspective doctrinales.
+- **Traçabilité des sources.** Chaque document a un identifiant stable
+  réutilisable d'un outil à l'autre.
 
 ## Outils disponibles
 
-**Recherche**
-- `rechercher` — recherche full-text avec filtres (`type_doc`) et tri.
-- `rechercher_decision` — recherche par numéro de pourvoi, JurisData ou RG.
-- `guide` — recommande des outils selon un contexte juridique libre.
+**Législation et réglementation** — on désigne le texte DIRECTEMENT, sans
+recherche préalable, avec des champs structurés (`code`, `nature`, `numero`,
+`article`, `date`, `nor` ou `id`) :
+- `lire_texte_legal` — lit un article de code (version en vigueur ou à une
+  `date`), un article de loi/ordonnance/décret/arrêté, une convention
+  collective. Annotations LexisNexis : `annotations="plan"` (défaut), `"tout"`,
+  `"non"`, `"s3"` ou un mot-clé.
+- `plan_texte` — table des matières paresseuse d'un code ou d'un texte
+  (on descend nœud par nœud avec `noeud=<id>`).
+- `jurisprudence_citant` — décisions qui citent un article ou un texte
+  (filtres `juridiction`, `depuis`, `jusqua`, mot-clé `q`).
+- `doctrine_liee` — fascicules JurisClasseur et revues sur un article.
+- `lister_codes` — les 77 libellés de codes acceptés dans `code`.
+  (`lire_article_code` est déprécié : utiliser `lire_texte_legal`.)
 
-**Codes annotés et textes**
-- `arborescence_code` — structure d'un code (livre, titre, chapitre, article).
-- `lire_article_code` — texte d'un article + annotations doctrine et JP.
-- `lire_texte` — lois, décrets, ordonnances, publications officielles.
+**Recherche**
+- `rechercher` — recherche full-text avec filtre `type_doc` (DOCTRINE,
+  JURISPRUDENCE, REVUES, CODES, LEGISLATION_FRANCAISE, JORF,
+  CONVENTION_COLLECTIVE…) et tri.
+- `rechercher_decision` — recherche par numéro de pourvoi, JurisData ou RG.
 
 **Doctrine et jurisprudence**
 - `lire_doctrine` — fascicule JurisClasseur ou article de revue. **ToC-first
@@ -168,10 +185,25 @@ attendre, et comment l'interroger sans halluciner.
 - `metadata_document` — métadonnées enrichies de tout document.
 
 **Navigation**
-- `liens_document` — liens croisés (doctrine citant, décisions liées, textes
-  visés). `jurisprudence=True` pour le mode JP.
+- `liens_document` — liens croisés pour la doctrine et la jurisprudence
+  (peut échouer sur les articles de code très cités : préférer
+  `jurisprudence_citant` / `doctrine_liee`).
 - `frise_chronologique` — historique procédural d'une affaire (TGI → CA → Cass.).
-- `table_des_matieres` — sommaire d'un document structuré.
+- `table_des_matieres` — sommaire d'un document de doctrine.
+
+## Limites à connaître (et quoi faire)
+
+- **Articles très cités** (art. 700 CPC, 1240 C. civ., L. 1235-3 C. trav.,
+  art. 37 loi du 10 juillet 1991…) : `jurisprudence_citant` ne peut pas être
+  exhaustif (plafond de 10 000 décisions) ; **filtre toujours** par
+  `juridiction`, `depuis`/`jusqua` et mot-clé `q`. Lexis ne sait pas toujours
+  reconstituer leurs anciennes versions : l'outil le dit alors clairement.
+- **Textes non codifiés** (lois, décrets…) : Lexis ne fournit que la
+  consolidation courante. Pour une **version ancienne** d'un article, ou pour
+  le **droit européen**, utilise un MCP Légifrance / EUR-Lex s'il est
+  disponible (l'id Légifrance `LEGIARTI…`/`JORFTEXT…` figure dans la sortie).
+- Si une référence est ambiguë, l'outil renvoie des candidats avec leur `id` :
+  rappelle l'outil avec `id=`.
 
 ## Conventions de doc_id
 
@@ -179,32 +211,35 @@ Le préfixe identifie le type :
 - `EN_*` — fascicule JurisClasseur (encyclopédie).
 - `PS_*` — article de revue.
 - `FP_*` — fiche pratique.
-- `LG_*` — article de code.
-- `JP_*` — Cour de cassation.
-- `JU_*` — cour d'appel.
-- `JK_*` — autres juridictions.
+- `LG_SLD-LEGIARTI…` — article de code ; `LG_SLD-LEGISCTA…` — section de code ;
+  `LG_FULLTNC-…` — texte non codifié ; `SLD-LEGITEXT…` — code (arbre).
+- `CC_*` — convention collective.
+- `JP_*` — Cour de cassation et autres ; `JU_*` — cour d'appel ; `JK_*` — autres juridictions.
+Les ids Légifrance (LEGIARTI…, LEGISCTA…, JORFTEXT…, LEGITEXT…) sont acceptés
+tels quels dans `id`.
 
 ## Workflows recommandés
 
+- **Article de code ou de loi.**
+  `lire_texte_legal(code="Code du travail", article="L. 1234-9")` → lire les
+  annotations utiles (`annotations="s4"` ou un mot-clé) → `jurisprudence_citant`
+  puis `lire_decision`, `doctrine_liee` puis `lire_doctrine`.
+- **Naviguer dans un code.**
+  `plan_texte(code="Code de la consommation")` → `plan_texte(code=…, noeud=<id>)`
+  → `lire_texte_legal(id=<id article>)`.
 - **Question doctrinale ou consultation.**
-  `rechercher(type_doc="DOCTRINE")` → `metadata_document` (vérifier auteur et
-  date) → `lire_doctrine(doc_id)` (récupérer la ToC) →
-  `lire_doctrine(doc_id, sections=[...])` (lire seulement ce qui est utile).
-- **Article de code.**
-  `arborescence_code` (trouver le doc_id) → `lire_article_code` (texte +
-  annotations doctrine et JP).
+  `rechercher(type_doc="DOCTRINE")` → `metadata_document` → `lire_doctrine(doc_id)`
+  (ToC) → `lire_doctrine(doc_id, sections=[...])`.
 - **Analyse jurisprudentielle.**
   `rechercher_decision` ou `rechercher(type_doc="JURISPRUDENCE")` →
-  `lire_decision` → `frise_chronologique` (historique procédural) et
-  `liens_document(jurisprudence=True)` (commentaires d'arrêt, décisions
-  rendues dans le même sens).
+  `lire_decision` → `frise_chronologique` et `liens_document(jurisprudence=True)`.
 
 ## Économie de tokens
 
-Le pattern ToC-first de `lire_doctrine` est conçu pour ne pas saturer ton
-contexte avec des fascicules entiers : commence par la ToC, identifie les
-`uid` pertinents, ne lis que ces sections. Réserve `sections=["*"]` aux cas
-où tu as besoin de l'intégralité.
+Toutes les sorties sont compactes (~8 000 caractères par défaut, paginées avec
+`page=`). Lis les annotations par parties (`annotations="plan"` puis une
+section), pas en bloc. Le pattern ToC-first de `lire_doctrine` évite de
+saturer ton contexte.
 
 ## Authentification
 
@@ -213,44 +248,6 @@ l'environnement via `LEX_TOKEN` (ou la configuration `user_config.lex_token`
 du bundle `.mcpb`). Si tu reçois une erreur d'authentification, le token doit
 être renouvelé côté utilisateur.
 """
-
-
-# ──────────────────────────────────────────────
-# Codes connus (nom → ID stable Légifrance)
-# ──────────────────────────────────────────────
-
-_CODES_CONNUS = {
-    "code civil": "SLD-LEGITEXT000006070721",
-    "code pénal": "SLD-LEGITEXT000006070719",
-    "code du travail": "SLD-LEGITEXT000006072050",
-    "code de commerce": "SLD-LEGITEXT000005634379",
-    "code de procédure civile": "SLD-LEGITEXT000006070716",
-    "code de procédure pénale": "SLD-LEGITEXT000006071154",
-    "code général des impôts": "SLD-LEGITEXT000006069577",
-    "code de la consommation": "SLD-LEGITEXT000006069565",
-    "code de la santé publique": "SLD-LEGITEXT000006072665",
-    "code de l'environnement": "SLD-LEGITEXT000006074220",
-    "code de l'urbanisme": "SLD-LEGITEXT000006074075",
-    "code de la propriété intellectuelle": "SLD-LEGITEXT000006069414",
-    "code de la sécurité sociale": "SLD-LEGITEXT000006073189",
-    "code général des collectivités territoriales": "SLD-LEGITEXT000006070633",
-    "code de justice administrative": "SLD-LEGITEXT000006070933",
-}
-
-
-def _resolve_code_id(code_id_ou_nom: str) -> str:
-    """Résout un nom de code ou un ID technique en ID stable."""
-    normalized = code_id_ou_nom.strip().lower()
-    if normalized in _CODES_CONNUS:
-        return _CODES_CONNUS[normalized]
-    if code_id_ou_nom.startswith("SLD-"):
-        return code_id_ou_nom
-    noms = ", ".join(n.title() for n in sorted(_CODES_CONNUS))
-    raise ValueError(
-        f"Code inconnu : « {code_id_ou_nom} ». "
-        f"Codes disponibles : {noms}. "
-        f"Ou passez directement un ID (SLD-LEGITEXT...)."
-    )
 
 
 def _guide_impl(contexte_juridique: str = "") -> str:
@@ -287,16 +284,22 @@ def _guide_impl(contexte_juridique: str = "") -> str:
 
     parts.append("## Apport de Lexis 360\n")
     parts.append(
-        "Doctrine (JurisClasseur, revues), **codes annotés** (annotations "
-        "doctrine + JP sous chaque article), métadonnées enrichies, liens "
-        "croisés entre documents, frises chronologiques procédurales, "
-        "jurisprudence commentée. Chaque réponse s'appuie sur un texte "
-        "publié et citable par son `doc_id`.\n"
+        "Doctrine (JurisClasseur, revues), **codes annotés** (annotations LexisNexis : "
+        "commentaire, décisions citées, renvois JurisClasseur), jurisprudence commentée, "
+        "frises chronologiques procédurales. Pour la législation, on désigne le texte "
+        "directement : `lire_texte_legal(code=\"Code civil\", article=\"1240\")`, "
+        "`lire_texte_legal(nature=\"loi\", numero=\"2016-1691\", article=\"17\")`. "
+        "Articles très cités : toujours filtrer `jurisprudence_citant`. "
+        "Versions anciennes impossibles à reconstituer ou droit européen : "
+        "utiliser un MCP Légifrance / EUR-Lex.\n"
     )
+    if not contexte_lower or any(k in contexte_lower for k in ("code", "article", "loi", "décret", "ordonnance", "codes")):
+        parts.append("## Codes acceptés dans `code`\n")
+        parts.append(format_codes(compact=True) + "\n")
     parts.append("## Obtenir un doc_id\n")
     parts.append(
-        "Les doc_id s'obtiennent via `rechercher`, `rechercher_decision` "
-        "ou `arborescence_code` (pour les articles de codes). "
+        "Pour la législation : directement via `lire_texte_legal` / `plan_texte` (l'id est dans la sortie). "
+        "Pour le reste : `rechercher`, `rechercher_decision`, `jurisprudence_citant`, `doctrine_liee`. "
         "Format : `{PREFIX}_{KID}_{SUFFIX}` — ex. `EN_KEJC-238100_0KR8` (fascicule), "
         "`JP_KODCASS-0519779_0KRH` (Cass.), `LG_SLD-LEGIARTI..._0WJN` (article de code)."
     )
@@ -444,31 +447,6 @@ def _format_timeline(timeline: dict) -> str:
     return "\n".join(parts)
 
 
-def _format_code_tree(tree, profondeur: int = 3) -> str:
-    """Formate l'arborescence d'un code en Markdown."""
-    parts = [f"# {tree.title}\n"]
-
-    def _walk(nodes, depth=0):
-        if depth >= profondeur:
-            return
-        for node in nodes:
-            if node.children:
-                # Noeud structurel (livre, titre, chapitre…)
-                level = min(depth + 2, 6)  # h2 → h6
-                parts.append(f"{'#' * level} {node.title}")
-                _walk(node.children, depth + 1)
-            else:
-                # Feuille (article)
-                doc_id = f"LG_{node.doc_id_stable}_0WJN" if node.doc_id_stable else ""
-                if doc_id:
-                    parts.append(f"- {node.title} (`{doc_id}`)")
-                else:
-                    parts.append(f"- {node.title}")
-
-    _walk(tree.root)
-    return "\n".join(parts)
-
-
 def _format_toc(toc: dict) -> str:
     """Formate la table des matières en Markdown."""
     if not toc:
@@ -497,6 +475,21 @@ def _format_toc(toc: dict) -> str:
 # Implémentations des outils (testables sans MCP)
 # ──────────────────────────────────────────────
 
+# Valeurs de filtre typeDoc acceptées par l'API (les codes d'agrégation SOURCES_* provoquent une erreur 500).
+_TYPE_DOC_ALIASES = {
+    "CODE": "CODES", "CODES": "CODES", "SOURCES_CODE": "CODES",
+    "LEGISLATION": "LEGISLATION_FRANCAISE", "LÉGISLATION": "LEGISLATION_FRANCAISE",
+    "LEGISLATION_FRANCAISE": "LEGISLATION_FRANCAISE", "SOURCES_LEGISLATION": "LEGISLATION_FRANCAISE",
+    "JORF": "JORF", "JO": "JORF",
+    "CONVENTION_COLLECTIVE": "CONVENTION_COLLECTIVE", "CONVENTIONS_COLLECTIVES": "CONVENTION_COLLECTIVE",
+    "SOURCES_CONVCOLL": "CONVENTION_COLLECTIVE", "CONVCOLL": "CONVENTION_COLLECTIVE",
+}
+
+
+def _api_type_doc(type_doc: str) -> str:
+    key = type_doc.strip().upper().replace(" ", "_")
+    return _TYPE_DOC_ALIASES.get(key, type_doc.strip())
+
 
 def _rechercher_impl(
     client: Lex360Client,
@@ -509,7 +502,7 @@ def _rechercher_impl(
     sort = "SCORE" if tri == "pertinence" else "DOCUMENT_DATE"
     filters = None
     if type_doc:
-        filters = [{"name": "typeDoc", "values": [type_doc]}]
+        filters = [{"name": "typeDoc", "values": [_api_type_doc(type_doc)]}]
     response = client.search(requete, filters=filters, sort=sort, size=limite)
     return _format_search_results(response)
 
@@ -574,51 +567,73 @@ def _table_des_matieres_impl(client: Lex360Client, doc_id: str) -> str:
     return _format_toc(toc)
 
 
-def _arborescence_code_impl(
-    client: Lex360Client,
-    code_id_ou_nom: str,
-    profondeur: int = 3,
-) -> str:
-    """Implémentation de l'outil arborescence_code."""
-    code_id = _resolve_code_id(code_id_ou_nom)
-    tree = client.get_code_tree(code_id)
-    return _format_code_tree(tree, profondeur=profondeur)
-
-
-def _lire_article_code_impl(
-    client: Lex360Client,
-    doc_id: str,
-    annotations: bool = True,
-) -> str:
-    """Implémentation de l'outil lire_article_code."""
-    contenu = client.get_document(doc_id, format="markdown")
-    if not annotations:
-        return contenu
-
-    # Ajouter les annotations (liens doctrine + JP)
-    sections = client.get_links(doc_id, jp=False)
-    liens = _format_links(sections)
-    if liens and liens != "Aucun lien trouvé pour ce document.":
-        contenu += "\n\n---\n\n# Annotations\n\n" + liens
-
-    return contenu
-
-
 def _lire_texte_impl(client: Lex360Client, doc_id: str) -> str:
     """Implémentation de l'outil lire_texte."""
     return client.get_document(doc_id, format="auto")
+
+
+def _lire_texte_legal_impl(client: Lex360Client, **kw) -> str:
+    """Implémentation de `lire_texte_legal` (voir lex360.legis.read_legal)."""
+    return legis.read_legal(client, **kw)
+
+
+def _lire_article_code_impl(client: Lex360Client, doc_id: str, annotations: bool = True) -> str:
+    """Alias déprécié : redirige vers lire_texte_legal."""
+    return legis.read_legal(client, id=doc_id, annotations="plan" if annotations else "non")
+
+
+def _plan_texte_impl(client: Lex360Client, **kw) -> str:
+    return legis.plan(client, **kw)
+
+
+def _jurisprudence_citant_impl(client: Lex360Client, **kw) -> str:
+    return legis.citing_decisions(client, **kw)
+
+
+def _doctrine_liee_impl(client: Lex360Client, **kw) -> str:
+    return legis.related_doctrine(client, **kw)
+
+
+def _lister_codes_impl(filtre: str = "") -> str:
+    return format_codes(filtre)
 
 
 # ──────────────────────────────────────────────
 # Enregistrement des outils MCP
 # ──────────────────────────────────────────────
 
+Nature = Literal[
+    "loi", "loi organique", "loi constitutionnelle", "ordonnance", "décret", "décret-loi",
+    "arrêté", "circulaire", "instruction", "convention collective",
+]
+_P_CODE = Annotated[str, Field(description="Libellé exact d'un code (voir `lister_codes`), ex. « Code civil », « Code du travail ». Abréviations usuelles acceptées (C. civ., CPC, CSP…).")]
+_P_NATURE = Annotated[Nature | None, Field(description="Nature d'un texte non codifié (avec `numero`).")]
+_P_NUMERO = Annotated[str, Field(description="Numéro du texte, ex. « 2016-1691 » ; pour une convention collective, son IDCC (« 1486 »).")]
+_P_ARTICLE = Annotated[str, Field(description="Numéro d'article, ex. « 1240 », « L. 1234-9 », « R. 123-4 », « 17 ».")]
+_P_NOR = Annotated[str, Field(description="Numéro NOR d'un texte, ex. « ECFM1605542L ».")]
+_P_ID = Annotated[str, Field(description="Id Lexis (LG_SLD-LEGIARTI…_0WJN, LG_FULLTNC-…) ou id Légifrance (LEGIARTI…, JORFTEXT…, LEGITEXT…) ; prioritaire sur les autres champs.")]
+_P_REF = Annotated[str, Field(description="Secours : citation collée telle quelle (« art. 1240 C. civ. »). Préférer les champs structurés.")]
+
+_CIBLE = (
+    "Le texte se désigne par champs structurés, SANS recherche préalable : `code` + `article`, ou `nature` + `numero` "
+    "(+ `article`), ou `nor`, ou `id`. Si la référence est ambiguë ou introuvable, la réponse liste des candidats avec "
+    "leur `id` : rappelez l'outil avec `id=`."
+)
+
+
+def _guarded(fn, *args, **kw) -> str:
+    try:
+        return fn(*args, **kw)
+    except ValueError as e:
+        return f"❌ {e}"
+    except Exception as e:
+        return _handle_error(e)
+
 
 @mcp.tool(
     description=(
-        "Recommande les outils Lexis 360 selon le contexte juridique. "
-        "À appeler en premier pour savoir quels outils utiliser et dans quel ordre. "
-        "Sans argument, retourne un panorama général des outils disponibles."
+        "Recommande les outils Lexis 360 selon le contexte juridique et liste les codes disponibles. "
+        "À appeler en premier. Sans argument, retourne un panorama général des outils."
     ),
 )
 def guide(contexte_juridique: str = "") -> str:
@@ -628,10 +643,142 @@ def guide(contexte_juridique: str = "") -> str:
 
 @mcp.tool(
     description=(
-        "Recherche full-text dans Lexis 360 (doctrine, jurisprudence, revues, etc.). "
-        "Retourne une liste de résultats avec titre, type, date et doc_id. "
-        "Utilisez type_doc pour filtrer : JURISPRUDENCE, DOCTRINE, REVUES, FICHES_PRATIQUES, etc. "
-        "Tri par 'pertinence' (défaut) ou 'date'."
+        "Lit un article de code ou de texte (loi, ordonnance, décret, arrêté, circulaire, convention collective) "
+        "en droit positif, avec les ANNOTATIONS LexisNexis (commentaire, jurisprudence citée, renvois JurisClasseur). "
+        + _CIBLE + " "
+        "Exemples : lire_texte_legal(code=\"Code civil\", article=\"1240\") ; "
+        "lire_texte_legal(code=\"Code du travail\", article=\"L. 1234-9\", date=\"2015-06-01\") (version à une date, codes seulement) ; "
+        "lire_texte_legal(nature=\"loi\", numero=\"2016-1691\", article=\"17\") ; "
+        "lire_texte_legal(nature=\"convention collective\", numero=\"1486\"). "
+        "`annotations` : \"plan\" (défaut : titres numérotés s1, s2… avec taille), \"tout\", \"non\", \"s3,s5\" (parties du plan) "
+        "ou un mot-clé (« référé »). Sans `article`, un texte non codifié renvoie son plan. `historique=True` liste les versions. "
+        "Sortie ~8 000 car. max, `page=2` pour la suite. Textes non codifiés : consolidation courante seulement. "
+        "Si Lexis ne peut pas fournir une version ancienne (articles très cités : 700 CPC, 1240 C. civ.…), la réponse le dit "
+        "et renvoie vers un MCP Légifrance (id Légifrance fourni)."
+    ),
+)
+def lire_texte_legal(
+    code: _P_CODE = "", article: _P_ARTICLE = "", nature: _P_NATURE = None, numero: _P_NUMERO = "",
+    date: Annotated[str, Field(description="AAAA-MM-JJ : version de l'article de code en vigueur à cette date.")] = "",
+    nor: _P_NOR = "", id: _P_ID = "", reference: _P_REF = "",
+    annotations: Annotated[str, Field(description="plan | tout | non | s3,s5 | mot-clé")] = "plan",
+    historique: Annotated[bool, Field(description="Lister les versions connues de l'article.")] = False,
+    max_car: Annotated[int, Field(description="Taille de page en caractères (défaut 8000).")] = 8000,
+    page: int = 1,
+) -> str:
+    """Article de code ou de texte légal avec annotations."""
+    def run() -> str:
+        client = _get_client()
+        return _lire_texte_legal_impl(
+            client, code=code, nature=nature or "", numero=numero, article=article, date=date, nor=nor,
+            id=id, reference=reference, annotations=annotations, historique=historique, max_car=max_car, page=page)
+    return _guarded(run)
+
+
+@mcp.tool(
+    description=(
+        "Table des matières PARESSEUSE d'un code ou d'un texte : un niveau à la fois, avec la plage d'articles de chaque "
+        "section et les `id` à réutiliser. Sans `noeud` : parties et livres. Avec `noeud` (id d'une section reçu plus haut) : "
+        "ses sous-éléments ; `profondeur` (1 à 4) en montre davantage ; 120 lignes max. "
+        "Exemples : plan_texte(code=\"Code de la consommation\") ; "
+        "plan_texte(code=\"Code de la consommation\", noeud=\"LG_SLD-LEGISCTA000032227021_0WJN\", profondeur=2) ; "
+        "plan_texte(nature=\"décret\", numero=\"2019-1333\") pour un texte non codifié. "
+        "Les articles du plan se lisent avec lire_texte_legal(id=…)."
+    ),
+)
+def plan_texte(
+    code: _P_CODE = "", noeud: Annotated[str, Field(description="Id d'une section (LG_SLD-LEGISCTA…) obtenue par un appel précédent.")] = "",
+    profondeur: int = 1, nature: _P_NATURE = None, numero: _P_NUMERO = "", id: _P_ID = "", nor: _P_NOR = "",
+) -> str:
+    """Plan paresseux d'un code ou d'un texte."""
+    def run() -> str:
+        client = _get_client()
+        ident = id
+        if not (code or ident) and (nature or numero or nor):
+            res = legis.resolve(client, nature=nature or "", numero=numero, nor=nor)
+            if not res.target:
+                return legis.format_candidates(res)
+            ident = res.target.id
+        return _plan_texte_impl(client, code=code, id=ident, noeud=noeud, profondeur=profondeur)
+    return _guarded(run)
+
+
+@mcp.tool(
+    description=(
+        "Décisions de justice qui CITENT un article ou un texte (le plus récent d'abord), avec filtres. "
+        + _CIBLE + " "
+        "Exemples : jurisprudence_citant(code=\"Code civil\", article=\"1240\", juridiction=\"Cour de cassation\", depuis=\"2024-01-01\") ; "
+        "jurisprudence_citant(code=\"Code de procédure civile\", article=\"700\", juridiction=\"Cour d'appel\", q=\"référé provision\", depuis=\"2025-01-01\") ; "
+        "jurisprudence_citant(nature=\"loi\", numero=\"2016-1691\", article=\"17\"). "
+        "ATTENTION : les articles très cités (700 CPC, 1240 C. civ., L. 1235-3 C. trav., art. 37 loi 1991…) dépassent le "
+        "plafond de 10 000 décisions : la liste n'est alors PAS exhaustive ; restreignez avec `juridiction` (Cour de cassation, "
+        "Cour d'appel, Conseil d'État, Tribunal judiciaire, Conseil de prud'hommes…), `depuis`/`jusqua` (AAAA-MM-JJ) et un mot-clé `q`. "
+        "`tri` : \"date\" (défaut), \"ancien\", \"pertinence\". Lire une décision : lire_decision(id)."
+    ),
+)
+def jurisprudence_citant(
+    code: _P_CODE = "", article: _P_ARTICLE = "", nature: _P_NATURE = None, numero: _P_NUMERO = "",
+    nor: _P_NOR = "", id: _P_ID = "", reference: _P_REF = "",
+    juridiction: Annotated[str, Field(description="Libellé de juridiction (« Cour de cassation », « Cour d'appel »…) ; abréviations Cass., CA, CE acceptées.")] = "",
+    depuis: Annotated[str, Field(description="AAAA-MM-JJ")] = "", jusqua: Annotated[str, Field(description="AAAA-MM-JJ")] = "",
+    q: Annotated[str, Field(description="Mot-clé à retrouver dans les décisions citantes.")] = "",
+    page: int = 1, taille: int = 10, tri: str = "date",
+) -> str:
+    """Décisions citant un article ou un texte."""
+    def run() -> str:
+        client = _get_client()
+        return _jurisprudence_citant_impl(
+            client, code=code, nature=nature or "", numero=numero, article=article, nor=nor, id=id, reference=reference,
+            juridiction=juridiction, depuis=depuis, jusqua=jusqua, q=q, page=page, taille=taille, tri=tri)
+    return _guarded(run)
+
+
+@mcp.tool(
+    description=(
+        "Doctrine qui commente un article ou un texte : fascicules JurisClasseur (collection, n° de fascicule) ou, avec "
+        "type_doc=\"revues\", articles de revue. Les résultats qui citent expressément l'article sont marqués ✓ et classés en tête. "
+        + _CIBLE + " "
+        "Exemples : doctrine_liee(code=\"Code de commerce\", article=\"L. 442-1\") ; "
+        "doctrine_liee(code=\"Code civil\", article=\"1240\", type_doc=\"revues\") ; "
+        "doctrine_liee(nature=\"loi\", numero=\"2016-1691\"). Lire ensuite : lire_doctrine(id) (table des matières d'abord)."
+    ),
+)
+def doctrine_liee(
+    code: _P_CODE = "", article: _P_ARTICLE = "", nature: _P_NATURE = None, numero: _P_NUMERO = "",
+    nor: _P_NOR = "", id: _P_ID = "", reference: _P_REF = "",
+    type_doc: Annotated[str, Field(description="fascicules (défaut) ou revues")] = "fascicules",
+    page: int = 1, taille: int = 10,
+) -> str:
+    """Doctrine liée à un article ou un texte."""
+    def run() -> str:
+        client = _get_client()
+        return _doctrine_liee_impl(
+            client, code=code, nature=nature or "", numero=numero, article=article, nor=nor, id=id, reference=reference,
+            type_doc=type_doc, page=page, taille=taille)
+    return _guarded(run)
+
+
+@mcp.tool(
+    description=(
+        "Liste des codes juridiques disponibles (77 libellés Lexis) avec abréviations usuelles. "
+        "Le libellé exact se passe dans le paramètre `code` des outils de législation. "
+        "Exemples : lister_codes() ; lister_codes(filtre=\"travail\")."
+    ),
+)
+def lister_codes(filtre: str = "") -> str:
+    """Libellés des codes acceptés."""
+    return _lister_codes_impl(filtre)
+
+
+@mcp.tool(
+    description=(
+        "Recherche full-text dans Lexis 360. Retourne titre, type, date et doc_id. "
+        "Utilisez type_doc pour filtrer : DOCTRINE, JURISPRUDENCE, REVUES, FICHES_PRATIQUES, "
+        "CODES (articles de codes), LEGISLATION_FRANCAISE (lois, décrets, arrêtés…), JORF (Journal officiel brut), "
+        "CONVENTION_COLLECTIVE. Tri par 'pertinence' (défaut) ou 'date'. "
+        "Exemples : rechercher(\"licenciement économique\", type_doc=\"DOCTRINE\") ; "
+        "rechercher(\"IDCC 1486\", type_doc=\"CONVENTION_COLLECTIVE\"). "
+        "Pour lire un article de code ou un texte de loi, préférez lire_texte_legal (pas de recherche préalable)."
     ),
 )
 def rechercher(
@@ -691,7 +838,7 @@ def lire_doctrine(doc_id: str, sections: list[str] | None = None) -> str:
     description=(
         "Lit le texte d'une décision de justice (texte brut). "
         "Pour : arrêts de cassation (JP_*), cours d'appel (JU_*), "
-        "autres juridictions (JK_*)."
+        "autres juridictions (JK_*). Les ids viennent de jurisprudence_citant, rechercher ou rechercher_decision."
     ),
 )
 def lire_decision(doc_id: str) -> str:
@@ -721,9 +868,10 @@ def metadata_document(doc_id: str) -> str:
 
 @mcp.tool(
     description=(
-        "Liens croisés d'un document : doctrine citant, décisions liées, "
-        "textes visés dans les motifs, articles connexes. "
-        "jurisprudence=True active le mode JP (commentaires, décisions dans le même sens)."
+        "Liens croisés d'une décision ou d'un document de doctrine : doctrine citant, décisions liées, "
+        "textes visés dans les motifs. jurisprudence=True active le mode JP (commentaires, décisions dans le même sens). "
+        "Peut échouer (délai dépassé côté Lexis) sur les articles de code très cités : pour un article, "
+        "utilisez jurisprudence_citant et doctrine_liee."
     ),
 )
 def liens_document(doc_id: str, jurisprudence: bool = False) -> str:
@@ -752,8 +900,8 @@ def frise_chronologique(doc_id: str) -> str:
 
 @mcp.tool(
     description=(
-        "Table des matières d'un document structuré (fascicule, code, fiche pratique). "
-        "Retourne l'arborescence des sections avec titres."
+        "Table des matières d'un document de doctrine (fascicule, fiche pratique). "
+        "Pour un code ou un texte législatif, utilisez plan_texte."
     ),
 )
 def table_des_matieres(doc_id: str) -> str:
@@ -767,53 +915,27 @@ def table_des_matieres(doc_id: str) -> str:
 
 @mcp.tool(
     description=(
-        "Arborescence d'un code juridique français (parties, livres, titres, "
-        "chapitres, articles). Retourne la structure avec les doc_id de chaque article. "
-        "Accepte un nom humain ('Code civil', 'Code du travail', 'Code pénal'…) "
-        "ou un ID technique (SLD-LEGITEXT...). "
-        "Utilisez profondeur=1 pour un aperçu, profondeur=3 pour le détail."
-    ),
-)
-def arborescence_code(code_id_ou_nom: str, profondeur: int = 3) -> str:
-    """Structure hiérarchique d'un code juridique."""
-    try:
-        client = _get_client()
-        return _arborescence_code_impl(client, code_id_ou_nom, profondeur=profondeur)
-    except ValueError as e:
-        return f"❌ {e}"
-    except Exception as e:
-        return _handle_error(e)
-
-
-@mcp.tool(
-    description=(
-        "Lit un article de code annoté depuis Lexis 360. "
-        "Retourne le texte de l'article en Markdown, enrichi des annotations "
-        "(doctrine, jurisprudence, textes connexes) placées sous l'article. "
-        "Les doc_id d'articles s'obtiennent via arborescence_code ou rechercher. "
-        "Format : LG_SLD-LEGIARTI..._0WJN. "
-        "annotations=True (défaut) ajoute les renvois doctrine et JP."
+        "DÉPRÉCIÉ (supprimé dans une prochaine version) : utilisez lire_texte_legal, qui accepte `code` + `article` "
+        "sans id préalable (ex. lire_texte_legal(code=\"Code civil\", article=\"1240\")). "
+        "Cet alias lit un article à partir de son id (LG_SLD-LEGIARTI…_0WJN) ; annotations=True donne le plan des annotations."
     ),
 )
 def lire_article_code(doc_id: str, annotations: bool = True) -> str:
-    """Article de code annoté (texte + annotations doctrine/JP)."""
-    try:
+    """Alias déprécié de lire_texte_legal(id=…)."""
+    def run() -> str:
         client = _get_client()
         return _lire_article_code_impl(client, doc_id, annotations=annotations)
-    except Exception as e:
-        return _handle_error(e)
+    return _guarded(run)
 
 
 @mcp.tool(
     description=(
-        "Lit un texte législatif, réglementaire ou tout document non couvert "
-        "par lire_doctrine ou lire_decision. "
-        "Pour : lois, décrets, ordonnances, publications officielles, etc. "
-        "Le format de sortie est détecté automatiquement (Markdown ou texte brut)."
+        "Lit un document brut non couvert par lire_doctrine ou lire_decision (publications officielles, "
+        "documents JORF, annexes). Pour un article de code, une loi, un décret : préférez lire_texte_legal."
     ),
 )
 def lire_texte(doc_id: str) -> str:
-    """Lecture d'un texte législatif ou réglementaire."""
+    """Lecture d'un document brut."""
     try:
         client = _get_client()
         return _lire_texte_impl(client, doc_id)

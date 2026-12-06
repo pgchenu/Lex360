@@ -1,0 +1,134 @@
+{
+"data": {
+"total": 12,
+"hits": [
+{
+"id": "CC_SCC-330600_0_0QCZ",
+"score": 47.178894,
+"source": {
+"document": {
+"id": "CC_SCC-330600_0_0QCZ",
+"title": "Convention collective des Associations agréées de surveillance de la qualité de l'air - Fiche synthétique",
+"type": "SOURCES_CONVCOLL",
+"date": 1631664000000,
+"signatures": [
+"7#TT_LCCOLNAT|2230"
+]
+},
+"legislation": {}
+}
+},
+{
+"id": "CC_SCC-000070_0_0QCZ",
+"score": 47.064976,
+"source": {
+"document": {
+"id": "CC_SCC-000070_0_0QCZ",
+"title": "Convention collective du Portage salarial - Fiche synthétique",
+"type": "SOURCES_CONVCOLL",
+"date": 1759795200000,
+"signatures": [
+"7#TT_LCCOLNAT|3219"
+]
+},
+"legislation": {}
+}
+},
+{
+"id": "CC_SCC-335501_0_0QCZ",
+"score": 37.980026,
+"source": {
+"document": {
+"id": "CC_SCC-335501_0_0QCZ",
+"title": "Convention collective des Entreprises au service de la création et de l'événement - Fiche synthétique",
+"type": "SOURCES_CONVCOLL",
+"date": 1786752000000,
+"signatures": [
+"7#TT_LCCOLNAT|3252"
+]
+},
+"legislation": {}
+}
+},
+{
+"id": "CC_SCC-301800_0_0QCZ",
+"score": 34.638287,
+"source": {
+"document": {
+"id": "CC_SCC-301800_0_0QCZ",
+"title": "Convention collective des Bureaux d'études techniques, cabinets d'ingénieurs-conseils, sociétés de conseils - Fiche synthétique",
+"type": "SOURCES_CONVCOLL",
+"date": 1795651200000,
+"signatures": [
+"7#TT_LCCOLNAT|1486"
+]
+},
+"legislation": {}
+}
+},
+{
+"id": "CC_TCC-ANI067_3_0QCZ",
+"score": 28.873259,
+"source": {
+"document": {
+"id": "CC_TCC-ANI067_3_0QCZ",
+"title": "Accord national interprofessionnel du 15 novembre 2024 relatif à l’assurance chômage. - Convention 2024 - ACCORDS D’APPLICATION DU REGLEMENT GENERAL",
+"type": "SOURCES_CONVCOLL",
+"date": 1747440000000,
+"signatures": [
+"7#TT_LACCOIPN|2018"
+]
+},
+"legislation": {}
+}
+},
+{
+"id": "CC_SCC-315001_0_0QCZ",
+"score": 22.01543,
+"source": {
+"document": {
+"id": "CC_SCC-315001_0_0QCZ",
+"title": "Convention collective des Professions de la photographie. - IDCC 3168 - Fiche synthétique",
+"type": "SOURCES_CONVCOLL",
+"date": 1767916800000,
+"signatures": [
+"7#TT_LCCOLNAT|3168"
+]
+},
+"legislation": {}
+}
+},
+{
+"id": "CC_TCC-990235A_7_0QCZ",
+"score": 7.875897,
+"source": {
+"document": {
+"id": "CC_TCC-990235A_7_0QCZ",
+"title": "Accord collectif de Polyculture et élevage Ille-et-Vilaine (Exploitations) - SALAIRES ET INDEMNITES",
+"type": "SOURCES_CONVCOLL",
+"date": 1474329600000,
+"signatures": [
+"7#TT_LCCOLDEP|9351"
+]
+}
+}
+},
+{
+"id": "CC_TCC-000058_1_0QCZ",
+"score": 5.183761,
+"source": {
+"document": {
+"id": "CC_TCC-000058_1_0QCZ",
+"title": "Convention collective des Menuiseries, charpentes et constructions industrialisées et portes planes - TEXTE",
+"type": "SOURCES_CONVCOLL",
+"date": 1505606400000,
+"signatures": [
+"7#TT_LCCOLNAT|3222"
+]
+},
+"legislation": {}
+}
+}
+]
+}
+}

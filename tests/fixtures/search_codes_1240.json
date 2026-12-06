@@ -1,0 +1,175 @@
+{
+"data": {
+"total": 2734,
+"hits": [
+{
+"id": "LG_SLD-LEGIARTI000032041571_0WJN",
+"score": 229.4358,
+"source": {
+"document": {
+"id": "LG_SLD-LEGIARTI000032041571_0WJN",
+"title": "Code civil - Article 1240",
+"type": "SOURCES_CODE",
+"date": 1475280000000,
+"signatures": [
+"1#NC_CCIVIL|1240"
+]
+},
+"legislation": {
+"dateDebutValidite": 1475280000000,
+"labelArticle": "C. civ., art. 1240",
+"tocId": "SLD-LEGITEXT000006070721",
+"isCommented": true,
+"dateFinValidite": 32472144000000,
+"idRefDe": "5142836",
+"type": "ARTICLE",
+"nomCode": "NC_CCIVIL",
+"numeroArticle": "1240",
+"statutJuridique": "EJL_EJVIGUEUR",
+"nomCodeLabel": "Code civil"
+}
+}
+},
+{
+"id": "LG_SLD-LEGIARTI000032035241_0WJN",
+"score": 106.20434,
+"source": {
+"document": {
+"id": "LG_SLD-LEGIARTI000032035241_0WJN",
+"title": "Code civil - Article 1342-3",
+"type": "SOURCES_CODE",
+"date": 1475280000000,
+"signatures": [
+"1#NC_CCIVIL|1342-3"
+]
+},
+"legislation": {
+"dateDebutValidite": 1475280000000,
+"labelArticle": "C. civ., art. 1342-3",
+"tocId": "SLD-LEGITEXT000006070721",
+"isCommented": true,
+"dateFinValidite": 32472144000000,
+"idRefDe": "19798426",
+"type": "ARTICLE",
+"nomCode": "NC_CCIVIL",
+"numeroArticle": "1342-3",
+"statutJuridique": "EJL_EJVIGUEUR",
+"nomCodeLabel": "Code civil"
+}
+}
+},
+{
+"id": "LG_SLD-LEGIARTI000032023661_0WJN",
+"score": 98.955696,
+"source": {
+"document": {
+"id": "LG_SLD-LEGIARTI000032023661_0WJN",
+"title": "Code civil - Article 1245-17",
+"type": "SOURCES_CODE",
+"date": 1475280000000,
+"signatures": [
+"1#NC_CCIVIL|1245-17"
+]
+},
+"legislation": {
+"dateDebutValidite": 1475280000000,
+"labelArticle": "C. civ., art. 1245-17",
+"tocId": "SLD-LEGITEXT000006070721",
+"isCommented": true,
+"dateFinValidite": 32472144000000,
+"idRefDe": "19798437",
+"type": "ARTICLE",
+"nomCode": "NC_CCIVIL",
+"numeroArticle": "1245-17",
+"statutJuridique": "EJL_EJVIGUEUR",
+"nomCodeLabel": "Code civil"
+}
+}
+},
+{
+"id": "LG_SLD-LEGIARTI000006422426_0WJN",
+"score": 93.50189,
+"source": {
+"document": {
+"id": "LG_SLD-LEGIARTI000006422426_0WJN",
+"title": "Code civil - Article 180",
+"type": "SOURCES_CODE",
+"date": 1144195200000,
+"signatures": [
+"1#NC_CCIVIL|180"
+]
+},
+"legislation": {
+"dateDebutValidite": 1144195200000,
+"labelArticle": "C. civ., art. 180",
+"tocId": "SLD-LEGITEXT000006070721",
+"isCommented": true,
+"dateFinValidite": 32472144000000,
+"idRefDe": "5136441",
+"type": "ARTICLE",
+"nomCode": "NC_CCIVIL",
+"numeroArticle": "180",
+"statutJuridique": "EJL_EJVIGUEUR",
+"nomCodeLabel": "Code civil"
+}
+}
+},
+{
+"id": "LG_SLD-LEGIARTI000039368090_0WJN",
+"score": 90.754524,
+"source": {
+"document": {
+"id": "LG_SLD-LEGIARTI000039368090_0WJN",
+"title": "Code civil - Article 412",
+"type": "SOURCES_CODE",
+"date": 1577836800000,
+"signatures": [
+"1#NC_CCIVIL|412"
+]
+},
+"legislation": {
+"dateDebutValidite": 1577836800000,
+"labelArticle": "C. civ., art. 412",
+"tocId": "SLD-LEGITEXT000006070721",
+"isCommented": true,
+"dateFinValidite": 32472144000000,
+"idRefDe": "5138027",
+"type": "ARTICLE",
+"nomCode": "NC_CCIVIL",
+"numeroArticle": "412",
+"statutJuridique": "EJL_EJVIGUEUR",
+"nomCodeLabel": "Code civil"
+}
+}
+},
+{
+"id": "LG_SLD-LEGIARTI000006423824_0WJN",
+"score": 89.3656,
+"source": {
+"document": {
+"id": "LG_SLD-LEGIARTI000006423824_0WJN",
+"title": "Code civil - Article 266",
+"type": "SOURCES_CODE",
+"date": 1104537600000,
+"signatures": [
+"1#NC_CCIVIL|266"
+]
+},
+"legislation": {
+"dateDebutValidite": 1104537600000,
+"labelArticle": "C. civ., art. 266",
+"tocId": "SLD-LEGITEXT000006070721",
+"isCommented": true,
+"dateFinValidite": 32472144000000,
+"idRefDe": "5136711",
+"type": "ARTICLE",
+"nomCode": "NC_CCIVIL",
+"numeroArticle": "266",
+"statutJuridique": "EJL_EJVIGUEUR",
+"nomCodeLabel": "Code civil"
+}
+}
+}
+]
+}
+}

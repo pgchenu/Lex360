@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
@@ -281,3 +282,33 @@ class CodeTree(BaseModel):
     title: str = ""
     doc_id_stable: str = Field(default="", alias="doc_id_stable")
     root: list[CodeTreeNode] = Field(default_factory=list)
+
+
+# --- Législation (résolution et versions) ---
+
+@dataclass
+class LegisVersion:
+    """Une version datée d'un article de code."""
+    id: str
+    debut_ms: int | None = None
+    fin_ms: int | None = None
+    statut: str | None = None
+
+
+@dataclass
+class LegisTarget:
+    """Cible résolue d'une référence législative (article, texte, code, section, convention)."""
+    kind: str
+    id: str
+    label: str = ""
+    legi: str | None = None
+    nc: str | None = None
+    code_label: str | None = None
+    toc: str | None = None
+    article: str | None = None
+    debut: str | None = None
+    fin: str | None = None
+    statut: str | None = None
+    debut_ms: int | None = None
+    fin_ms: int | None = None
+    article_req: str | None = None

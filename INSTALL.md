@@ -26,7 +26,7 @@ Puis **quittez complètement Claude Desktop et relancez-le** pour qu'il retrouve
 
 ## Étape 1 : télécharger le fichier `.mcpb`
 
-Récupérez `lex360-0.3.0.mcpb` (ou la version la plus récente) depuis les [releases](https://github.com/pgchenu/Lex360/releases).
+Récupérez le fichier `lex360-<version>.mcpb` de la [dernière version publiée](https://github.com/pgchenu/Lex360/releases/latest).
 
 ## Étape 2 : ouvrir les extensions de Claude Desktop
 
@@ -38,7 +38,7 @@ Dans Claude Desktop, allez dans **Paramètres > Extensions** (rubrique « Applic
 
 ## Étape 3 : installer l'extension
 
-Glissez le fichier `lex360-0.3.0.mcpb` dans la zone de dépôt (ou double-cliquez dessus). Claude Desktop affiche un aperçu de l'extension et de ses 12 outils. Cliquez **Installer**.
+Glissez le fichier `.mcpb` dans la zone de dépôt (ou double-cliquez dessus). Claude Desktop affiche un aperçu de l'extension et de ses outils. Cliquez **Installer**.
 
 > Claude Desktop affiche un avertissement standard pour toutes les extensions locales (« L'installation donnera accès à tout ce qui se trouve sur votre ordinateur »). N'installez que des extensions dont vous avez confiance dans la source ; le code de celle-ci est public dans ce dépôt.
 

@@ -2,8 +2,8 @@
   "manifest_version": "0.4",
   "name": "lex360",
   "display_name": "Lex360",
-  "version": "0.3.0",
-  "description": "Doctrine juridique française, jurisprudence enrichie et navigation inter-documents via Lexis 360 Intelligence.",
+  "version": "0.4.0",
+  "description": "Doctrine juridique française, jurisprudence enrichie, codes annotés, législation et réglementation (avec annotations LexisNexis) et navigation inter-documents via Lexis 360 Intelligence.",
   "icon": "logo.png",
   "license": "MIT",
   "author": {
@@ -32,11 +32,31 @@
   "tools": [
     {
       "name": "guide",
-      "description": "Recommande les outils Lexis 360 selon le contexte juridique"
+      "description": "Recommande les outils Lexis 360 selon le contexte juridique et liste les codes"
+    },
+    {
+      "name": "lire_texte_legal",
+      "description": "Article de code, loi, ordonnance, décret, arrêté ou convention collective, avec annotations LexisNexis et version à une date"
+    },
+    {
+      "name": "plan_texte",
+      "description": "Table des matières paresseuse d'un code ou d'un texte, niveau par niveau"
+    },
+    {
+      "name": "jurisprudence_citant",
+      "description": "Décisions qui citent un article ou un texte (filtres juridiction, dates, mot-clé)"
+    },
+    {
+      "name": "doctrine_liee",
+      "description": "Fascicules JurisClasseur et revues qui commentent un article ou un texte"
+    },
+    {
+      "name": "lister_codes",
+      "description": "Liste des codes juridiques disponibles et de leurs abréviations"
     },
     {
       "name": "rechercher",
-      "description": "Recherche full-text (doctrine, jurisprudence, revues)"
+      "description": "Recherche full-text (doctrine, jurisprudence, revues, codes, législation, JORF, conventions collectives)"
     },
     {
       "name": "rechercher_decision",
@@ -64,19 +84,15 @@
     },
     {
       "name": "table_des_matieres",
-      "description": "Table des matières d'un document structuré"
-    },
-    {
-      "name": "arborescence_code",
-      "description": "Arborescence d'un code juridique (Code civil, Code pénal, etc.)"
+      "description": "Table des matières d'un document de doctrine"
     },
     {
       "name": "lire_article_code",
-      "description": "Article de code annoté (annotations doctrine et jurisprudence)"
+      "description": "Déprécié : utiliser lire_texte_legal"
     },
     {
       "name": "lire_texte",
-      "description": "Lecture de textes législatifs et réglementaires"
+      "description": "Lecture d'un document brut (publication officielle, JORF)"
     }
   ],
   "user_config": {

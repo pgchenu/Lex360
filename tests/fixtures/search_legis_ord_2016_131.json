@@ -1,0 +1,217 @@
+{
+"data": {
+"total": 1717,
+"hits": [
+{
+"id": "LG_FULLTNC-SLD-JORFTEXT000036825602_0Y6X",
+"score": 196.66913,
+"source": {
+"document": {
+"id": "LG_FULLTNC-SLD-JORFTEXT000036825602_0Y6X",
+"title": "LOI n° 2018-287 du 20 avril 2018 ratifiant l'ordonnance n° 2016-131 du 10 février 2016 portant réforme du droit des contrats, du régime général et de la preuve des obligations (1)",
+"type": "SOURCES_LEGISLATION",
+"date": 1524182400000,
+"signatures": [
+"15#2018-04-20|TT_LLOI|JUSC1612295L"
+]
+},
+"legislation": {
+"dateDebutValidite": 1538352000000,
+"isCommented": false,
+"idRefDe": "27548310",
+"statutJuridique": "EJL_EJVIGUEUR"
+}
+}
+},
+{
+"id": "LG_FULLTNC-SLD-JORFTEXT000032004939_0Y6X",
+"score": 153.13235,
+"source": {
+"document": {
+"id": "LG_FULLTNC-SLD-JORFTEXT000032004939_0Y6X",
+"title": "Ordonnance n° 2016-131 du 10 février 2016 portant réforme du droit des contrats, du régime général et de la preuve des obligations",
+"type": "SOURCES_LEGISLATION",
+"date": 1455062400000,
+"signatures": [
+"15#2016-02-10|TT_LORDO|JUSC1522466R"
+]
+},
+"legislation": {
+"dateDebutValidite": 1475280000000,
+"isCommented": false,
+"idRefDe": "25149181",
+"statutJuridique": "EJL_EJVIGUEUR"
+}
+}
+},
+{
+"id": "LG_FULLTNC-SLD-JORFTEXT000033166292_0Y6X",
+"score": 135.01459,
+"source": {
+"document": {
+"id": "LG_FULLTNC-SLD-JORFTEXT000033166292_0Y6X",
+"title": "Décret n° 2016-1278 du 29 septembre 2016 portant coordination des textes réglementaires avec l'ordonnance n° 2016-131 portant réforme du droit des contrats, du régime général et de la preuve des obligations",
+"type": "SOURCES_LEGISLATION",
+"date": 1475107200000,
+"signatures": [
+"15#2016-09-29|TT_LDECRET|JUSC1622027D"
+]
+},
+"legislation": {
+"dateDebutValidite": 1475280000000,
+"isCommented": false,
+"idRefDe": "25151438",
+"statutJuridique": "EJL_EJVIGUEUR"
+}
+}
+},
+{
+"id": "LG_FULLTNC-SLD-JORFTEXT000050980242_0Y6X",
+"score": 55.858654,
+"source": {
+"document": {
+"id": "LG_FULLTNC-SLD-JORFTEXT000050980242_0Y6X",
+"title": "Décret n° 2025-47 du 15 janvier 2025 relatif à l'ordonnance de protection et à l'ordonnance provisoire de protection immédiate",
+"type": "SOURCES_LEGISLATION",
+"date": 1736899200000,
+"signatures": [
+"15#2025-01-15|TT_LDECRET|JUSC2432283D"
+]
+},
+"legislation": {
+"dateDebutValidite": 1737072000000,
+"isCommented": false,
+"idRefDe": "32473194",
+"statutJuridique": "EJL_EJVIGUEUR"
+}
+}
+},
+{
+"id": "LG_FULLTNC-SLD-JORFTEXT000035676246_0Y6X",
+"score": 55.065594,
+"source": {
+"document": {
+"id": "LG_FULLTNC-SLD-JORFTEXT000035676246_0Y6X",
+"title": "Décret n° 2017-1416 du 28 septembre 2017 relatif à la signature électronique",
+"type": "SOURCES_LEGISLATION",
+"date": 1506556800000,
+"signatures": [
+"15#2017-09-28|TT_LDECRET|JUSC1716705D"
+]
+},
+"legislation": {
+"dateDebutValidite": 1506816000000,
+"isCommented": false,
+"idRefDe": "25158691",
+"statutJuridique": "EJL_EJVIGUEUR"
+}
+}
+},
+{
+"id": "LG_FULLTNC-SLD-JORFTEXT000049734400_0Y6X",
+"score": 55.033077,
+"source": {
+"document": {
+"id": "LG_FULLTNC-SLD-JORFTEXT000049734400_0Y6X",
+"title": "Arrêté du 17 juin 2024 fixant les modalités de délivrance de médicaments sans ordonnance après la réalisation d'un test rapide d'orientation diagnostique, les modalités de formation spécifique des pharmaciens d'officine en la matière et précisant les conditions de recours à une ordonnance de dispensation conditionnelle",
+"type": "SOURCES_LEGISLATION",
+"date": 1718582400000,
+"signatures": [
+"15#2024-06-17|TT_LARRETE|TSSP2414784A"
+]
+},
+"legislation": {
+"dateDebutValidite": 1718755200000,
+"isCommented": false,
+"idRefDe": "31675690",
+"statutJuridique": "EJL_EJVIGUEUR"
+}
+}
+},
+{
+"id": "LG_FULLTNC-SLD-JORFTEXT000049707555_0Y6X",
+"score": 54.729874,
+"source": {
+"document": {
+"id": "LG_FULLTNC-SLD-JORFTEXT000049707555_0Y6X",
+"title": "LOI n° 2024-536 du 13 juin 2024 renforçant l'ordonnance de protection et créant l'ordonnance provisoire de protection immédiate (1)",
+"type": "SOURCES_LEGISLATION",
+"date": 1718236800000,
+"signatures": [
+"15#2024-06-13|TT_LLOI|JUSX2402984L"
+]
+},
+"legislation": {
+"dateDebutValidite": 1718409600000,
+"isCommented": false,
+"idRefDe": "31663303",
+"statutJuridique": "EJL_EJVIGUEUR"
+}
+}
+},
+{
+"id": "LG_FULLTNC-SLD-JORFTEXT000051919499_0Y6X",
+"score": 50.951824,
+"source": {
+"document": {
+"id": "LG_FULLTNC-SLD-JORFTEXT000051919499_0Y6X",
+"title": "Décret n° 2025-659 du 18 juillet 2025 relatif à la commission prévue par l'article 10-1-1 de l'ordonnance n° 58-1270 du 22 décembre 1958 portant loi organique relative au statut de la magistrature",
+"type": "SOURCES_LEGISLATION",
+"date": 1752796800000,
+"signatures": [
+"15#2025-07-18|TT_LDECRET|JUSB2428958D"
+]
+},
+"legislation": {
+"dateDebutValidite": 1764547200000,
+"isCommented": false,
+"idRefDe": "33604547",
+"statutJuridique": "EJL_EJVIGUEUR"
+}
+}
+},
+{
+"id": "LG_FULLTNC-SLD-JORFTEXT000053777259_0Y6X",
+"score": 50.947628,
+"source": {
+"document": {
+"id": "LG_FULLTNC-SLD-JORFTEXT000053777259_0Y6X",
+"title": "Ordonnance n° 2026-255 du 8 avril 2026 relative à la transposition de la directive (UE) 2024/1619 du Parlement européen et du Conseil du 31 mai 2024 modifiant la directive 2013/36/UE en ce qui concerne les pouvoirs de surveillance, les sanctions, les succursales de pays tiers et les risques environnementaux, sociaux et de gouvernance",
+"type": "SOURCES_LEGISLATION",
+"date": 1775606400000,
+"signatures": [
+"15#2026-04-08|TT_LORDO|ECOT2531461R"
+]
+},
+"legislation": {
+"dateDebutValidite": 1775779200000,
+"isCommented": false,
+"idRefDe": "34929190",
+"statutJuridique": "EJL_EJVIGUEUR"
+}
+}
+},
+{
+"id": "LG_FULLTNC-SLD-JORFTEXT000054228810_0Y6X",
+"score": 50.947628,
+"source": {
+"document": {
+"id": "LG_FULLTNC-SLD-JORFTEXT000054228810_0Y6X",
+"title": "Ordonnance n° 2026-466 du 10 juin 2026 portant extension ou adaptation de diverses dispositions du code monétaire et financier dans les collectivités de l'article 74 de la Constitution et en Nouvelle-Calédonie",
+"type": "SOURCES_LEGISLATION",
+"date": 1781049600000,
+"signatures": [
+"15#2026-06-10|TT_LORDO|ECOT2607701R"
+]
+},
+"legislation": {
+"dateDebutValidite": 1781222400000,
+"isCommented": false,
+"idRefDe": "35296953",
+"statutJuridique": "EJL_EJVIGUEUR"
+}
+}
+}
+]
+}
+}

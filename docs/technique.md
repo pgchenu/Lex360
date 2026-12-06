@@ -60,25 +60,37 @@ localStorage.getItem('access_token')
 
 Le mécanisme complet (OIDC, WAM par IP, `refresh_token`...) est décrit dans [api-lexis360.md](api-lexis360.md#mécanisme-dauthentification).
 
-## Outils MCP (12)
+## Outils MCP (16)
 
-Le serveur (`lex360-mcp`, transport stdio) expose 12 outils (déclarés dans `lex360/mcp_server.py` et `manifest.json`) et un prompt `guide_lexis360` qui injecte un guide d'orientation en français : pourquoi mobiliser Lexis 360, conventions de `doc_id`, workflows recommandés, économie de tokens.
+Le serveur (`lex360-mcp`, transport stdio) expose 16 outils (déclarés dans `lex360/mcp_server.py` et `manifest.json`, dont la liste est vérifiée par `tests/test_07_mcp.py`) et un prompt `guide_lexis360` qui injecte un guide d'orientation en français : pourquoi mobiliser Lexis 360, conventions de `doc_id`, workflows recommandés, économie de tokens.
+
+Les outils de législation (`lex360/legis.py`) sont conçus pour un agent : le texte se désigne par des **champs structurés** (aucune recherche préalable, aucune analyse de citation obligatoire) et la résolution a lieu dans l'outil. Voir [proposition-legislation.md](proposition-legislation.md) pour le détail de ce qui a été construit et des limites.
 
 ### Recherche
 
 | Outil | Paramètres | Description |
 |-------|-----------|-------------|
 | `guide` | `contexte_juridique: str = ""` | Recommande les outils selon le contexte juridique (à appeler en premier). Sans argument : panorama général. |
-| `rechercher` | `requete: str`, `type_doc: str = ""`, `limite: int = 10`, `tri: str = "pertinence"` | Recherche full-text (doctrine, jurisprudence, revues...). `type_doc` : `JURISPRUDENCE`, `DOCTRINE`, `REVUES`, `FICHES_PRATIQUES`... Tri par `pertinence` ou `date`. Retourne titre, type, date et `doc_id`. |
+| `rechercher` | `requete: str`, `type_doc: str = ""`, `limite: int = 10`, `tri: str = "pertinence"` | Recherche full-text. `type_doc` : `JURISPRUDENCE`, `DOCTRINE`, `REVUES`, `FICHES_PRATIQUES`, `CODES`, `LEGISLATION_FRANCAISE`, `JORF`, `CONVENTION_COLLECTIVE` (les anciens `SOURCES_CODE`, `SOURCES_LEGISLATION` sont convertis). Tri par `pertinence` ou `date`. Retourne titre, type, date et `doc_id`. |
 | `rechercher_decision` | `numero: str`, `strict: bool = True` | Recherche par numéro : pourvoi (`22-84.760`), JurisData (`2025-017611`), RG (`19/01466`). `strict=True` ne garde que les décisions portant ce numéro ; `False` inclut celles qui le citent. |
 
-### Codes annotés et textes
+### Législation et réglementation
 
-| Outil | Paramètres | Description |
-|-------|-----------|-------------|
-| `arborescence_code` | `code_id_ou_nom: str`, `profondeur: int = 3` | Structure d'un code (parties, livres, titres, chapitres, articles) avec le `doc_id` de chaque article. Accepte un nom (« Code civil », « Code du travail »...) ou un identifiant technique `SLD-LEGITEXT...`. `profondeur=1` pour un aperçu. |
-| `lire_article_code` | `doc_id: str`, `annotations: bool = True` | Article de code annoté en Markdown, avec renvois doctrine et jurisprudence. `doc_id` du type `LG_SLD-LEGIARTI..._0WJN`, obtenu via `arborescence_code` ou `rechercher`. |
-| `lire_texte` | `doc_id: str` | Lois, décrets, ordonnances, publications officielles et tout document non couvert par `lire_doctrine` / `lire_decision`. Format détecté automatiquement. |
+Champs communs de ciblage (tous optionnels, aucun obligatoire individuellement) : `code` (libellé exact Lexis, voir `lister_codes` ; abréviations `C. civ.`, `CPC`, `CSP`... acceptées), `article` (`1240`, `L. 1234-9`, `17`), `nature` (énumération : loi, loi organique, loi constitutionnelle, ordonnance, décret, décret-loi, arrêté, circulaire, instruction, convention collective), `numero` (`2016-1691`, ou IDCC), `nor`, `id` (id Lexis ou Légifrance `LEGIARTI`/`LEGISCTA`/`JORFTEXT`/`LEGITEXT`, prioritaire), `reference` (citation collée telle quelle, repli). Une référence ambiguë ou introuvable renvoie une liste courte de candidats avec leur `id`, jamais une erreur.
+
+| Outil | Paramètres propres | Description |
+|-------|-------------------|-------------|
+| `lire_texte_legal` | `date`, `annotations = "plan"`, `historique = False`, `max_car = 8000`, `page = 1` | Article de code, loi, ordonnance, décret, arrêté, circulaire ou fiche de convention collective, avec les **annotations LexisNexis** : `plan` (titres numérotés `s1`, `s2`... et taille), `tout`, `non`, `s3,s5` ou un mot-clé. `date` (AAAA-MM-JJ, codes seulement) lit la version en vigueur à cette date (voir limites). Sans `article`, un texte non codifié renvoie son plan. Sortie paginée. |
+| `plan_texte` | `noeud`, `profondeur = 1` | Table des matières paresseuse : parties/livres puis, avec `noeud=<id>`, les sous-sections et leurs plages d'articles (`[L. 211-1 → L. 253-2]`), 120 lignes et ~7 000 caractères max. |
+| `jurisprudence_citant` | `juridiction`, `depuis`, `jusqua`, `q`, `page`, `taille`, `tri = "date"` | Décisions citant un article ou un texte (recherche `legiFiltre`), plus récentes d'abord. Au-delà de 10 000 résultats (plafond Lexis), le total est présenté comme `≥ 10 000` et l'agent est invité à filtrer. Les doublons texte intégral / analyse JurisData sont écartés. |
+| `doctrine_liee` | `type_doc = "fascicules"` ou `"revues"`, `page`, `taille` | Fascicules JurisClasseur (ou revues) commentant l'article ; ceux qui le citent expressément (vérifié sur `taxo.leg_refcited_article`) sont marqués `✓` et classés en tête. |
+| `lister_codes` | `filtre` | Les 77 libellés de codes et leurs abréviations. |
+| `lire_article_code` | `doc_id`, `annotations = True` | **Déprécié**, supprimé dans une prochaine version : redirige vers `lire_texte_legal(id=doc_id)`. |
+| `lire_texte` | `doc_id` | Document brut non couvert par les outils ci-dessus (publications officielles, documents JORF...). |
+
+**Table des codes.** Les libellés et les identifiants d'arbre (`SLD-LEGITEXT…`) viennent de Lexis (agrégat `CODE` du filtre `typeDoc=CODES`), livrés sous forme d'instantané `lex360/data/codes.json` ; `lex360.legis.refresh_codes(client)` le régénère dans `~/.lex360/codes.json` (prioritaire). Seules les abréviations sont saisies à la main (`ABBR`, vérifiées par les tests). Le libellé du code est aussi un filtre de recherche (`{"name": "code", "values": ["Code civil"]}`) : une résolution coûte un appel `search`.
+
+**Pourquoi `/api/navigation/links` n'est jamais essentiel.** Cet endpoint (graphe interne `api-graph`) échoue de façon déterministe (500 « Gateway Timeout ») sur les articles cités par des centaines de milliers de décisions (art. 700 CPC...). Il n'est utilisé qu'en dernier recours pour les versions datées ; les décisions citantes passent par `search` + `legiFiltre`, la doctrine par `search` + `typeDoc=DOCTRINE`, le plan par `/api/navigation/codes/{SLD-LEGITEXT…}` (élagué côté serveur MCP, mis en cache 7 jours dans `~/.lex360/cache`).
 
 ### Doctrine et jurisprudence
 
@@ -92,9 +104,9 @@ Le serveur (`lex360-mcp`, transport stdio) expose 12 outils (déclarés dans `le
 
 | Outil | Paramètres | Description |
 |-------|-----------|-------------|
-| `liens_document` | `doc_id: str`, `jurisprudence: bool = False` | Doctrine citant, décisions liées, textes visés, articles connexes. `jurisprudence=True` active le mode JP (commentaires, décisions dans le même sens). |
+| `liens_document` | `doc_id: str`, `jurisprudence: bool = False` | Doctrine citant, décisions liées, textes visés, articles connexes. `jurisprudence=True` active le mode JP (commentaires, décisions dans le même sens). Pour un article de code très cité, l'appel peut échouer côté Lexis : utiliser `jurisprudence_citant` / `doctrine_liee`. |
 | `frise_chronologique` | `doc_id: str` | Parcours procédural de l'affaire (TGI, CA, Cass.) avec dates, solutions, numéros. |
-| `table_des_matieres` | `doc_id: str` | Arborescence des sections d'un document structuré (fascicule, code, fiche pratique). |
+| `table_des_matieres` | `doc_id: str` | Arborescence des sections d'un document de doctrine (fascicule, fiche pratique). Pour un code ou un texte : `plan_texte`. |
 
 ## Utilisation avec Claude Code et autres clients MCP
 

@@ -1,0 +1,175 @@
+{
+"data": {
+"total": 2623,
+"hits": [
+{
+"id": "LG_SLD-LEGIARTI000045268436_0WJN",
+"score": 389.17734,
+"source": {
+"document": {
+"id": "LG_SLD-LEGIARTI000045268436_0WJN",
+"title": "Code de procédure civile - Article 700",
+"type": "SOURCES_CODE",
+"date": 1645920000000,
+"signatures": [
+"1#NC_CPROCV|700"
+]
+},
+"legislation": {
+"dateDebutValidite": 1645920000000,
+"labelArticle": "CPC, art. 700",
+"isCommented": true,
+"tocId": "SLD-LEGITEXT000006070716",
+"dateFinValidite": 32472144000000,
+"idRefDe": "5156245",
+"type": "ARTICLE",
+"nomCode": "NC_CPROCV",
+"numeroArticle": "700",
+"statutJuridique": "EJL_EJVIGUEUR",
+"nomCodeLabel": "Code de procédure civile"
+}
+}
+},
+{
+"id": "LG_SLD-LEGIARTI000039485117_0WJN",
+"score": 183.62807,
+"source": {
+"document": {
+"id": "LG_SLD-LEGIARTI000039485117_0WJN",
+"title": "Code de procédure civile - Article 514-1",
+"type": "SOURCES_CODE",
+"date": 1577836800000,
+"signatures": [
+"1#NC_CPROCV|514-1"
+]
+},
+"legislation": {
+"dateDebutValidite": 1577836800000,
+"labelArticle": "CPC, art. 514-1",
+"tocId": "SLD-LEGITEXT000006070716",
+"isCommented": true,
+"dateFinValidite": 32472144000000,
+"idRefDe": "28377928",
+"type": "ARTICLE",
+"nomCode": "NC_CPROCV",
+"numeroArticle": "514-1",
+"statutJuridique": "EJL_EJVIGUEUR",
+"nomCodeLabel": "Code de procédure civile"
+}
+}
+},
+{
+"id": "LG_SLD-LEGIARTI000042941174_0WJN",
+"score": 177.23877,
+"source": {
+"document": {
+"id": "LG_SLD-LEGIARTI000042941174_0WJN",
+"title": "Code de procédure civile - Article 696",
+"type": "SOURCES_CODE",
+"date": 1609459200000,
+"signatures": [
+"1#NC_CPROCV|696"
+]
+},
+"legislation": {
+"dateDebutValidite": 1609459200000,
+"labelArticle": "CPC, art. 696",
+"tocId": "SLD-LEGITEXT000006070716",
+"isCommented": true,
+"dateFinValidite": 32472144000000,
+"idRefDe": "8618697",
+"type": "ARTICLE",
+"nomCode": "NC_CPROCV",
+"numeroArticle": "696",
+"statutJuridique": "EJL_EJVIGUEUR",
+"nomCodeLabel": "Code de procédure civile"
+}
+}
+},
+{
+"id": "LG_SLD-LEGIARTI000034747739_0WJN",
+"score": 175.0445,
+"source": {
+"document": {
+"id": "LG_SLD-LEGIARTI000034747739_0WJN",
+"title": "Code de procédure civile - Article 32-1",
+"type": "SOURCES_CODE",
+"date": 1494460800000,
+"signatures": [
+"1#NC_CPROCV|32-1"
+]
+},
+"legislation": {
+"dateDebutValidite": 1494460800000,
+"labelArticle": "CPC, art. 32-1",
+"tocId": "SLD-LEGITEXT000006070716",
+"isCommented": true,
+"dateFinValidite": 32472144000000,
+"idRefDe": "5153199",
+"type": "ARTICLE",
+"nomCode": "NC_CPROCV",
+"numeroArticle": "32-1",
+"statutJuridique": "EJL_EJVIGUEUR",
+"nomCodeLabel": "Code de procédure civile"
+}
+}
+},
+{
+"id": "LG_SLD-LEGIARTI000006410620_0WJN",
+"score": 170.80179,
+"source": {
+"document": {
+"id": "LG_SLD-LEGIARTI000006410620_0WJN",
+"title": "Code de procédure civile - Article 395",
+"type": "SOURCES_CODE",
+"date": 189302400000,
+"signatures": [
+"1#NC_CPROCV|395"
+]
+},
+"legislation": {
+"dateDebutValidite": 189302400000,
+"labelArticle": "CPC, art. 395",
+"tocId": "SLD-LEGITEXT000006070716",
+"isCommented": true,
+"dateFinValidite": 32472144000000,
+"idRefDe": "5154775",
+"type": "ARTICLE",
+"nomCode": "NC_CPROCV",
+"numeroArticle": "395",
+"statutJuridique": "EJL_EJVIGUEUR",
+"nomCodeLabel": "Code de procédure civile"
+}
+}
+},
+{
+"id": "LG_SLD-LEGIARTI000048868927_0WJN",
+"score": 170.3717,
+"source": {
+"document": {
+"id": "LG_SLD-LEGIARTI000048868927_0WJN",
+"title": "Code de procédure civile - Article 912",
+"type": "SOURCES_CODE",
+"date": 1725148800000,
+"signatures": [
+"1#NC_CPROCV|912"
+]
+},
+"legislation": {
+"dateDebutValidite": 1725148800000,
+"labelArticle": "CPC, art. 912",
+"isCommented": true,
+"tocId": "SLD-LEGITEXT000006070716",
+"dateFinValidite": 32472144000000,
+"idRefDe": "5157157",
+"type": "ARTICLE",
+"nomCode": "NC_CPROCV",
+"numeroArticle": "912",
+"statutJuridique": "EJL_EJVIGUEUR",
+"nomCodeLabel": "Code de procédure civile"
+}
+}
+}
+]
+}
+}

@@ -1,0 +1,464 @@
+[
+ {
+  "nc": "NC_CSANTE",
+  "label": "Code de la santé publique",
+  "count": 17640,
+  "toc": "SLD-LEGITEXT000006072665"
+ },
+ {
+  "nc": "NC_CTRAV",
+  "label": "Code du travail",
+  "count": 16946,
+  "toc": "SLD-LEGITEXT000006072050"
+ },
+ {
+  "nc": "NC_CRURAL",
+  "label": "Code rural et de la pêche maritime",
+  "count": 12815,
+  "toc": "SLD-LEGITEXT000006071367"
+ },
+ {
+  "nc": "NC_CTRANSPORT",
+  "label": "Code des transports",
+  "count": 12759,
+  "toc": "SLD-LEGITEXT000023086525"
+ },
+ {
+  "nc": "NC_CSECU",
+  "label": "Code de la sécurité sociale",
+  "count": 10058,
+  "toc": "SLD-LEGITEXT000006073189"
+ },
+ {
+  "nc": "NC_CENV",
+  "label": "Code de l'environnement",
+  "count": 9757,
+  "toc": "SLD-LEGITEXT000006074220"
+ },
+ {
+  "nc": "NC_CCOLTER",
+  "label": "Code général des collectivités territoriales",
+  "count": 9549,
+  "toc": "SLD-LEGITEXT000006070633"
+ },
+ {
+  "nc": "NC_CCOMMER",
+  "label": "Code de commerce",
+  "count": 9195,
+  "toc": "SLD-LEGITEXT000005634379"
+ },
+ {
+  "nc": "NC_CMOFIN",
+  "label": "Code monétaire et financier",
+  "count": 7909,
+  "toc": "SLD-LEGITEXT000006072026"
+ },
+ {
+  "nc": "NC_CIMPOT",
+  "label": "Code général des impôts",
+  "count": 7070,
+  "toc": "SLD-LEGITEXT000006069577"
+ },
+ {
+  "nc": "NC_CEDU",
+  "label": "Code de l'éducation",
+  "count": 6707,
+  "toc": "SLD-LEGITEXT000006071191"
+ },
+ {
+  "nc": "NC_CGEFONPU",
+  "label": "Code général de la fonction publique",
+  "count": 5948,
+  "toc": "SLD-LEGITEXT000044416551"
+ },
+ {
+  "nc": "NC_CPROPEN",
+  "label": "Code de procédure pénale",
+  "count": 5569,
+  "toc": "SLD-LEGITEXT000006071154"
+ },
+ {
+  "nc": "NC_CCONSTR",
+  "label": "Code de la construction et de l'habitation",
+  "count": 5371,
+  "toc": "SLD-LEGITEXT000006074096"
+ },
+ {
+  "nc": "NC_CACTSOC",
+  "label": "Code de l'action sociale et des familles",
+  "count": 4876,
+  "toc": "SLD-LEGITEXT000006074069"
+ },
+ {
+  "nc": "NC_CDEFENS",
+  "label": "Code de la défense",
+  "count": 4792,
+  "toc": "SLD-LEGITEXT000006071307"
+ },
+ {
+  "nc": "NC_CENERGIE",
+  "label": "Code de l'énergie",
+  "count": 4230,
+  "toc": "SLD-LEGITEXT000023983208"
+ },
+ {
+  "nc": "NC_CSECUINT",
+  "label": "Code de la sécurité intérieure",
+  "count": 4105,
+  "toc": "SLD-LEGITEXT000025503132"
+ },
+ {
+  "nc": "NC_CETRANG",
+  "label": "Code de l'entrée et du séjour des étrangers et du droit d'asile",
+  "count": 3666,
+  "toc": "SLD-LEGITEXT000006070158"
+ },
+ {
+  "nc": "NC_CURBA",
+  "label": "Code de l'urbanisme",
+  "count": 3429,
+  "toc": "SLD-LEGITEXT000006074075"
+ },
+ {
+  "nc": "NC_CASSUR",
+  "label": "Code des assurances",
+  "count": 3318,
+  "toc": "SLD-LEGITEXT000006073984"
+ },
+ {
+  "nc": "NC_CCOPUBL",
+  "label": "Code de la commande publique",
+  "count": 2991,
+  "toc": "SLD-LEGITEXT000037701019"
+ },
+ {
+  "nc": "NC_CCONSO",
+  "label": "Code de la consommation",
+  "count": 2960,
+  "toc": "SLD-LEGITEXT000006069565"
+ },
+ {
+  "nc": "NC_CCINEMAIA",
+  "label": "Code du cinéma et de l'image animée",
+  "count": 2925,
+  "toc": "SLD-LEGITEXT000020908868"
+ },
+ {
+  "nc": "NC_CCIVIL",
+  "label": "Code civil",
+  "count": 2734,
+  "toc": "SLD-LEGITEXT000006070721"
+ },
+ {
+  "nc": "NC_CPENIT",
+  "label": "Code pénitentiaire",
+  "count": 2642,
+  "toc": "SLD-LEGITEXT000045476241"
+ },
+ {
+  "nc": "NC_CPROCV",
+  "label": "Code de procédure civile",
+  "count": 2623,
+  "toc": "SLD-LEGITEXT000006070716"
+ },
+ {
+  "nc": "NC_CIMPBS",
+  "label": "Code des impositions sur les biens et services",
+  "count": 2469,
+  "toc": "SLD-LEGITEXT000044595989"
+ },
+ {
+  "nc": "NC_CSPORT",
+  "label": "Code du sport",
+  "count": 2465,
+  "toc": "SLD-LEGITEXT000006071318"
+ },
+ {
+  "nc": "NC_CPROINT",
+  "label": "Code de la propriété intellectuelle",
+  "count": 2372,
+  "toc": "SLD-LEGITEXT000006069414"
+ },
+ {
+  "nc": "NC_CPATRI",
+  "label": "Code du patrimoine",
+  "count": 2107,
+  "toc": "SLD-LEGITEXT000006074236"
+ },
+ {
+  "nc": "NC_CJURFIN",
+  "label": "Code des juridictions financières",
+  "count": 1835,
+  "toc": "SLD-LEGITEXT000006070249"
+ },
+ {
+  "nc": "NC_CPENAL",
+  "label": "Code pénal",
+  "count": 1798,
+  "toc": "SLD-LEGITEXT000006070719"
+ },
+ {
+  "nc": "NC_CJUSAM",
+  "label": "Code de justice administrative",
+  "count": 1776,
+  "toc": "SLD-LEGITEXT000006070933"
+ },
+ {
+  "nc": "NC_CGPPP",
+  "label": "Code général de la propriété des personnes publiques",
+  "count": 1757,
+  "toc": "SLD-LEGITEXT000006070299"
+ },
+ {
+  "nc": "NC_CELECT",
+  "label": "Code électoral",
+  "count": 1520,
+  "toc": "SLD-LEGITEXT000006070239"
+ },
+ {
+  "nc": "NC_CRECHERCHE",
+  "label": "Code de la recherche",
+  "count": 1497,
+  "toc": "SLD-LEGITEXT000006071190"
+ },
+ {
+  "nc": "NC_CROUTE",
+  "label": "Code de la route",
+  "count": 1488,
+  "toc": "SLD-LEGITEXT000006074228"
+ },
+ {
+  "nc": "NC_CPENMIL",
+  "label": "Code des pensions militaires d'invalidité et des victimes de guerre",
+  "count": 1469,
+  "toc": "SLD-LEGITEXT000006074068"
+ },
+ {
+  "nc": "NC_CFORET2012",
+  "label": "Code forestier (nouveau)",
+  "count": 1448,
+  "toc": "SLD-LEGITEXT000025244092"
+ },
+ {
+  "nc": "NC_CDOUANE",
+  "label": "Code des douanes",
+  "count": 1410,
+  "toc": "SLD-LEGITEXT000006071570"
+ },
+ {
+  "nc": "NC_CORGJUD",
+  "label": "Code de l'organisation judiciaire",
+  "count": 1383,
+  "toc": "SLD-LEGITEXT000006071164"
+ },
+ {
+  "nc": "NC_CPRFISC",
+  "label": "Livre des procédures fiscales",
+  "count": 1331,
+  "toc": "SLD-LEGITEXT000006069583"
+ },
+ {
+  "nc": "NC_CCOMMUNNC",
+  "label": "Code des communes de la Nouvelle-Calédonie",
+  "count": 1099,
+  "toc": "SLD-LEGITEXT000006070300"
+ },
+ {
+  "nc": "NC_CPCEXEC",
+  "label": "Code des procédures civiles d'exécution",
+  "count": 1079,
+  "toc": "SLD-LEGITEXT000025024948"
+ },
+ {
+  "nc": "NC_CTOURISM",
+  "label": "Code du tourisme",
+  "count": 951,
+  "toc": "SLD-LEGITEXT000006074073"
+ },
+ {
+  "nc": "NC_CPOSTE2",
+  "label": "Code des postes et des communications électroniques",
+  "count": 941,
+  "toc": "SLD-LEGITEXT000006070987"
+ },
+ {
+  "nc": "NC_CMILI",
+  "label": "Code de justice militaire (nouveau)",
+  "count": 916,
+  "toc": "SLD-LEGITEXT000006071360"
+ },
+ {
+  "nc": "NC_CMINIER",
+  "label": "Code minier (nouveau)",
+  "count": 902,
+  "toc": "SLD-LEGITEXT000023501962"
+ },
+ {
+  "nc": "NC_CJUSPENMI",
+  "label": "Code de la justice pénale des mineurs",
+  "count": 818,
+  "toc": "SLD-LEGITEXT000039086952"
+ },
+ {
+  "nc": "NC_CSERNAT",
+  "label": "Code du service national",
+  "count": 791,
+  "toc": "SLD-LEGITEXT000006071335"
+ },
+ {
+  "nc": "NC_CMUTUAL",
+  "label": "Code de la mutualité",
+  "count": 709,
+  "toc": "SLD-LEGITEXT000006074067"
+ },
+ {
+  "nc": "NC_CCRPA",
+  "label": "Code des relations entre le public et l'administration",
+  "count": 639,
+  "toc": "SLD-LEGITEXT000031366350"
+ },
+ {
+  "nc": "NC_CVOIRIE",
+  "label": "Code de la voirie routière",
+  "count": 618,
+  "toc": "SLD-LEGITEXT000006070667"
+ },
+ {
+  "nc": "NC_CARTIS",
+  "label": "Code de l'artisanat",
+  "count": 579,
+  "toc": "SLD-LEGITEXT000006075116"
+ },
+ {
+  "nc": "NC_CEXPRO",
+  "label": "Code de l'expropriation pour cause d'utilité publique",
+  "count": 546,
+  "toc": "SLD-LEGITEXT000006074224"
+ },
+ {
+  "nc": "NC_CDOMAIN",
+  "label": "Code du domaine de l'État",
+  "count": 427,
+  "toc": "SLD-LEGITEXT000006070208"
+ },
+ {
+  "nc": "NC_CCOMMUN",
+  "label": "Code des communes",
+  "count": 285,
+  "toc": "SLD-LEGITEXT000006070162"
+ },
+ {
+  "nc": "NC_CPENCIV",
+  "label": "Code des pensions civiles et militaires de retraite",
+  "count": 243,
+  "toc": "SLD-LEGITEXT000006070302"
+ },
+ {
+  "nc": "NC_CLEGHON",
+  "label": "Code de la légion d'honneur et de la médaille militaire",
+  "count": 158,
+  "toc": "SLD-LEGITEXT000006071007"
+ },
+ {
+  "nc": "NC_CMINIER1956",
+  "label": "Code minier (1956)",
+  "count": 123,
+  "toc": "SLD-LEGITEXT000006071785"
+ },
+ {
+  "nc": "NC_CARCHI",
+  "label": "Code de déontologie des architectes",
+  "count": 61,
+  "toc": "SLD-LEGITEXT000006074232"
+ },
+ {
+  "nc": "NC_CAVCIV",
+  "label": "Code de l'aviation civile",
+  "count": 53,
+  "toc": "SLD-LEGITEXT000006074234"
+ },
+ {
+  "nc": "NC_CPORT",
+  "label": "Code des ports maritimes",
+  "count": 47,
+  "toc": "SLD-LEGITEXT000006074233"
+ },
+ {
+  "nc": "NC_CPEMACPP",
+  "label": "Code des pensions de retraite des marins français de commerce, de pêche ou de plaisance",
+  "count": 31,
+  "toc": "SLD-LEGITEXT000006074068"
+ },
+ {
+  "nc": "NC_CDOUAMAY",
+  "label": "Code des douanes de Mayotte",
+  "count": 16,
+  "toc": "SLD-LEGITEXT000006071645"
+ },
+ {
+  "nc": "NC_CDECPMAY",
+  "label": "Code du domaine de l'Etat et des collectivités publiques applicable à la collectivité territoriale de Mayotte",
+  "count": 10,
+  "toc": "SLD-LEGITEXT000006074235"
+ },
+ {
+  "nc": "NC_CRURANC",
+  "label": "Code rural (ancien)",
+  "count": 10,
+  "toc": "SLD-LEGITEXT000006071366"
+ },
+ {
+  "nc": "NC_CTRAMAY",
+  "label": "Code du travail applicable dans la collectivité territoriale de Mayotte",
+  "count": 9,
+  "toc": "SLD-LEGITEXT000006072052"
+ },
+ {
+  "nc": "NC_CMARMAR",
+  "label": "Code disciplinaire et pénal de la marine marchande",
+  "count": 6,
+  "toc": "SLD-LEGITEXT000006071188"
+ },
+ {
+  "nc": "NC_CIMPOT2",
+  "label": "Code général des impôts, annexe 2",
+  "count": 3,
+  "toc": "SLD-LEGITEXT000006069569"
+ },
+ {
+  "nc": "NC_CMONNAI",
+  "label": "Code des instruments monétaires et des médailles",
+  "count": 3,
+  "toc": "SLD-LEGITEXT000006070666"
+ },
+ {
+  "nc": "NC_CTRVMAR",
+  "label": "Code du travail maritime",
+  "count": 3,
+  "toc": "SLD-LEGITEXT000006072051"
+ },
+ {
+  "nc": "NC_CFAMIL",
+  "label": "Code de la famille et de l'aide sociale",
+  "count": 2,
+  "toc": "SLD-LEGITEXT000006072637"
+ },
+ {
+  "nc": "NC_CIMPOT4",
+  "label": "Code général des impôts, annexe 4",
+  "count": 2,
+  "toc": "SLD-LEGITEXT000006069576"
+ },
+ {
+  "nc": "NC_CFLUV",
+  "label": "Code du domaine public fluvial et de la navigation intérieure",
+  "count": 1,
+  "toc": "SLD-LEGITEXT000006074237"
+ },
+ {
+  "nc": "NC_CIMPOT3",
+  "label": "Code général des impôts, annexe 3",
+  "count": 1,
+  "toc": "SLD-LEGITEXT000006069574"
+ }
+]

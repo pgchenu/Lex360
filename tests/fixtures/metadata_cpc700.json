@@ -1,0 +1,147 @@
+{
+"LG_SLD-LEGIARTI000045268436_0WJN": {
+"_id": "LG_SLD-LEGIARTI000045268436_0WJN",
+"creationDate": 1647716389273,
+"document": {
+"combiningId": "5156245",
+"date": 1645920000000,
+"docIdStable": "LG_SLD-LEGIARTI000045268436_0WJN",
+"id": "LG_SLD-LEGIARTI000045268436_0WJN",
+"kid": "SLD-LEGIARTI000045268436",
+"thematique": "CT_CTFR",
+"title": "Code de procédure civile - Article 700",
+"type": "SOURCES_CODE",
+"typeContenu": "TCO_TCNLEGCNS",
+"creationDate": 1647716176000,
+"signatures": [
+"1#NC_CPROCV|700"
+],
+"commentedBy": 0,
+"nbDecPosterior": 0,
+"nbDecSimilaire": 0
+},
+"from": "rdf",
+"legislation": {
+"type": "ARTICLE",
+"nomCode": "NC_CPROCV",
+"statutJuridique": "EJL_EJVIGUEUR",
+"dateDebutValidite": 1645920000000,
+"dateFinValidite": 32472144000000,
+"numeroArticle": "700",
+"labelArticle": "CPC, art. 700",
+"idRefDe": "5156245",
+"isCommented": true,
+"tocId": "SLD-LEGITEXT000006070716",
+"refDe": [
+"06F69E203F9AA39626E4FE9E9D6A2B68"
+]
+},
+"updateDate": 1791807202427
+},
+"LG_SLD-LEGIARTI000006411119_0WJN": {
+"_id": "LG_SLD-LEGIARTI000006411119_0WJN",
+"document": {
+"combiningId": "5156245",
+"date": 207532800000,
+"docIdStable": "LG_SLD-LEGIARTI000006411119_0WJN",
+"id": "LG_SLD-LEGIARTI000006411119_0WJN",
+"kid": "SLD-LEGIARTI000006411119",
+"thematique": "CT_CTFR",
+"type": "SOURCES_CODE",
+"typeContenu": "TCO_TCNLEGCNS",
+"title": "Code de procédure civile - Article 700",
+"creationDate": 1587834116892,
+"signatures": [
+"1#NC_CPROCV|700"
+]
+},
+"legislation": {
+"type": "ARTICLE",
+"nomCode": "NC_CPROCV",
+"statutJuridique": "EJL_EJMODIF",
+"dateDebutValidite": 207532800000,
+"dateFinValidite": 694224000000,
+"numeroArticle": "700",
+"labelArticle": "CPC, art. 700",
+"idRefDe": "5156245",
+"isCommented": false,
+"refDe": [
+"06F69E203F9AA39626E4FE9E9D6A2B68"
+]
+},
+"updateDate": 1791807166622,
+"from": "rdf"
+},
+"LG_SLD-LEGIARTI000006411120_0WJN": {
+"_id": "LG_SLD-LEGIARTI000006411120_0WJN",
+"document": {
+"combiningId": "5156245",
+"date": 694224000000,
+"docIdStable": "LG_SLD-LEGIARTI000006411120_0WJN",
+"id": "LG_SLD-LEGIARTI000006411120_0WJN",
+"kid": "SLD-LEGIARTI000006411120",
+"thematique": "CT_CTFR",
+"type": "SOURCES_CODE",
+"typeContenu": "TCO_TCNLEGCNS",
+"title": "Code de procédure civile - Article 700",
+"creationDate": 1587834116894,
+"signatures": [
+"1#NC_CPROCV|700"
+]
+},
+"legislation": {
+"type": "ARTICLE",
+"nomCode": "NC_CPROCV",
+"statutJuridique": "EJL_EJMODIF",
+"dateDebutValidite": 694224000000,
+"dateFinValidite": 1388448000000,
+"numeroArticle": "700",
+"labelArticle": "CPC, art. 700",
+"idRefDe": "5156245",
+"isCommented": false,
+"refDe": [
+"06F69E203F9AA39626E4FE9E9D6A2B68"
+]
+},
+"updateDate": 1791807511617,
+"from": "rdf"
+},
+"LG_SLD-LEGIARTI000006411121_0WJN": {
+"_id": "LG_SLD-LEGIARTI000006411121_0WJN",
+"document": {
+"combiningId": "5156248",
+"date": 254448000000,
+"docIdStable": "LG_SLD-LEGIARTI000006411121_0WJN",
+"id": "LG_SLD-LEGIARTI000006411121_0WJN",
+"kid": "SLD-LEGIARTI000006411121",
+"thematique": "CT_CTFR",
+"type": "SOURCES_CODE",
+"typeContenu": "TCO_TCNLEGCNS",
+"title": "Code de procédure civile - Article 701",
+"creationDate": 1587818999475,
+"signatures": [
+"1#NC_CPROCV|701"
+],
+"commentedBy": 0,
+"nbDecPosterior": 0,
+"nbDecSimilaire": 0
+},
+"legislation": {
+"type": "ARTICLE",
+"nomCode": "NC_CPROCV",
+"statutJuridique": "EJL_EJVIGUEUR",
+"dateDebutValidite": 254448000000,
+"dateFinValidite": 32472144000000,
+"numeroArticle": "701",
+"labelArticle": "CPC, art. 701",
+"idRefDe": "5156248",
+"tocId": "SLD-LEGITEXT000006070716",
+"isCommented": false,
+"refDe": [
+"7BADAC09497336AF7E1A29BBC3084744"
+]
+},
+"updateDate": 1761822380305,
+"from": "rdf"
+}
+}

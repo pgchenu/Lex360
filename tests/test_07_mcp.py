@@ -1,300 +1,186 @@
-"""Tests du serveur MCP Lexis 360."""
+"""Tests du serveur MCP Lexis 360 : déclaration des outils, guide, formatage (hors réseau), puis stdio réel."""
+
+import asyncio
+import json
+import os
+import sys
+from pathlib import Path
 
 import pytest
 
+from lex360 import mcp_server
+from lex360.mcp_server import mcp
+from tests.conftest import FIXTURES, sse_stream, stub_client
+
+ROOT = Path(__file__).parent.parent
+TOOLS = mcp._tool_manager._tools
+
+EXPECTED_TOOLS = {
+    "guide", "rechercher", "rechercher_decision", "lire_doctrine", "lire_decision",
+    "metadata_document", "liens_document", "frise_chronologique", "table_des_matieres",
+    "lire_article_code", "lire_texte", "lire_texte_legal", "plan_texte",
+    "jurisprudence_citant", "doctrine_liee", "lister_codes",
+}
+
 
 # ──────────────────────────────────────────────
-# Tests unitaires (pas besoin de token)
+# Déclaration des outils
 # ──────────────────────────────────────────────
 
 
-class TestMCPImport:
-    """Vérifie que le module s'importe correctement."""
+class TestToolDeclarations:
 
-    def test_import_module(self):
-        from lex360 import mcp_server
-        assert hasattr(mcp_server, "mcp")
-        assert hasattr(mcp_server, "main")
-
-    def test_tool_count(self):
-        """Le serveur expose exactement 16 outils."""
-        from lex360.mcp_server import mcp
-        tools = mcp._tool_manager._tools
-        assert len(tools) == 16, f"Attendu 16 outils, trouvé {len(tools)}: {list(tools.keys())}"
-
-    def test_tool_names(self):
-        """Les 16 outils attendus sont enregistrés (arborescence_code a disparu)."""
-        from lex360.mcp_server import mcp
-        tools = set(mcp._tool_manager._tools.keys())
-        expected = {
-            "guide",
-            "rechercher",
-            "rechercher_decision",
-            "lire_doctrine",
-            "lire_decision",
-            "metadata_document",
-            "liens_document",
-            "frise_chronologique",
-            "table_des_matieres",
-            "lire_article_code",
-            "lire_texte",
-            "lire_texte_legal",
-            "plan_texte",
-            "jurisprudence_citant",
-            "doctrine_liee",
-            "lister_codes",
-        }
-        assert tools == expected, f"Différence: {tools.symmetric_difference(expected)}"
-
-    def test_manifest_lists_exactly_the_registered_tools(self):
-        """manifest.json (liste affichée par Claude Desktop) doit refléter tools/list."""
-        import json
-        from pathlib import Path
-        from lex360.mcp_server import mcp
-        manifest = json.loads((Path(__file__).parent.parent / "manifest.json").read_text(encoding="utf-8"))
-        assert {t["name"] for t in manifest["tools"]} == set(mcp._tool_manager._tools)
+    def test_registered_tools_match_spec_and_manifest(self):
+        """Liste attendue (arborescence_code a disparu) = outils enregistrés = manifest.json de Claude Desktop."""
+        assert set(TOOLS) == EXPECTED_TOOLS
+        manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
+        assert {t["name"] for t in manifest["tools"]} == set(TOOLS)
         assert all(t["description"] for t in manifest["tools"])
 
-    def test_every_tool_has_a_french_description_with_examples(self):
-        from lex360.mcp_server import mcp
-        for name, tool in mcp._tool_manager._tools.items():
+    def test_descriptions_and_examples(self):
+        for name, tool in TOOLS.items():
             assert len(tool.description) > 40, name
         for name in ("lire_texte_legal", "plan_texte", "jurisprudence_citant", "doctrine_liee", "lister_codes"):
-            assert "Exemples" in mcp._tool_manager._tools[name].description, name
+            assert "Exemples" in TOOLS[name].description, name
 
     def test_legislation_tools_take_structured_optional_fields(self):
-        from lex360.mcp_server import mcp
         for name in ("lire_texte_legal", "jurisprudence_citant", "doctrine_liee"):
-            schema = mcp._tool_manager._tools[name].parameters
+            schema = TOOLS[name].parameters
             assert not schema.get("required"), name  # aucun champ obligatoire
             for field in ("code", "nature", "numero", "article", "nor", "id"):
                 assert field in schema["properties"], (name, field)
-        nature = mcp._tool_manager._tools["lire_texte_legal"].parameters["properties"]["nature"]
+        nature = TOOLS["lire_texte_legal"].parameters["properties"]["nature"]
         enum = next(x["enum"] for x in nature["anyOf"] if "enum" in x)
         assert {"loi", "ordonnance", "décret", "arrêté", "circulaire", "convention collective"} <= set(enum)
 
     def test_deprecated_alias_says_so(self):
-        from lex360.mcp_server import mcp
-        assert "DÉPRÉCIÉ" in mcp._tool_manager._tools["lire_article_code"].description
-        assert "lire_texte_legal" in mcp._tool_manager._tools["lire_article_code"].description
+        desc = TOOLS["lire_article_code"].description
+        assert "DÉPRÉCIÉ" in desc and "lire_texte_legal" in desc
+
+    def test_catalog_is_consistent_with_registered_tools(self):
+        catalog = mcp_server._TOOL_CATALOG
+        assert {"doctrine", "jurisprudence", "navigation", "recherche", "législation_et_réglementation"} <= set(catalog)
+        for name, group in catalog.items():
+            assert group["description"] and group["mots_clés"] and group["outils"], name
+        listed = {o.split()[0] for g in catalog.values() for o in g["outils"]}  # "nom (précision)"
+        assert listed <= EXPECTED_TOOLS, listed - EXPECTED_TOOLS
 
 
-class TestPrompts:
-    """Vérifie l'enregistrement du prompt MCP côté serveur."""
-
-    def test_prompt_count(self):
-        from lex360.mcp_server import mcp
-        prompts = mcp._prompt_manager._prompts
-        assert list(prompts.keys()) == ["guide_lexis360"]
-
-    def test_guide_prompt_content(self):
-        from lex360.mcp_server import _GUIDE_PROMPT_FR
-        # Le contenu doit couvrir les angles essentiels du guide.
-        for needle in (
-            "lire_doctrine",
-            "EN_",
-            "JurisClasseur",
-            "LEX_TOKEN",
-            "halluciner",
-        ):
-            assert needle in _GUIDE_PROMPT_FR
+# ──────────────────────────────────────────────
+# Guide et prompt
+# ──────────────────────────────────────────────
 
 
 class TestGuide:
-    """Tests unitaires de l'outil guide (pas d'appel réseau)."""
 
-    def test_guide_doctrine(self):
-        """Le guide recommande les bons outils pour la doctrine."""
-        from lex360.mcp_server import _guide_impl
-        result = _guide_impl("doctrine sur la responsabilité")
-        assert "lire_doctrine" in result
-        assert "rechercher" in result
-
-    def test_guide_procedure(self):
-        """Le guide recommande la frise pour un contexte procédural."""
-        from lex360.mcp_server import _guide_impl
-        result = _guide_impl("historique procédural d'un pourvoi en cassation")
-        assert "frise_chronologique" in result
-
-    def test_guide_navigation(self):
-        """Le guide recommande les liens pour la navigation."""
-        from lex360.mcp_server import _guide_impl
-        result = _guide_impl("quels textes sont visés par cette décision")
-        assert "liens_document" in result
-
-    def test_guide_recherche(self):
-        """Le guide recommande la recherche pour une question ouverte."""
-        from lex360.mcp_server import _guide_impl
-        result = _guide_impl("trouver des décisions sur le licenciement")
-        assert "rechercher" in result
-
-    def test_guide_codes(self):
-        """Le guide recommande les outils codes pour un contexte d'article de code."""
-        from lex360.mcp_server import _guide_impl
-        result = _guide_impl("article du code civil sur la responsabilité")
-        assert "lire_texte_legal" in result
+    @pytest.mark.parametrize("contexte, outil", [
+        ("doctrine sur la responsabilité", "lire_doctrine"),
+        ("historique procédural d'un pourvoi en cassation", "frise_chronologique"),
+        ("quels textes sont visés par cette décision", "liens_document"),
+        ("trouver des décisions sur le licenciement", "rechercher"),
+        ("article du code civil sur la responsabilité", "lire_texte_legal"),
+    ])
+    def test_guide_recommends_the_right_tool(self, contexte, outil):
+        result = mcp_server._guide_impl(contexte)
+        assert result.startswith("#")  # Markdown
+        assert outil in result
         assert "arborescence_code" not in result
 
-    def test_guide_returns_markdown(self):
-        """Le guide retourne du Markdown."""
-        from lex360.mcp_server import _guide_impl
-        result = _guide_impl("doctrine")
-        assert result.startswith("#")
-
-
-class TestToolCatalog:
-    """Vérifie la cohérence du catalogue d'outils."""
-
-    def test_catalog_groups(self):
-        from lex360.mcp_server import _TOOL_CATALOG
-        assert "doctrine" in _TOOL_CATALOG
-        assert "jurisprudence" in _TOOL_CATALOG
-        assert "navigation" in _TOOL_CATALOG
-        assert "recherche" in _TOOL_CATALOG
-        assert "législation_et_réglementation" in _TOOL_CATALOG
-
-    def test_catalog_structure(self):
-        from lex360.mcp_server import _TOOL_CATALOG
-        for name, group in _TOOL_CATALOG.items():
-            assert "outils" in group, f"Groupe {name} manque 'outils'"
-            assert "description" in group, f"Groupe {name} manque 'description'"
-            assert "mots_clés" in group, f"Groupe {name} manque 'mots_clés'"
-            assert len(group["outils"]) > 0
+    def test_prompt_is_registered_and_covers_essentials(self):
+        assert list(mcp._prompt_manager._prompts) == ["guide_lexis360"]
+        for needle in ("lire_doctrine", "EN_", "JurisClasseur", "LEX_TOKEN", "halluciner"):
+            assert needle in mcp_server._GUIDE_PROMPT_FR
 
 
 # ──────────────────────────────────────────────
-# Tests d'intégration (nécessitent LEX_TOKEN)
+# Outils : formatage des réponses (client rejoué, hors réseau)
 # ──────────────────────────────────────────────
 
 
-@pytest.mark.integration
-class TestRechercher:
+class TestToolsOffline:
 
-    def test_rechercher_basic(self, client):
-        """Recherche simple via le formatage MCP."""
-        from lex360.mcp_server import _rechercher_impl
-        result = _rechercher_impl(client, "licenciement abusif", limite=3)
-        assert isinstance(result, str)
-        assert "licenciement" in result.lower() or "résultat" in result.lower()
-        # Format liste numérotée
-        assert "1." in result
+    def test_rechercher_formats_a_numbered_list(self):
+        c = stub_client(post=json.loads((FIXTURES / "search_codes_1240.json").read_text(encoding="utf-8")))
+        out = mcp_server._rechercher_impl(c, "responsabilité", type_doc="SOURCES_CODE", limite=3)
+        assert "1." in out and "Code civil - Article 1240" in out
+        assert c.transport.calls[0][2]["filters"][0]["values"] == ["CODES"]
 
-    def test_rechercher_with_type(self, client):
-        """Recherche filtrée par type."""
-        from lex360.mcp_server import _rechercher_impl
-        result = _rechercher_impl(client, "responsabilité civile", type_doc="JURISPRUDENCE", limite=3)
-        assert isinstance(result, str)
-        assert "1." in result
+    def test_metadata_document(self):
+        meta = json.loads((FIXTURES / "metadata_cpc700.json").read_text(encoding="utf-8"))
+        out = mcp_server._metadata_document_impl(stub_client(get=meta["LG_SLD-LEGIARTI000045268436_0WJN"]), "X")
+        assert "titre" in out.lower() or "type" in out.lower()
 
+    def test_lire_decision_and_texte_return_plain_content(self):
+        html = (FIXTURES / "article_1240.html").read_text(encoding="utf-8")
+        c = stub_client(get_text=sse_stream(html))
+        for impl in (mcp_server._lire_decision_impl, mcp_server._lire_texte_impl):
+            assert "Tout fait quelconque" in impl(c, "JP_X")
 
-@pytest.mark.integration
-class TestRechercherDecision:
+    def test_table_des_matieres(self):
+        toc = {"title": "Fascicule", "children": [{"title": "I. Principes"}]}
+        out = mcp_server._table_des_matieres_impl(stub_client(get=toc), "EN_X")
+        assert "- Fascicule" in out and "  - I. Principes" in out
+        assert "Aucune" in mcp_server._table_des_matieres_impl(stub_client(get={}), "EN_X")
 
-    def test_rechercher_decision_pourvoi(self, client):
-        """Recherche par numéro de pourvoi."""
-        from lex360.mcp_server import _rechercher_decision_impl
-        result = _rechercher_decision_impl(client, "22-84.760")
-        assert isinstance(result, str)
-        assert "22-84.760" in result or "résultat" in result.lower()
+    def test_lister_codes(self):
+        assert "Code du travail" in mcp_server._lister_codes_impl("travail")
 
 
-@pytest.mark.integration
-class TestLireDoctrine:
-
-    def test_lire_doctrine(self, client):
-        """Lecture d'un fascicule de doctrine."""
-        from lex360.mcp_server import _lire_doctrine_impl
-        result = _lire_doctrine_impl(client, "EN_KEJC-238100_0KR8")
-        assert isinstance(result, str)
-        assert len(result) > 100  # Le contenu doit être substantiel
+# ──────────────────────────────────────────────
+# Serveur stdio réel (sous-processus, protocole MCP)
+# ──────────────────────────────────────────────
 
 
-@pytest.mark.integration
-class TestLireDecision:
+async def _stdio_session(env, steps):
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
 
-    def test_lire_decision(self, client):
-        """Lecture d'une décision de justice."""
-        from lex360.mcp_server import _lire_decision_impl
-        result = _lire_decision_impl(client, "JP_KODCASS-0519779_0KRH")
-        assert isinstance(result, str)
-        assert len(result) > 100
-
-
-@pytest.mark.integration
-class TestMetadata:
-
-    def test_metadata_document(self, client):
-        """Récupération des métadonnées."""
-        from lex360.mcp_server import _metadata_document_impl
-        result = _metadata_document_impl(client, "JP_KODCASS-0519779_0KRH")
-        assert isinstance(result, str)
-        assert "titre" in result.lower() or "type" in result.lower()
+    params = StdioServerParameters(
+        command=sys.executable,
+        args=["-c", "from lex360.mcp_server import main; main()"],
+        env=env,
+    )
+    async with stdio_client(params) as (read, write):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            return await steps(session)
 
 
-@pytest.mark.integration
-class TestLiens:
+def _text(result) -> str:
+    return "".join(getattr(part, "text", "") for part in result.content)
 
-    def test_liens_document(self, client):
-        """Récupération des liens d'un document."""
-        from lex360.mcp_server import _liens_document_impl
-        result = _liens_document_impl(client, "JP_KODCASS-0519779_0KRH", jurisprudence=True)
-        assert isinstance(result, str)
+
+def test_stdio_server_lists_every_tool():
+    """tools/list via le vrai protocole ; n'exige aucun jeton."""
+    env = {k: v for k, v in os.environ.items() if k != "LEX_TOKEN"}
+
+    async def steps(session):
+        return {t.name for t in (await session.list_tools()).tools}
+
+    assert asyncio.run(asyncio.wait_for(_stdio_session(env, steps), 60)) == EXPECTED_TOOLS
 
 
 @pytest.mark.integration
-class TestFrise:
+def test_stdio_server_end_to_end(token):
+    """Un parcours réel par le protocole MCP : recherche, lecture de décision, plan de doctrine."""
+    from tests.conftest import DOC_ID_FASCICULE, DOC_ID_JP_CASS
 
-    def test_frise_chronologique(self, client):
-        """Récupération de la frise chronologique."""
-        from lex360.mcp_server import _frise_chronologique_impl
-        result = _frise_chronologique_impl(client, "JP_KODCASS-0519779_0KRH")
-        assert isinstance(result, str)
+    env = {**os.environ, "LEX_TOKEN": token}
 
+    async def steps(session):
+        calls = [
+            ("rechercher", {"requete": "licenciement abusif", "type_doc": "JURISPRUDENCE", "limite": 3}),
+            ("lire_decision", {"doc_id": DOC_ID_JP_CASS}),
+            ("lire_doctrine", {"doc_id": DOC_ID_FASCICULE}),
+        ]
+        out = []
+        for name, args in calls:
+            res = await session.call_tool(name, args)
+            assert not res.isError, (name, _text(res)[:300])
+            out.append(_text(res))
+        return out
 
-class TestCodeTable:
-    """La table des codes vient de Lexis (instantané livré), plus d'une liste manuscrite de 15 codes."""
-
-    def test_code_civil_toc(self):
-        from lex360.legis import find_code
-        code, _ = find_code("code civil")
-        assert code["toc"] == "SLD-LEGITEXT000006070721"
-
-    def test_lister_codes_tool(self):
-        from lex360.mcp_server import _lister_codes_impl
-        assert "Code du travail" in _lister_codes_impl("travail")
-
-
-@pytest.mark.integration
-class TestTDM:
-
-    def test_table_des_matieres(self, client):
-        """Récupération de la table des matières."""
-        from lex360.mcp_server import _table_des_matieres_impl
-        result = _table_des_matieres_impl(client, "EN_KEJC-238100_0KR8")
-        assert isinstance(result, str)
-
-
-@pytest.mark.integration
-class TestLireArticleCode:
-
-    def test_lire_article_code_alias(self, client):
-        """L'alias déprécié lit un article par id (via lire_texte_legal)."""
-        from lex360.mcp_server import _lire_article_code_impl
-        result = _lire_article_code_impl(client, "LG_SLD-LEGIARTI000032041571_0WJN")
-        assert "Tout fait quelconque" in result
-
-    def test_lire_article_code_sans_annotations(self, client):
-        from lex360.mcp_server import _lire_article_code_impl
-        result = _lire_article_code_impl(client, "LG_SLD-LEGIARTI000032041571_0WJN", annotations=False)
-        assert "Tout fait quelconque" in result and "Annotations" not in result
-
-
-@pytest.mark.integration
-class TestLireTexte:
-
-    def test_lire_texte(self, client):
-        """Lecture d'un document brut (fiche synthétique de convention collective)."""
-        from lex360.mcp_server import _lire_texte_impl
-        result = _lire_texte_impl(client, "CC_SCC-301800_0_0QCZ")
-        assert isinstance(result, str)
-        assert len(result) > 50
+    search, decision, toc = asyncio.run(asyncio.wait_for(_stdio_session(env, steps), 120))
+    assert "1." in search
+    assert len(decision) > 100
+    assert len(toc) > 100

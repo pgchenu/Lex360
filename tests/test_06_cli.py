@@ -1,84 +1,86 @@
-"""Tests de la CLI (exécutés en subprocess)."""
+"""Tests de la CLI, exécutée en processus (CliRunner) : plus rapide qu'un subprocess et mesurée par la couverture."""
 
-import os
-import subprocess
-import sys
+import contextlib
+import json
+import time
 
 import pytest
+from click.testing import CliRunner
+
+from lex360 import cli
+from lex360.auth import TokenManager
+from lex360.exceptions import NotFoundError
+from tests.conftest import DOC_ID_FASCICULE, FIXTURES, make_jwt, stub_client
+
+SEARCH_JSON = json.loads((FIXTURES / "search_codes_1240.json").read_text(encoding="utf-8"))
+runner = CliRunner()
 
 
 @pytest.fixture
-def cli_env():
-    """Environnement avec LEX_TOKEN pour les commandes CLI."""
-    env = os.environ.copy()
-    token = env.get("LEX_TOKEN")
-    if not token:
-        from tests.conftest import TOKEN_ENV_PATH
-        if TOKEN_ENV_PATH.exists():
-            token = TOKEN_ENV_PATH.read_text(encoding="utf-8").strip()
-            env["LEX_TOKEN"] = token
-    if not token:
-        pytest.skip("LEX_TOKEN non défini")
-    return env
+def token_file(tmp_path, monkeypatch):
+    """Isole `login` du vrai ~/.lex360/token.json."""
+    path = tmp_path / "token.json"
+    monkeypatch.setattr(cli, "TokenManager", lambda: TokenManager(token_path=path))
+    return path
 
 
-def run_cli(*args, env):
-    """Lance lex360 en subprocess et retourne le résultat."""
-    result = subprocess.run(
-        [sys.executable, "-c",
-         "import sys; sys.argv[0] = 'lex360'; from lex360.cli import main; main()",
-         *args],
-        capture_output=True, text=True, env=env, timeout=120,
-    )
-    return result
+@pytest.fixture
+def stub(monkeypatch):
+    """Remplace le client de la CLI par un client rejoué ; retourne le constructeur."""
+    def install(**kw):
+        c = stub_client(**kw)
+        monkeypatch.setattr(cli, "_make_client", lambda: contextlib.nullcontext(c))
+        return c
+    return install
 
 
-class TestCliLogin:
+class TestCliOffline:
 
-    def test_login_with_token(self, cli_env):
-        """lex360 login --token sauvegarde le token."""
-        token = cli_env["LEX_TOKEN"]
-        result = run_cli("login", "--token", token, env=cli_env)
-        assert result.returncode == 0
-        assert "sauvegardé" in result.stdout.lower() or "Token" in result.stdout
+    def test_login_saves_a_well_formed_token(self, token_file):
+        tok = make_jwt(time.time() + 3600)
+        result = runner.invoke(cli.main, ["login", "--token", tok])
+        assert result.exit_code == 0, result.output
+        assert json.loads(token_file.read_text())["access_token"] == tok
 
+    def test_login_refuses_garbage_and_saves_nothing(self, token_file):
+        result = runner.invoke(cli.main, ["login", "--token", "pas-un-jeton"])
+        assert result.exit_code == 1
+        assert not token_file.exists()
 
-@pytest.mark.integration
-class TestCliSearch:
+    def test_search_text_and_json(self, stub):
+        stub(post=SEARCH_JSON)
+        text = runner.invoke(cli.main, ["search", "responsabilité", "--limit", "2"])
+        assert text.exit_code == 0 and "résultats" in text.output and "Code civil" in text.output
+        data = runner.invoke(cli.main, ["search", "responsabilité", "--json"])
+        assert json.loads(data.output)["data"]["hits"]
 
-    def test_search(self, cli_env):
-        """lex360 search retourne des résultats."""
-        result = run_cli("search", "contrat de travail", "--limit", "2", env=cli_env)
-        assert result.returncode == 0, f"stderr: {result.stderr}"
-        assert "résultats" in result.stdout.lower()
+    def test_search_detects_case_number(self, stub):
+        c = stub(post=SEARCH_JSON)
+        result = runner.invoke(cli.main, ["search", "22-84.760"])
+        assert "pourvoi" in result.output
+        assert c.transport.calls[0][2]["q"] == '"22-84.760"'
 
-    def test_search_by_number(self, cli_env):
-        """lex360 search avec un numéro de pourvoi."""
-        result = run_cli("search", "22-84.760", env=cli_env)
-        assert result.returncode == 0, f"stderr: {result.stderr}"
-        assert "pourvoi" in result.stderr.lower()
-
-
-@pytest.mark.integration
-class TestCliDoc:
-
-    def test_doc_meta(self, cli_env):
-        """lex360 doc meta affiche les métadonnées en JSON."""
-        result = run_cli("doc", "meta", "EN_KEJC-238100_0KR8", env=cli_env)
-        assert result.returncode == 0, f"stderr: {result.stderr}"
-        assert "{" in result.stdout
-
-    def test_doc_read(self, cli_env):
-        """lex360 doc read affiche le contenu."""
-        result = run_cli("doc", "read", "EN_KEJC-238100_0KR8", env=cli_env)
-        assert result.returncode == 0, f"stderr: {result.stderr}"
-        assert len(result.stdout) > 100
+    def test_lexis_errors_are_friendly_not_tracebacks(self, monkeypatch):
+        class Boom:
+            def __enter__(self):
+                raise NotFoundError("introuvable", doc_id="X")
+            def __exit__(self, *a):
+                return False
+        monkeypatch.setattr(cli, "_make_client", Boom)
+        result = runner.invoke(cli.main, ["doc", "read", "X"])
+        assert result.exit_code == 1 and result.output.startswith("Erreur")
+        assert "Traceback" not in result.output
 
 
 @pytest.mark.integration
-class TestCliLinks:
+class TestCliLive:
+    """Un parcours réel suffit : la CLI ne fait que mettre en forme les appels du client."""
 
-    def test_links(self, cli_env):
-        """lex360 links affiche les liens."""
-        result = run_cli("links", "JP_KODCASS-0519779_0KRH", "--jp", env=cli_env)
-        assert result.returncode == 0, f"stderr: {result.stderr}"
+    def test_search_then_read(self, token):
+        found = runner.invoke(cli.main, ["search", "22-84.760", "--limit", "2"])
+        assert found.exit_code == 0, found.output
+        assert "pourvoi" in found.output.lower()
+
+        read = runner.invoke(cli.main, ["doc", "read", DOC_ID_FASCICULE])
+        assert read.exit_code == 0, read.output
+        assert len(read.output) > 100

@@ -1,4 +1,4 @@
-"""Tests de la gestion des tokens JWT."""
+"""Tests de la gestion des tokens JWT (hors réseau) et du jeton réel (intégration)."""
 
 import json
 import time
@@ -6,58 +6,43 @@ import time
 import pytest
 
 from lex360.auth import (
+    TokenManager,
     decode_jwt_payload,
     get_token_expiry,
     is_token_expired,
-    TokenManager,
 )
+from lex360.exceptions import AuthError
+from tests.conftest import make_jwt
 
 
-class TestJwtDecode:
-
-    def test_decode_valid_jwt(self, token):
-        """Décode le payload d'un token JWT valide."""
-        payload = decode_jwt_payload(token)
-        assert isinstance(payload, dict)
-        assert "exp" in payload, "Le token ne contient pas de claim 'exp'"
-
-    def test_get_expiry(self, token):
-        """Récupère la date d'expiration du token."""
-        exp = get_token_expiry(token)
-        assert exp is not None
-        assert exp > 0
-
-    def test_token_not_expired(self, token):
-        """Le token de test ne doit pas être expiré."""
-        assert not is_token_expired(token), "Le token de test est expiré"
-
-    def test_decode_invalid_jwt(self):
-        """Un JWT invalide doit lever AuthError."""
-        from lex360.exceptions import AuthError
-        with pytest.raises(AuthError):
-            decode_jwt_payload("not.a.valid-jwt")
+def test_jwt_decode_and_expiry():
+    exp = time.time() + 3600
+    tok = make_jwt(exp)
+    assert decode_jwt_payload(tok)["sub"] == "x"
+    assert get_token_expiry(tok) == exp
+    assert not is_token_expired(tok)
+    assert is_token_expired(make_jwt(time.time() - 60))
 
 
-class TestTokenManager:
+def test_decode_invalid_jwt():
+    with pytest.raises(AuthError):
+        decode_jwt_payload("not.a.valid-jwt")
 
-    def test_save_and_load(self, token, tmp_path):
-        """Sauvegarde et recharge un token depuis un fichier."""
-        path = tmp_path / "token.json"
-        tm = TokenManager(token_path=path)
-        tm.save(token)
 
-        # Vérifier le fichier
-        data = json.loads(path.read_text())
-        assert data["access_token"] == token
-        assert "expires_at" in data
+def test_token_manager_save_and_load(tmp_path, monkeypatch):
+    monkeypatch.delenv("LEX_TOKEN", raising=False)
+    tok = make_jwt(time.time() + 3600)
+    path = tmp_path / "token.json"
+    TokenManager(token_path=path).save(tok)
 
-        # Recharger
-        tm2 = TokenManager(token_path=path)
-        loaded = tm2.load()
-        assert loaded == token
+    data = json.loads(path.read_text())
+    assert data["access_token"] == tok
+    assert "expires_at" in data
+    assert TokenManager(token_path=path).load() == tok
 
-    def test_set_token(self, token):
-        """set_token définit le token sans sauvegarder."""
-        tm = TokenManager()
-        tm.set_token(token)
-        assert tm.access_token == token
+
+@pytest.mark.integration
+def test_live_token_is_accepted(token, client):
+    """Auth de bout en bout : le jeton réel n'est pas expiré et /whoami répond."""
+    assert not is_token_expired(token), "Le token de test est expiré"
+    assert client.transport.get("/api/user/whoami")

@@ -1,88 +1,72 @@
-"""Tests des endpoints de recherche."""
+"""Tests de la recherche : hors réseau (corps de requête, filtrage) puis intégration."""
+
+import json
 
 import pytest
 
 from lex360.models import SearchResponse
 from lex360.search import detect_number_type
+from tests.conftest import FIXTURES, stub_client
+
+SEARCH_JSON = json.loads((FIXTURES / "search_codes_1240.json").read_text(encoding="utf-8"))
 
 
-class TestDetectNumberType:
-    """Tests unitaires de la détection de numéros (pas besoin de token)."""
+@pytest.mark.parametrize("text, expected", [
+    ("22-84.760", "pourvoi"),
+    ("24-15.901", "pourvoi"),
+    ("2025-017611", "jurisdata"),
+    ("19/01466", "rg"),
+    ("1900123", "requete"),
+    ("licenciement abusif", None),
+    ("", None),
+])
+def test_detect_number_type(text, expected):
+    assert detect_number_type(text) == expected
 
-    def test_pourvoi(self):
-        assert detect_number_type("22-84.760") == "pourvoi"
-        assert detect_number_type("24-15.901") == "pourvoi"
 
-    def test_jurisdata(self):
-        assert detect_number_type("2025-017611") == "jurisdata"
-        assert detect_number_type("2024-010199") == "jurisdata"
+class TestSearchOffline:
 
-    def test_rg(self):
-        assert detect_number_type("19/01466") == "rg"
-        assert detect_number_type("22/03456") == "rg"
+    def test_body_and_alias_postfilter(self):
+        """Un alias typeDoc part vers l'API sous sa valeur parente, avec 3x plus de hits, puis post-filtre."""
+        c = stub_client(post=SEARCH_JSON)
+        res = c.search("responsabilité", filters=[{"name": "typeDoc", "values": ["SOURCES_CODE"]}],
+                       sort="DOCUMENT_DATE", size=2, offset=4)
+        _, path, body = c.transport.calls[0]
+        assert path == "/api/recherche//search"  # double slash intentionnel
+        assert body["filters"] == [{"name": "typeDoc", "values": ["CODES"]}]
+        assert (body["size"], body["offset"]) == (6, 4)
+        assert body["sorts"][0]["field"] == "DOCUMENT_DATE"
+        assert isinstance(res, SearchResponse) and len(res.data.hits) == 2  # tronqué à `size`
 
-    def test_requete(self):
-        assert detect_number_type("1900123") == "requete"
-        assert detect_number_type("456789") == "requete"
-
-    def test_unknown(self):
-        assert detect_number_type("licenciement abusif") is None
-        assert detect_number_type("") is None
+    def test_search_by_number_strict_keeps_only_the_decision_itself(self):
+        c = stub_client(post=SEARCH_JSON)  # aucun hit ne porte ce numéro
+        assert c.search_by_number("22-84.760").data.hits == []
+        assert c.transport.calls[0][2]["q"] == '"22-84.760"'
+        assert len(c.search_by_number("22-84.760", strict=False).data.hits) == 6
 
 
 @pytest.mark.integration
-class TestSearch:
-
-    def test_search_basic(self, client):
-        """Recherche simple retourne des résultats."""
-        result = client.search("licenciement abusif", size=3)
-        assert isinstance(result, SearchResponse)
-        assert result.data.total > 0
-        assert len(result.data.hits) > 0
-        assert len(result.data.hits) <= 3
-
-    def test_search_hit_structure(self, client):
-        """Les hits contiennent les champs attendus."""
-        result = client.search("contrat de travail", size=1)
-        hit = result.data.hits[0]
-        assert hit.id
-        assert hit.title
-        assert hit.doc_type
+class TestSearchLive:
 
     def test_search_with_type_filter(self, client):
-        """Recherche filtrée par type de document."""
         result = client.search(
             "responsabilité civile",
             filters=[{"name": "typeDoc", "values": ["JURISPRUDENCE"]}],
             size=3,
         )
-        assert result.data.total > 0
-        for hit in result.data.hits:
-            assert "JURISPRUDENCE" in hit.doc_type
-
-    def test_search_sort_by_date(self, client):
-        """Recherche triée par date."""
-        result = client.search(
-            "droit du travail",
-            sort="DOCUMENT_DATE",
-            size=3,
-        )
-        assert result.data.total > 0
-
-    def test_search_pagination(self, client):
-        """La pagination fonctionne."""
-        page1 = client.search("contrat", size=2, offset=0)
-        page2 = client.search("contrat", size=2, offset=2)
-        assert page1.data.hits[0].id != page2.data.hits[0].id
-
-
-@pytest.mark.integration
-class TestSearchByNumber:
-
-    def test_search_by_pourvoi(self, client):
-        """Recherche par numéro de pourvoi."""
-        result = client.search_by_number("22-84.760")
         assert isinstance(result, SearchResponse)
         assert result.data.total > 0
-        # Au moins un résultat doit être de la jurisprudence
+        assert 0 < len(result.data.hits) <= 3
+        for hit in result.data.hits:
+            assert hit.id and hit.title
+            assert "JURISPRUDENCE" in hit.doc_type
+
+    def test_search_pagination_and_sort(self, client):
+        page1 = client.search("contrat", sort="DOCUMENT_DATE", size=2, offset=0)
+        page2 = client.search("contrat", sort="DOCUMENT_DATE", size=2, offset=2)
+        assert page1.data.hits[0].id != page2.data.hits[0].id
+
+    def test_search_by_pourvoi(self, client):
+        result = client.search_by_number("22-84.760")
+        assert result.data.total > 0
         assert any("JURISPRUDENCE" in h.doc_type for h in result.data.hits)

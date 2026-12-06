@@ -1,10 +1,11 @@
 """Tests de classification des erreurs (sans réseau, sans vrai jeton)."""
 
-import base64
 import json
 import time
 
 import pytest
+
+from tests.conftest import make_jwt
 
 from lex360 import mcp_server
 from lex360.auth import TokenManager, _strip_token, is_placeholder, is_well_formed
@@ -13,15 +14,6 @@ from lex360.exceptions import (
     NetworkError, NotFoundError, RateLimitError, ServerError, TokenRejectedError,
 )
 from lex360.transport_curl import CurlCffiTransport, check_status
-
-
-def _b64(d: dict) -> str:
-    return base64.urlsafe_b64encode(json.dumps(d).encode()).decode().rstrip("=")
-
-
-def make_jwt(exp: float | None) -> str:
-    payload = {"sub": "x"} if exp is None else {"sub": "x", "exp": exp}
-    return f"{_b64({'alg': 'none'})}.{_b64(payload)}.c2ln"
 
 
 @pytest.fixture
@@ -125,28 +117,6 @@ class TestStatusMapping:
         for st in (429, 502):
             with pytest.raises(APIError, match="[Rr]éessayez|[Pp]atientez"):
                 check_status({"status": st, "body": ""}, "u")
-
-
-class TestTransportNetwork:
-    def test_network_error_translated(self):
-        class Boom:
-            def get(self, *a, **k):
-                raise OSError("Could not resolve host: www.lexis360intelligence.fr")
-        t = CurlCffiTransport()
-        t._session, t._token = Boom(), "x"
-        with pytest.raises(NetworkError, match="Impossible de joindre Lexis 360.*resolve host"):
-            t.get("/api/x")
-
-    def test_http_status_via_fake_session(self):
-        class R:
-            status_code, text = 429, ""
-        class S:
-            def get(self, *a, **k):
-                return R()
-        t = CurlCffiTransport()
-        t._session, t._token = S(), "x"
-        with pytest.raises(RateLimitError):
-            t.get("/api/x")
 
 
 class TestHandleError:

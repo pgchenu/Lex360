@@ -1,65 +1,56 @@
-"""Tests des endpoints documents."""
+"""Tests des endpoints documents : formats (hors réseau) puis métadonnées/contenu réels."""
 
 import pytest
 
 from lex360.models import DocumentMetadata
-from tests.conftest import DOC_ID_FASCICULE, DOC_ID_JP_CASS
+from tests.conftest import (
+    DOC_ID_FASCICULE, DOC_ID_JP_CASS, FIXTURES, sse_stream, stub_client,
+)
+
+ARTICLE_HTML = (FIXTURES / "article_1240.html").read_text(encoding="utf-8")
+
+
+class TestGetDocumentFormats:
+    """Le contenu arrive en SSE ; le format ne dépend que du type du docId et de `format`."""
+
+    @pytest.fixture
+    def c(self):
+        return stub_client(get_text=sse_stream(ARTICLE_HTML))
+
+    def test_html_is_returned_untouched(self, c):
+        assert c.get_document(DOC_ID_FASCICULE, format="html") == ARTICLE_HTML.replace("\n", "")
+
+    def test_text_and_markdown_have_no_markup(self, c):
+        for fmt in ("text", "markdown"):
+            out = c.get_document(DOC_ID_FASCICULE, format=fmt)
+            assert "Tout fait quelconque" in out and "<html" not in out.lower(), fmt
+
+    def test_auto_picks_markdown_for_doctrine_and_text_for_decisions(self, c):
+        assert c.get_document(DOC_ID_FASCICULE) == c.get_document(DOC_ID_FASCICULE, format="markdown")
+        assert c.get_document(DOC_ID_JP_CASS) == c.get_document(DOC_ID_JP_CASS, format="text")
+        assert c.transport.calls[0][1] == f"/api/document/records/{DOC_ID_FASCICULE}"
 
 
 @pytest.mark.integration
-class TestMetadata:
+class TestDocumentsLive:
 
     def test_metadata_fascicule(self, client):
-        """Métadonnées d'un fascicule d'encyclopédie."""
         meta = client.get_metadata(DOC_ID_FASCICULE)
         assert isinstance(meta, DocumentMetadata)
         assert meta.document.id == DOC_ID_FASCICULE
         assert meta.document.type == "DOCTRINE_FASCICULE"
         assert meta.document.title
-        assert meta.encyclo is not None
-        assert meta.encyclo.code_publication_label
+        assert meta.encyclo is not None and meta.encyclo.code_publication_label
         assert len(meta.encyclo.auteur) > 0
 
     def test_metadata_jurisprudence(self, client):
-        """Métadonnées d'une décision de jurisprudence."""
         meta = client.get_metadata(DOC_ID_JP_CASS)
-        assert isinstance(meta, DocumentMetadata)
         assert meta.document.type == "JURISPRUDENCE_COURCASSATION"
-        assert meta.jurisprudence is not None
         assert meta.jurisprudence.classe_juridiction == "Cour de cassation"
         assert len(meta.jurisprudence.numero_jurisprudence) > 0
 
-
-@pytest.mark.integration
-class TestGetDocument:
-
-    def test_fascicule_markdown(self, client):
-        """Un fascicule est retourné en Markdown (format auto)."""
+    def test_fascicule_content_is_markdown(self, client):
+        """Un vrai flux SSE de /records est parsé en Markdown (titres, aucune balise HTML)."""
         content = client.get_document(DOC_ID_FASCICULE)
-        assert len(content) > 100
-        # Markdown : doit contenir des headings
-        assert "#" in content
-        # Pas de balises HTML
-        assert "<html" not in content.lower()
-        assert "<div" not in content.lower()
-
-    def test_jurisprudence_text(self, client):
-        """Une décision est retournée en texte brut (format auto)."""
-        content = client.get_document(DOC_ID_JP_CASS)
-        assert len(content) > 50
-        assert "<html" not in content.lower()
-
-    def test_force_html(self, client):
-        """Le format HTML brut peut être forcé."""
-        html = client.get_document(DOC_ID_FASCICULE, format="html")
-        assert "<" in html
-
-    def test_force_text(self, client):
-        """Le format texte brut peut être forcé."""
-        text = client.get_document(DOC_ID_FASCICULE, format="text")
-        assert "<html" not in text.lower()
-
-    def test_force_markdown(self, client):
-        """Le format Markdown peut être forcé sur une décision."""
-        md = client.get_document(DOC_ID_JP_CASS, format="markdown")
-        assert "<html" not in md.lower()
+        assert len(content) > 100 and "#" in content
+        assert "<html" not in content.lower() and "<div" not in content.lower()

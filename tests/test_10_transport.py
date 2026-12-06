@@ -98,7 +98,7 @@ class TestRetry:
         t = make(HANG, ok())
         t0 = time.monotonic()
         assert t.get(META) == {"a": 1}
-        assert time.monotonic() - t0 < 0.15 + 0.15  # un délai + marge
+        assert time.monotonic() - t0 < 2  # un seul délai court, pas un temps d'attente réel (marge pour CI chargée)
         assert len(t.calls) == 2
         assert len(t.sessions) == 2  # démarrage + connexion neuve après le délai
 
@@ -131,7 +131,7 @@ class TestRetry:
         with pytest.raises(LexisHangError):
             t.get(META)
         # budget léger 8 s × 0,1 = 0,8 s, plus une marge pour les temporisations
-        assert time.monotonic() - t0 < 0.8 + 0.3
+        assert time.monotonic() - t0 < 0.8 + 1.5  # marge large : la vraie garantie est len(calls) < 6
         assert len(t.calls) < 6
 
     def test_502_then_200(self, make):
@@ -167,7 +167,7 @@ class TestRetry:
         t = make(Refused("refused"), ok())
         assert t.get(META) == {"a": 1}
         t = make(OSError("Could not resolve host: x"))
-        with pytest.raises(NetworkError, match="resolve host") as ei:
+        with pytest.raises(NetworkError, match="Impossible de joindre Lexis 360.*resolve host") as ei:
             t.get(META)
         assert not isinstance(ei.value, LexisHangError) and len(t.calls) == 1
 

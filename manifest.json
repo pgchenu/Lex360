@@ -98,8 +98,8 @@
   "user_config": {
     "lex_token": {
       "type": "string",
-      "title": "Token JWT Lexis 360",
-      "description": "Token JWT (expire après 24h). Connectez-vous sur lexis360intelligence.fr, ouvrez la console (F12 > Console) et collez : localStorage.getItem('access_token') — copiez la valeur retournée ici (les guillemets éventuels en début et fin sont retirés automatiquement). Fonctionne dans Chrome, Firefox, Safari et Edge.",
+      "title": "Jeton Lexis 360",
+      "description": "Jeton de connexion à Lexis 360 (valable environ 24 h). Connectez-vous à lexis360intelligence.fr, cliquez sur le favori « Lex360 token » pour le copier (voir INSTALL.md), puis collez-le ici. Ne le collez jamais ailleurs (conversation, e-mail, fichier).",
       "required": true,
       "sensitive": true
     }

@@ -31,8 +31,9 @@ _BEARER_RE = re.compile(r"^bearer\s+", re.IGNORECASE)
 _B64URL_RE = re.compile(r"^[A-Za-z0-9_\-]+={0,2}$")
 
 FIX_DESKTOP = (
-    "Dans Claude Desktop : Réglages → Extensions → Lex360, collez le jeton copié avec "
-    "le favori « Copier le jeton » (voir INSTALL.md), puis redémarrez Claude Desktop."
+    "Dans Claude Desktop : Paramètres → Application de bureau → Extensions → Lex360 "
+    "(« Configurer »), collez le jeton copié avec le favori « Lex360 token » "
+    "(voir INSTALL.md), puis redémarrez Claude Desktop."
 )
 
 
@@ -129,7 +130,7 @@ class TokenManager:
             "vide": "variable LEX_TOKEN vide",
             "non remplie": (
                 "variable LEX_TOKEN non remplie (Claude Desktop a transmis le texte "
-                "brut ${user_config.lex_token} : le champ « Jeton » de l'extension "
+                "brut ${user_config.lex_token} : le champ « Jeton Lexis 360 » de l’extension "
                 "Lex360 est vide)"
             ),
         }.get(self._env_state, "variable LEX_TOKEN inutilisable")
@@ -156,7 +157,7 @@ class TokenManager:
                 "Le texte collé n'est pas un jeton valide : un jeton Lexis 360 est une "
                 "longue suite de caractères commençant par « eyJ » et composée de trois "
                 f"blocs séparés par des points (« . ») (texte reçu : {len(token)} caractères). "
-                "Recopiez-le en entier avec le favori « Copier le jeton ». "
+                "Recopiez-le en entier avec le favori « Lex360 token ». "
                 + self._fix_hint()
             )
         try:

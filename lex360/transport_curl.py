@@ -192,8 +192,8 @@ def _check_status(result: dict, url: str) -> None:
             "Causes possibles : votre session Lexis 360 a été fermée, vous vous êtes "
             "connecté ailleurs (ce qui déconnecte l'ancienne session), ou votre abonnement "
             "ne donne pas accès à ce contenu. Reconnectez-vous à Lexis 360, recopiez un "
-            "nouveau jeton avec le favori, puis collez-le dans Claude Desktop "
-            "(Réglages → Extensions → Lex360).",
+            "nouveau jeton avec le favori « Lex360 token », puis collez-le dans Claude Desktop "
+            "(Paramètres → Application de bureau → Extensions → Lex360 → « Configurer »).",
             status_code=status,
         )
     if status == 404:

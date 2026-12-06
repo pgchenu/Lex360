@@ -1,91 +1,109 @@
-# Guide d'installation détaillé : extension lex360 pour Claude Desktop
+# Guide d’installation détaillé de l’extension Lex360 pour Claude Desktop
 
-Ce guide complète le [README](README.md). Il détaille chaque étape. En cas de problème, voir la section [Dépannage](README.md#dépannage) du README.
+Ce guide complète le [README](README.md). Il détaille chaque étape. En cas de problème, voir la section [Dépannage](#dépannage) en bas de cette page.
+
+Quelques mots employés dans ce guide&nbsp;:
+
+- **Extension**&nbsp;: une extension Claude Desktop, à ne pas confondre avec les «&nbsp;plug-ins&nbsp;», un autre système. Lex360 est fourni sous la forme d’un fichier `.mcpb`, le paquet d’installation d’une extension.
+- **Jeton**&nbsp;: une longue suite de caractères qui prouve à Lexis&nbsp;360 que vous êtes connecté. Il expire environ 24&nbsp;h après sa création.
+- **Favori («&nbsp;bookmarklet&nbsp;»)**&nbsp;: un favori de navigateur qui exécute un petit programme au lieu d’ouvrir une page. Ici, il copie votre jeton en un clic.
 
 ## Prérequis
 
 - [Claude Desktop](https://claude.ai/download) installé
 - Un abonnement [Lexis 360 Intelligence](https://www.lexis360intelligence.fr/) actif
 
-Rien d'autre à installer : ni Python, ni `uv`. Claude Desktop embarque son propre environnement d'exécution pour les extensions.
+Rien d’autre à installer&nbsp;: ni Python, ni `uv`. Claude Desktop embarque son propre environnement d’exécution pour les extensions.
 
-## Étape 1 : télécharger le fichier `.mcpb`
+## Étape 1. Télécharger le fichier `.mcpb`
 
-Récupérez le fichier `lex360-<version>.mcpb` (par exemple `lex360-0.4.0.mcpb`) dans les « Assets » de la [dernière version publiée](https://github.com/pgchenu/Lex360/releases/latest).
+1. Ouvrez la page de la [dernière version publiée](https://github.com/pgchenu/Lex360/releases/latest).
+2. Descendez tout en bas de la page, jusqu’à la liste «&nbsp;Assets&nbsp;».
+3. Cliquez sur `lex360-<version>.mcpb` (par exemple `lex360-0.4.0.mcpb`).
 
-## Étape 2 : ouvrir la page Extensions de Claude Desktop
+Le fichier arrive dans le dossier **Téléchargements** de votre ordinateur.
+
+## Étape 2. Ouvrir la page Extensions de Claude Desktop
 
 1. Ouvrez les **Paramètres** de Claude Desktop.
 2. Dans la rubrique **Application de bureau** du menu de gauche, choisissez **Extensions**.
-3. Cliquez sur **« Gérer »**.
+3. Cliquez sur **«&nbsp;Gérer&nbsp;»**.
 
-L'ancienne entrée « Paramètres > Extensions » n'existe plus dans le menu des paramètres : passez bien par « Application de bureau ».
+Si «&nbsp;Application de bureau&nbsp;», «&nbsp;Extensions&nbsp;» ou «&nbsp;Gérer&nbsp;» n’apparaît pas, quittez complètement Claude Desktop (menu «&nbsp;Quitter&nbsp;» ou barre des tâches, pas seulement la fenêtre) et relancez-le. L’ancienne entrée «&nbsp;Paramètres → Extensions&nbsp;» n’existe plus&nbsp;: passez bien par «&nbsp;Application de bureau&nbsp;».
 
-## Étape 3 : installer l'extension
+## Étape 3. Installer l’extension
 
-1. **Glissez le fichier `.mcpb`** depuis votre dossier de téléchargements **sur la page Extensions** ouverte à l'étape précédente.
-   - Variante : sur cette même page, « Paramètres avancés » > « Install Extension… » ouvre un sélecteur de fichier ; choisissez le fichier `.mcpb`.
-2. Claude Desktop affiche un aperçu de l'extension et de ses outils. Cliquez **Installer**.
+1. Ouvrez l’**Explorateur de fichiers** de Windows (ou le Finder sur Mac), allez dans Téléchargements et **faites glisser le fichier `.mcpb` à la souris sur la page Extensions** de Claude Desktop, ouverte à l’étape précédente.
+   - Variante&nbsp;: sur cette même page, «&nbsp;Paramètres avancés&nbsp;» → «&nbsp;Install Extension…&nbsp;» ouvre un sélecteur de fichier&#8239;; choisissez le fichier `.mcpb`.
+2. Claude Desktop affiche un aperçu de l’extension et de ses outils, avec un avertissement (voir ci-dessous). Cliquez sur **Installer**.
 
-**Ce qui ne marche pas :**
+> Cet avertissement est standard pour toutes les extensions locales («&nbsp;L’installation donnera accès à tout ce qui se trouve sur votre ordinateur&nbsp;»). Il ne vise pas Lex360 en particulier. N’installez que des extensions dont la source est de confiance&#8239;; le code de celle-ci est public dans ce dépôt.
 
-- **Plug-ins > Ajouter > « Importer un plug-in »** refuse le fichier (« Seuls les fichiers .zip, .plugin, .skill et .md sont acceptés ») : les plug-ins sont un autre système.
+**Ce qui ne marche pas&nbsp;:**
+
+- **Plug-ins → Ajouter → «&nbsp;Importer un plug-in&nbsp;»** refuse le fichier («&nbsp;Seuls les fichiers .zip, .plugin, .skill et .md sont acceptés&nbsp;»)&nbsp;: les plug-ins sont un autre système.
 - **Glisser le fichier dans la fenêtre de conversation** ne fait que le joindre au message.
-- **Double-cliquer sur le fichier dans l'Explorateur Windows** ne fonctionne plus : Claude n'est pas associé à ce type de fichier et Windows demande avec quelle application l'ouvrir.
+- **Double-cliquer sur le fichier dans l’Explorateur Windows** ne fonctionne plus&nbsp;: Claude n’est pas associé à ce type de fichier et Windows demande avec quelle application l’ouvrir.
 
-> Claude Desktop affiche un avertissement standard pour toutes les extensions locales (« L'installation donnera accès à tout ce qui se trouve sur votre ordinateur »). N'installez que des extensions dont vous avez confiance dans la source ; le code de celle-ci est public dans ce dépôt.
+## Étape 4. Récupérer le jeton Lexis 360
 
-## Étape 4 : récupérer le token Lexis 360
+Le jeton est une longue suite de caractères qui prouve à Lexis&nbsp;360 que vous êtes connecté. Il est valable environ 24&nbsp;h&#8239;; l’extension vous dit quand il est expiré.
 
-Le « token » (jeton JWT) est la clé temporaire qui prouve à Lexis 360 que vous êtes connecté. Il est valable **24 heures**.
+**Ne collez jamais le jeton dans une conversation, un e-mail ou un fichier&nbsp;: il se colle uniquement dans le réglage de l’extension.**
 
-### Méthode recommandée : le bookmarklet
+### Méthode recommandée&nbsp;: le favori «&nbsp;Lex360 token&nbsp;»
 
-Un bookmarklet est un favori qui exécute un petit programme. Celui-ci copie votre token dans le presse-papiers en un clic.
+Un favori spécial (un «&nbsp;bookmarklet&nbsp;») copie votre jeton dans le presse-papiers en un clic. Attention au piège&nbsp;: **ne collez pas le code dans la barre d’adresse du navigateur**. Chrome et Edge en retirent alors le début (`javascript:`) et le code ne fonctionne plus. Il faut le coller dans le champ d’adresse du **favori**.
 
-1. Créez un nouveau favori dans votre navigateur, nommé « Lex360 token ».
-2. Comme URL, collez exactement le code ci-dessous (également disponible dans [`bookmarklet.txt`](bookmarklet.txt)) :
+1. Affichez la barre des favoris&nbsp;: Ctrl+Maj+B dans Chrome et Edge&#8239;; dans Firefox, clic droit sur la barre d’outils → «&nbsp;Barre personnelle&nbsp;».
+2. Ajoutez un favori nommé «&nbsp;Lex360 token&nbsp;» (par exemple clic droit sur la barre des favoris → «&nbsp;Ajouter une page…&nbsp;» ou «&nbsp;Ajouter un favori…&nbsp;»).
+3. Collez le code ci-dessous (également disponible dans [`bookmarklet.txt`](bookmarklet.txt)) dans le champ **URL / Adresse** du favori, et vérifiez qu’il commence bien par `javascript:`&nbsp;:
    ```js
    javascript:(()=>{const H='lexis360intelligence.fr';if(!location.hostname.endsWith(H)){if(confirm('Ouvrir Lexis 360 ? (connectez-vous via votre portail puis recliquez sur ce favori)'))location.href='https://www.'+H+'/';return;}const t=localStorage.getItem('access_token');if(!t){alert('Aucun token. Connectez-vous d\'abord (portail universitaire le cas échéant), puis recliquez sur ce favori.');location.href='https://www.'+H+'/';return;}const c=t.replace(/^"|"$/g,'');navigator.clipboard.writeText(c).then(()=>alert('Token copié ('+c.length+' chars, finit par …'+c.slice(-12)+')'),()=>prompt('Copiez le token :',c));})();
    ```
-3. Connectez-vous à [lexis360intelligence.fr](https://www.lexis360intelligence.fr/) (directement ou via votre portail, SSO, ENT).
-4. Une fois la page Lexis 360 chargée, cliquez sur le favori : le token est copié dans le presse-papiers (une fenêtre le confirme).
+4. Connectez-vous à [lexis360intelligence.fr](https://www.lexis360intelligence.fr/), directement ou via votre université ou votre cabinet (connexion SSO ou ENT).
+5. Une fois la page Lexis&nbsp;360 chargée, cliquez sur le favori «&nbsp;Lex360 token&nbsp;»&nbsp;: le jeton est copié dans le presse-papiers (une fenêtre le confirme).
 
-Si vous cliquez sur le favori hors d'une session connectée, il vous redirige vers Lexis 360 pour vous reconnecter. Si la copie automatique est refusée par le navigateur, le token s'affiche dans une fenêtre pour que vous le copiiez à la main.
+Si vous cliquez sur le favori hors d’une session connectée, il vous redirige vers Lexis&nbsp;360 pour vous reconnecter. Si la copie automatique est refusée par le navigateur, le jeton s’affiche dans une fenêtre pour que vous le copiiez à la main.
 
-### Méthode alternative : la console du navigateur
+### Méthode alternative&nbsp;: la console du navigateur
 
 1. Connectez-vous sur lexis360intelligence.fr.
-2. Ouvrez la console (`F12` puis onglet **Console**).
+2. Ouvrez la console (`F12` puis onglet **Console**). Chrome peut vous demander de taper d’abord `allow pasting` dans la console, puis Entrée, avant d’accepter un texte collé.
 3. Tapez `localStorage.getItem('access_token')` puis Entrée.
 4. Copiez la valeur retournée (les guillemets éventuels sont retirés automatiquement).
 
-## Étape 5 : coller le token dans l'extension
+## Étape 5. Coller le jeton dans l’extension
 
-Après l'installation, Claude Desktop vous demande le token. Si ce n'est pas le cas, ouvrez les réglages de l'extension sur la page Extensions (bouton **Configurer** ou équivalent). Collez le token (`Ctrl+V` / `Cmd+V`) dans le champ « Token JWT Lexis 360 » et cliquez **Enregistrer**. Le champ est masqué : c'est normal.
+Après l’installation, Claude Desktop vous demande le jeton. Si la demande n’est pas apparue, ouvrez les réglages de Lex360 sur la page Extensions (**Paramètres → Application de bureau → Extensions**, puis le bouton **«&nbsp;Configurer&nbsp;»** de Lex360). Collez le jeton (`Ctrl+V` ou `Cmd+V`) dans le champ «&nbsp;Jeton Lexis 360&nbsp;» et cliquez sur **Enregistrer**. Le champ est masqué&nbsp;: c’est normal.
 
-## Étape 6 : vérifier l'activation
+## Étape 6. Vérifier l’activation
 
-Une fois installée, l'extension apparaît dans la page **Plug-ins** de Claude Desktop (c'est aussi là qu'on la désinstalle). Vérifiez qu'elle est activée.
+Une fois installée, l’extension apparaît dans la page **Plug-ins** de Claude Desktop (c’est aussi là qu’on la désinstalle). Vérifiez qu’elle est activée.
 
-Dans une conversation, vérifiez que l'extension Lex360 est bien cochée parmi les outils disponibles, puis posez une question.
+Dans une conversation, vérifiez que l’extension Lex360 est bien cochée parmi les outils disponibles, puis posez une question.
 
-![Exemple d'utilisation dans Claude](screenshots/screenshot9.png)
-
-![Exemple d'utilisation dans Claude](screenshots/screenshot9.png)
+![Claude consulte le JurisClasseur Administratif via Lexis 360, avec les références des documents lus](screenshots/screenshot9.png)
 
 ---
 
+## Renouveler le jeton
+
+Le jeton expire environ 24&nbsp;h après sa création. Quand il est absent, mal formé, expiré ou refusé, l’extension l’indique dans sa réponse&nbsp;: il faut alors le renouveler.
+
+1. Connectez-vous à Lexis&nbsp;360 et cliquez sur le favori «&nbsp;Lex360 token&nbsp;» (étape 4) pour copier un nouveau jeton.
+2. Dans **Paramètres → Application de bureau → Extensions**, ouvrez les réglages de Lex360 (bouton **«&nbsp;Configurer&nbsp;»**).
+3. Collez le nouveau jeton dans le champ «&nbsp;Jeton Lexis 360&nbsp;» et cliquez sur **Enregistrer**. L’extension prend le nouveau jeton en compte&#8239;; si une conversation en cours ne le voit pas, ouvrez une nouvelle conversation ou relancez Claude Desktop.
+
+Ne collez jamais le jeton ailleurs que dans ce réglage.
+
 ## Dépannage
 
-- **« Extensions » n'apparaît pas dans les paramètres** : il faut Claude Desktop (Windows ou macOS), pas la version web. Dans une organisation Team ou Enterprise, les administrateurs peuvent désactiver les extensions ; contactez-les.
-- **Le fichier est refusé, simplement joint à la conversation, ou Windows demande avec quelle application l'ouvrir** : voir « Ce qui ne marche pas » à l'étape 3.
-- **L'extension ne démarre pas** : quittez complètement Claude Desktop (menu ou barre des tâches, pas seulement la fenêtre) et relancez-le. Aucun `uv` à installer. Autres cas : voir le [Dépannage du README](README.md#dépannage).
-
-## Renouveler le token
-
-Le token expire après **24 heures**. Quand l'extension signale un problème de jeton (l'extension indique si le token est absent, mal formé, expiré ou refusé), il faut le renouveler.
-
-1. Connectez-vous à Lexis 360 et cliquez sur le bookmarklet (étape 4) pour copier un nouveau token.
-2. Dans **Paramètres > Application de bureau > Extensions**, ouvrez les réglages de Lexis 360 Intelligence (bouton **Configurer** ou équivalent).
-3. Collez le nouveau token dans le champ et cliquez **Enregistrer**. L'extension prend le nouveau token en compte ; si une conversation en cours ne le voit pas, ouvrez une nouvelle conversation ou relancez Claude Desktop.
+- **«&nbsp;Extensions&nbsp;» n’apparaît pas dans les paramètres**&nbsp;: il faut Claude Desktop (Windows ou macOS), pas la version web. Redémarrez Claude Desktop (menu «&nbsp;Quitter&nbsp;»). Dans une organisation Team ou Enterprise, les administrateurs peuvent désactiver les extensions&#8239;; contactez-les.
+- **Le fichier est refusé, simplement joint à la conversation, ou Windows demande avec quelle application l’ouvrir**&nbsp;: voir «&nbsp;Ce qui ne marche pas&nbsp;» à l’étape 3.
+- **L’extension ne démarre pas**&nbsp;: quittez complètement Claude Desktop (menu ou barre des tâches, pas seulement la fenêtre) et relancez-le. Aucun `uv` ni Python à installer. Si le problème persiste, ouvrez une [issue](https://github.com/pgchenu/Lex360/issues) en joignant le message d’erreur.
+- **Les outils renvoient une erreur de jeton**&nbsp;: le message précise la cause (jeton absent, mal formé, expiré, refusé par Lexis&nbsp;360). Dans la plupart des cas, [renouvelez le jeton](#renouveler-le-jeton) en le collant en entier, sans autre texte.
+- **Le favori ne copie rien ou affiche «&nbsp;Aucun token&nbsp;»**&nbsp;: vous n’êtes pas connecté à Lexis&nbsp;360 dans cet onglet. Connectez-vous (y compris via votre université ou votre cabinet), attendez que la page s’affiche, puis cliquez à nouveau. Si rien ne se passe du tout, vérifiez que le code collé dans le favori commence par `javascript:` (voir l’étape 4), ou utilisez la méthode de la console.
+- **Claude n’utilise pas Lexis 360**&nbsp;: vérifiez que l’extension est activée (page **Plug-ins**) et que Lex360 est coché dans les outils de la conversation. Demandez-le explicitement&nbsp;: «&nbsp;utilise Lexis&nbsp;360&nbsp;».
+- **Ça marchait hier et plus aujourd’hui**&nbsp;: le jeton a probablement expiré (environ 24&nbsp;h). Sinon, Lexis&nbsp;360 a pu modifier son service&nbsp;: consultez les [releases](https://github.com/pgchenu/Lex360/releases) pour une mise à jour, ou ouvrez une [issue](https://github.com/pgchenu/Lex360/issues).
+- **Un résultat semble faux ou incomplet**&nbsp;: Claude peut se tromper. Relisez toujours la source dans Lexis&nbsp;360 (voir l’[avertissement](README.md#avertissement)).

@@ -45,7 +45,8 @@ class TestTokenClassification:
         with pytest.raises(MissingTokenError) as ei:
             mgr.validated_token()
         msg = str(ei.value)
-        assert "LEX_TOKEN" in msg and "token.json" in msg and "Extensions" in msg
+        assert "LEX_TOKEN" in msg and "token.json" in msg and "Application de bureau" in msg
+        assert "Lex360 token" in msg and "Copier le jeton" not in msg
 
     def test_empty_env(self, mgr, monkeypatch):
         monkeypatch.setenv("LEX_TOKEN", "")
@@ -54,8 +55,9 @@ class TestTokenClassification:
 
     def test_placeholder_env(self, mgr, monkeypatch):
         monkeypatch.setenv("LEX_TOKEN", "${user_config.lex_token}")
-        with pytest.raises(MissingTokenError, match="non remplie"):
+        with pytest.raises(MissingTokenError, match="non remplie") as ei:
             mgr.validated_token()
+        assert "Jeton Lexis 360" in str(ei.value)
 
     def test_empty_env_falls_back_to_file(self, mgr, monkeypatch, capsys):
         tok = make_jwt(time.time() + 3600)

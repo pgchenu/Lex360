@@ -1,46 +1,48 @@
-# Référence de l'API privée de Lexis 360 Intelligence
+# Référence de l’API privée de Lexis 360 Intelligence
 
-> Notes de rétro-ingénierie, issues de l'observation du trafic du site `www.lexis360intelligence.fr` (état au premier trimestre 2026). L'API est **privée et non documentée** : elle peut changer sans préavis. Ce document n'a aucune valeur contractuelle ; son usage reste soumis aux CGU de Lexis 360 (voir l'avertissement du [README](../README.md#avertissement)).
+> Notes de rétro-ingénierie, issues de l’observation du trafic du site `www.lexis360intelligence.fr` (état au premier trimestre 2026). L’API est **privée et non documentée** : elle peut changer sans préavis. Ce document n’a aucune valeur contractuelle ; son usage reste soumis aux CGU de Lexis 360 (voir l’avertissement du [README](../README.md#avertissement)).
 >
-> Voir aussi le [guide technique](technique.md) pour l'implémentation du client.
+> Endpoints utilisés par Lex360 revérifiés le 6 décembre 2026 ; les notes datées de mars 2026 peuvent être périmées pour les autres. Lex360 n’appelle pas les endpoints de compte, de dossiers de travail ni de rapports de compteurs décrits plus bas.
+>
+> Voir aussi le [guide technique](technique.md) pour l’implémentation du client.
 
 ## Sommaire
 
-Authentification · Endpoints · Décisions liées · JurisData · Payloads POST · Codes · Recherche avancée · Export · Dossiers de travail · Compléments · Facettes · Métadonnées d'encyclopédie · Playwright
+[Authentification](#mécanisme-dauthentification) · [Endpoints](#api-endpoints) · [Décisions liées](#volet-droit-des-décisions--décisions-liées--articles-citant) · [JurisData](#format-jurisdata) · [Payloads POST](#payloads-des-requêtes-post) · [Codes](#navigation-des-codes) · [Recherche avancée](#recherche-avancée) · [Export](#export--impression) · [Dossiers de travail](#dossiers-de-travail-workfolders) · [Compléments](#endpoints-supplémentaires-identifiés) · [Facettes](#liste-complète-des-facettes-dagrégation) · [Métadonnées d’encyclopédie](#structure-des-metadata-dencyclopédie-fascicule)
 
 ---
 
-## Mécanisme d'authentification
+## Mécanisme d’authentification
 
 ### 1. OpenID Connect (OIDC) — Protocole principal
 
-Le site utilise le protocole **OpenID Connect (OIDC)**, qui est une couche d'identité construite au-dessus d'OAuth 2.0. Le fournisseur d'identité (Identity Provider) est **LexisNexis** lui-même, via :
+Le site utilise le protocole **OpenID Connect (OIDC)**, qui est une couche d’identité construite au-dessus d’OAuth 2.0. Le fournisseur d’identité (Identity Provider) est **LexisNexis** lui-même, via :
 
 - **Issuer** : `https://login.lexisnexis.com/`
 - **Flux** : Authorization Code (`responseType: "code"`) — le plus sécurisé pour les applications web
-- **Scopes** : `openid offline` (l'accès `offline` permet l'obtention d'un refresh token)
+- **Scopes** : `openid offline` (l’accès `offline` permet l’obtention d’un refresh token)
 - **Redirect URI** : `https://www.lexis360intelligence.fr/oidc/callback`
 
-Lorsqu'un utilisateur non connecté tente d'accéder au site, il est redirigé vers `login.lexisnexis.com` pour s'authentifier, puis renvoyé vers le site avec un code d'autorisation qui est échangé contre des tokens.
+Lorsqu’un utilisateur non connecté tente d’accéder au site, il est redirigé vers `login.lexisnexis.com` pour s’authentifier, puis renvoyé vers le site avec un code d’autorisation qui est échangé contre des jetons.
 
-### 2. Tokens JWT
+### 2. Jetons JWT
 
-Une fois authentifié, deux tokens **JWT (JSON Web Token)** sont stockés dans le `localStorage` du navigateur :
+Une fois authentifié, deux jetons **JWT (JSON Web Token)** sont stockés dans le `localStorage` du navigateur :
 
-- **`access_token`** : signé avec l'algorithme `HS256`, émis par `legan-api-user`. Il contient les informations de l'utilisateur (nom, email, rôles, permissions, marchés, packs) et est envoyé à chaque appel API.
-- **`refresh_token`** : également un JWT, utilisé pour obtenir un nouvel access token sans redemander les identifiants.
+- **`access_token`** : signé avec l’algorithme `HS256`, émis par `legan-api-user`. Il contient les informations de l’utilisateur (nom, email, rôles, permissions, marchés, packs) et est envoyé à chaque appel API.
+- **`refresh_token`** : également un JWT, utilisé pour obtenir un nouvel `access_token` sans redemander les identifiants.
 
 ### 3. WAM (Web Access Management) — Accès par IP
 
-Le site supporte également un mode d'authentification par **adresse IP** via un système WAM (probablement SiteMinder ou équivalent LexisNexis), adapté aux institutions (cabinets d'avocats, universités) :
+Le site supporte également un mode d’authentification par **adresse IP** via un système WAM (probablement SiteMinder ou équivalent LexisNexis), adapté aux institutions (cabinets d’avocats, universités) :
 
 - Endpoint : `https://signin.lexisnexis.com/lnaccess/app/signin`
-- Un endpoint `/api/user/wam/ip-check` est appelé à chaque session pour vérifier si l'IP de l'utilisateur est autorisée.
+- Un endpoint `/api/user/wam/ip-check` est appelé à chaque session pour vérifier si l’IP de l’utilisateur est autorisée.
 - Des accès spécifiques existent pour les établissements scolaires (`school.login.url`).
 
 ### 4. Intégrations SSO (OIDC clients)
 
-Lexis 360 joue aussi le rôle de **fournisseur d'identité** pour des applications partenaires via OIDC :
+Lexis 360 joue aussi le rôle de **fournisseur d’identité** pour des applications partenaires via OIDC :
 
 - **Fidnet** (fidroit.fr) — base de données juridique
 - **JobExit** (jobexit.fr) — RH/social
@@ -50,29 +52,22 @@ Lexis 360 joue aussi le rôle de **fournisseur d'identité** pour des applicatio
 ### 5. Gestion des sessions
 
 - Un appel à `/api/user/usersessions/check` est effectué à chaque chargement pour vérifier la validité de la session.
-- Un appel à `/api/user/whoami` récupère le profil de l'utilisateur courant.
+- Un appel à `/api/user/whoami` récupère le profil de l’utilisateur courant.
 - Le site semble supporter la **monosession** (une seule session active à la fois par utilisateur).
-
----
-
-**En résumé** : l'authentification repose sur OIDC/OAuth 2.0 avec LexisNexis comme Identity Provider central, des tokens JWT stockés localement, et un mécanisme complémentaire d'accès par IP pour les institutions.
 
 ### 6. Protection anti-bot : TLS fingerprinting
 
-> **Testé le 2026-03-19** : L'envoi du `access_token` JWT dans le header `Authorization` depuis un client externe (curl, Python `requests`) retourne systématiquement **401 Unauthorized**, même avec les bons headers (`Origin`, `Referer`, `User-Agent`, `sec-fetch-*`).
+> **Testé le 2026-03-19** : un client externe qui n’imite pas un navigateur (curl, Python `requests`) est refusé, même avec les bons headers (`Origin`, `Referer`, `User-Agent`, `sec-fetch-*`). En mars 2026 la réponse était un 401 ; en décembre 2026 c’est un **403 avec un corps HTML**, que Lex360 reconnaît comme `FingerprintBlockedError`. Un 401 ou un 403 avec un corps JSON ou vide signifie au contraire que le jeton a été refusé (`TokenRejectedError`).
 >
-> En revanche, depuis le contexte du navigateur, le token seul suffit (`credentials: 'omit'` → 200). Il n'y a **pas de cookies d'authentification** — seuls `OptanonConsent` (consentement cookies) et `_dd_s` (Datadog monitoring) sont présents.
+> Depuis le contexte du navigateur, le jeton seul suffit (`credentials: 'omit'` → 200). Il n’y a **pas de cookies d’authentification** — seuls `OptanonConsent` (consentement cookies) et `_dd_s` (Datadog monitoring) sont présents.
 >
-> Le blocage provient d'un **WAF/proxy Envoy** (`x-envoy-decorator-operation: api-user.front.svc.cluster.local`) qui effectue du **TLS fingerprinting** (JA3/JA4). Les requêtes dont l'empreinte TLS ne correspond pas à un navigateur sont rejetées au niveau du proxy avant d'atteindre le backend (`x-envoy-upstream-service-time: 0`).
+> Le blocage provient d’un **proxy Envoy** qui effectue du **TLS fingerprinting** (JA3/JA4) : les requêtes dont l’empreinte TLS ne correspond pas à un navigateur sont rejetées avant d’atteindre le backend.
 >
-> **Conséquences pour l'automatisation** :
-> - Les appels API **doivent** être effectués depuis un vrai contexte navigateur, ou via une librairie imitant le fingerprint TLS d'un navigateur.
-> - **Playwright** (navigateur headless) est une option viable pour automatiser l'accès en Python : il exécute un vrai Chrome, donc le fingerprint TLS est authentique.
-> - Les librairies `curl_cffi` ou `tls-client` (Python) permettent d'imiter le fingerprint TLS de Chrome sans lancer un navigateur complet. `curl_cffi` (`impersonate="chrome"`) a été validé par la suite et est le transport utilisé par `lex360`.
+> Le service filtre les clients dont l’empreinte TLS n’est pas celle d’un navigateur. Lex360 s’identifie comme Chrome via `curl_cffi` (`impersonate="chrome152"`, épinglé dans `lex360/transport_curl.py` : l’alias `chrome` change de cible à chaque version de la bibliothèque), pour un usage personnel avec le jeton de l’utilisateur.
 
-### 7. Durée de vie du token
+### 7. Durée de vie du jeton
 
-> **Testé le 2026-03-19** : Le JWT `access_token` a une durée de vie de **24 heures** exactement (`iat` et `exp` séparés de 86 400 secondes). Le `refresh_token` (également un JWT, stocké dans le `localStorage`) permet d'obtenir un nouveau `access_token` sans ré-authentification.
+> **Testé le 2026-03-19** : le JWT `access_token` a une durée de vie de **24 heures** exactement (`iat` et `exp` séparés de 86 400 secondes). Le `refresh_token` (également un JWT, stocké dans le `localStorage`) permet d’obtenir un nouveau `access_token` sans ré-authentification.
 
 ---
 
@@ -80,7 +75,7 @@ Lexis 360 joue aussi le rôle de **fournisseur d'identité** pour des applicatio
 
 Base URL : `https://www.lexis360intelligence.fr`
 
-Tous les appels API nécessitent un `access_token` JWT dans le header `Authorization`. Les appels depuis un client externe (curl, Python) sont bloqués par TLS fingerprinting — voir section 6 ci-dessus.
+Tous les appels API nécessitent un `access_token` JWT dans le header `Authorization`. Les appels depuis un client qui n’imite pas un navigateur (curl, Python `requests`) sont refusés par le filtrage d’empreinte TLS (403 HTML) — voir la section 6 ci-dessus.
 
 ### 1. Recherche (`/api/recherche/`)
 
@@ -88,22 +83,22 @@ Tous les appels API nécessitent un `access_token` JWT dans le header `Authoriza
 |---------|----------|-------------|
 | `POST` | `/api/recherche//search` | Recherche principale (full-text) |
 | `POST` | `/api/recherche//aggregate` | Agrégation des résultats (compteurs par type de contenu, facettes) |
-| `POST` | `/api/recherche//ror` | Résultats connexes / "Related or Recommended" |
+| `POST` | `/api/recherche//ror` | Résultats connexes / « Related or Recommended » |
 | `GET` | `/api/recherche/suggest?t={terme}` | Autocomplétion / suggestions de recherche |
-| `POST` | `/api/recherche/ror` | Variante de l'endpoint ROR (sans double slash) |
+| `POST` | `/api/recherche/ror` | Variante de l’endpoint ROR (sans double slash) |
 
-> **Note** : Le double slash `//` dans certains endpoints est bien présent dans les appels réels.
+> **Note** : le double slash `//` dans certains endpoints est bien présent dans les appels réels.
 
 ### 2. Documents (`/api/document/`)
 
 | Méthode | Endpoint | Description |
 |---------|----------|-------------|
-| `GET` | `/api/document/metadata/{docId}` | Métadonnées d'un document (titre, auteur, date, type) |
-| `GET` | `/api/document/records/{docId}` | Contenu d'un document (voir format SSE ci-dessous) |
+| `GET` | `/api/document/metadata/{docId}` | Métadonnées d’un document (titre, auteur, date, type) |
+| `GET` | `/api/document/records/{docId}` | Contenu d’un document (voir format SSE ci-dessous) |
 
 #### Format de réponse de `/api/document/records/{docId}`
 
-> **Testé le 2026-03-19** : Cet endpoint retourne du **`text/event-stream`** (Server-Sent Events), **pas du JSON**.
+> **Testé le 2026-03-19** : cet endpoint retourne du **`text/event-stream`** (Server-Sent Events), **pas du JSON**.
 
 ```
 id: EN_KEJC-238100_0KR8
@@ -114,7 +109,7 @@ data: <?xml version="1.0" encoding="UTF-8"?><html xmlns:frm="http://www.lexis-ne
 | Champ SSE | Description |
 |-----------|-------------|
 | `id` | Le docId du document |
-| `event` | Type d'événement : `DOCVIEW` |
+| `event` | Type d’événement : `DOCVIEW` |
 | `data` | Contenu HTML/XML complet du document, incluant les meta tags (`doc-id`, `kid`, `combining-id`, `lnf-doctype`, etc.) et le corps du texte |
 
 Pour extraire le HTML, parser les lignes commençant par `data: ` et concaténer :
@@ -127,12 +122,12 @@ const html = raw.split('\n')
 ```
 
 **Format des identifiants de documents** :
-- Encyclopédies : `EN_KEJC-{id}_0K{XX}` (ex: `EN_KEJC-246880_0KSE`)
-- Jurisprudence Cass. : `JP_KODCASS-{id}_0KRH` (ex: `JP_KODCASS-0540779_1_0KRH`)
-- Jurisprudence CA : `JU_KODCA-{id}_0KRJ` (ex: `JU_KODCA-0151692_0KRJ`)
-- Jurisprudence autre : `JK_KJ-{id}_0KRJ` (ex: `JK_KJ-1621418_0KRJ`)
-- Revues/Presse : `PS_KPRE-{id}_0KTZ` (ex: `PS_KPRE-714606_0KTZ`)
-- Fiches pratiques : `FP_FP-{id}_0KT0` (ex: `FP_FP-683498_0KT0`)
+- Encyclopédies : `EN_KEJC-{id}_0K{XX}` (ex. : `EN_KEJC-246880_0KSE`)
+- Jurisprudence Cass. : `JP_KODCASS-{id}_0KRH` (ex. : `JP_KODCASS-0540779_1_0KRH`)
+- Jurisprudence CA : `JU_KODCA-{id}_0KRJ` (ex. : `JU_KODCA-0151692_0KRJ`)
+- Jurisprudence autre : `JK_KJ-{id}_0KRJ` (ex. : `JK_KJ-1621418_0KRJ`)
+- Revues/Presse : `PS_KPRE-{id}_0KTZ` (ex. : `PS_KPRE-714606_0KTZ`)
+- Fiches pratiques : `FP_FP-{id}_0KT0` (ex. : `FP_FP-683498_0KT0`)
 
 ### 3. Navigation (`/api/navigation/`)
 
@@ -141,38 +136,40 @@ const html = raw.split('\n')
 | `POST` | `/api/navigation/links` | Liens de navigation entre documents (résultats de recherche) |
 | `GET` | `/api/navigation/links/{docId}?jp=false` | Liens de navigation pour un document spécifique |
 | `POST` | `/api/navigation/time-line` | Frise chronologique des résultats |
-| `GET` | `/api/navigation/generate-toc/{docId}` | Table des matières d'un document |
+| `GET` | `/api/navigation/generate-toc/{docId}` | Table des matières d’un document |
 | `GET` | `/api/navigation/encyclos/fascicule/{docId}` | Navigation spécifique encyclopédies (fascicule) |
 | `GET` | `/api/navigation/encyclos/{docId}?typeContribution=` | Navigation encyclopédies (plan de document) |
-| `GET` | `/api/navigation/jurisprudence/toc/{docId}` | Table des matières d'une décision de jurisprudence |
+| `GET` | `/api/navigation/jurisprudence/toc/{docId}` | Table des matières d’une décision de jurisprudence |
 | `GET` | `/api/navigation/revues/{docId}` | Navigation spécifique revues |
 
 ### 4. Adapter (`/api/adapter/`)
 
 | Méthode | Endpoint | Description |
 |---------|----------|-------------|
-| `GET` | `/api/adapter/docks` | Liste des docks / widgets de la page d'accueil |
-| `POST` | `/api/adapter/content-types` | Types de contenu disponibles pour l'utilisateur |
-| `POST` | `/api/adapter/explore-content` | Contenu éditorial de la page d'accueil (explorer) |
+| `GET` | `/api/adapter/docks` | Liste des docks / widgets de la page d’accueil |
+| `POST` | `/api/adapter/content-types` | Types de contenu disponibles pour l’utilisateur |
+| `POST` | `/api/adapter/explore-content` | Contenu éditorial de la page d’accueil (explorer) |
 
 ### 5. Utilisateur (`/api/user/`)
 
 | Méthode | Endpoint | Description |
 |---------|----------|-------------|
-| `GET` | `/api/user/whoami` | Profil de l'utilisateur connecté |
+| `GET` | `/api/user/whoami` | Profil de l’utilisateur connecté |
 | `GET` | `/api/user/features/enabled` | Liste des feature flags activés |
-| `GET` | `/api/user/features/enabled/{feature}` | Vérifier un feature flag spécifique (ex: `docebo`, `redirect-to-lexis-plus`) |
+| `GET` | `/api/user/features/enabled/{feature}` | Vérifier un feature flag spécifique (ex. : `docebo`, `redirect-to-lexis-plus`) |
 | `GET` | `/api/user/usersessions/check` | Vérification de validité de session |
-| `GET` | `/api/user/wam/ip-check` | Vérification d'accès WAM par IP |
-| `GET` | `/api/user/pinnings/create` | Création d'un épinglage utilisateur |
+| `GET` | `/api/user/wam/ip-check` | Vérification d’accès WAM par IP |
+| `GET` | `/api/user/pinnings/create` | Création d’un épinglage utilisateur |
+
+> Lex360 n’appelle pas les endpoints de compte (hors `whoami`, utilisé pour vérifier le jeton), d’historique, de favoris, de recherches programmées, de dossiers de travail ni de rapports de compteurs ci-dessous.
 
 ### 6. Historique & Favoris (`/api/data-history/`)
 
 | Méthode | Endpoint | Description |
 |---------|----------|-------------|
-| `GET` | `/api/data-history/history/load` | Charger l'historique de recherche |
-| `POST` | `/api/data-history/history` | Enregistrer une entrée d'historique |
-| `POST` | `/api/data-history/history/update` | Mettre à jour l'historique |
+| `GET` | `/api/data-history/history/load` | Charger l’historique de recherche |
+| `POST` | `/api/data-history/history` | Enregistrer une entrée d’historique |
+| `POST` | `/api/data-history/history/update` | Mettre à jour l’historique |
 | `GET` | `/api/data-history/history/document` | Historique de consultation de documents |
 | `POST` | `/api/data-history/history/document` | Enregistrer une consultation de document |
 | `GET` | `/api/data-history/favoris/load` | Charger les favoris |
@@ -185,13 +182,13 @@ const html = raw.split('\n')
 | Méthode | Endpoint | Description |
 |---------|----------|-------------|
 | `GET` | `/api/scheduled-searches/scheduled-searches?start={n}&num={n}` | Liste des recherches programmées (paginées) |
-| `GET` | `/api/scheduled-searches/scheduled-searches/{id}` | Détail d'une recherche programmée |
+| `GET` | `/api/scheduled-searches/scheduled-searches/{id}` | Détail d’une recherche programmée |
 | `GET` | `/api/scheduled-searches/scheduled-searches/legacy-preference` | Préférences legacy |
 | `GET` | `/api/scheduled-searches/scheduled-searches/multiple/legacy-migrations` | Migrations legacy |
 | `GET` | `/api/scheduled-searches/alert/my-subscribes/REVUE` | Abonnements alertes revues |
 | `GET` | `/api/scheduled-searches/alert/my-subscribes/NEWS` | Abonnements alertes actualités |
-| `POST` | `/api/scheduled-searches/alert/subscribe` | S'abonner à une alerte |
-| `POST` | `/api/scheduled-searches/alert/unsubscribe` | Se désabonner d'une alerte |
+| `POST` | `/api/scheduled-searches/alert/subscribe` | S’abonner à une alerte |
+| `POST` | `/api/scheduled-searches/alert/unsubscribe` | Se désabonner d’une alerte |
 | `GET` | `/api/scheduled-searches/notifications/my-notifications?notificationType=WEB` | Notifications web |
 | `GET` | `/api/scheduled-searches/notifications/events/web` | Événements de notification (WebSocket) |
 | `POST` | `/api/scheduled-searches/notifications/acquit/web` | Acquitter une notification |
@@ -200,9 +197,9 @@ const html = raw.split('\n')
 
 | Méthode | Endpoint | Description |
 |---------|----------|-------------|
-| `GET` | `/api/workfolder/v1/workfolders/CanUseWorkfolder` | Vérifier si l'utilisateur peut utiliser les dossiers |
-| `GET` | `/api/workfolder/v1/workfolders/itemlist/load` | Charger la liste des éléments d'un dossier |
-| `POST` | `/api/workfolder/v1/workfolders/ItemTree/item` | Gérer les éléments de l'arborescence |
+| `GET` | `/api/workfolder/v1/workfolders/CanUseWorkfolder` | Vérifier si l’utilisateur peut utiliser les dossiers |
+| `GET` | `/api/workfolder/v1/workfolders/itemlist/load` | Charger la liste des éléments d’un dossier |
+| `POST` | `/api/workfolder/v1/workfolders/ItemTree/item` | Gérer les éléments de l’arborescence |
 
 ### 9. Compteurs & Rapports (`/api/counter-report/`)
 
@@ -215,19 +212,19 @@ const html = raw.split('\n')
 
 | URL pattern | Description |
 |-------------|-------------|
-| `/home` | Page d'accueil |
+| `/home` | Page d’accueil |
 | `/search?q={terme}&typeDoc={type}&sort={sort}&from={ts}&to={ts}` | Résultats de recherche |
-| `/document/{docId}` | Consultation d'un document (jurisprudence, générique) |
-| `/encyclopedies/{nomEncyclo}/{tocId}/document/{docId}` | Consultation d'un fascicule d'encyclopédie |
-| `/revues/{nomRevue}/{pubId}/document/{docId}` | Consultation d'un article de revue |
-| `/fiches-pratiques/document/{docId}` | Consultation d'une fiche pratique |
-| `/oidc/callback` | Callback d'authentification OIDC |
+| `/document/{docId}` | Consultation d’un document (jurisprudence, générique) |
+| `/encyclopedies/{nomEncyclo}/{tocId}/document/{docId}` | Consultation d’un fascicule d’encyclopédie |
+| `/revues/{nomRevue}/{pubId}/document/{docId}` | Consultation d’un article de revue |
+| `/fiches-pratiques/document/{docId}` | Consultation d’une fiche pratique |
+| `/oidc/callback` | Callback d’authentification OIDC |
 
 ### 11. Facettes de recherche
 
 Les types de contenu disponibles pour le filtrage :
 - **Doctrine** : Revues, Encyclopédies, Synthèses, Formules
-- **Jurisprudence** : Cour de cassation, Cours d'appel, Conseil constitutionnel, juridictions européennes, juridictions administratives
+- **Jurisprudence** : Cour de cassation, Cours d’appel, Conseil constitutionnel, juridictions européennes, juridictions administratives
 - **Sources officielles** : Codes, Législation française, Droit européen/international, Conventions collectives
 - **Sources publications officielles** : JORF, BOFiP, Autorités indépendantes, Réponses ministérielles
 - **Contenus pratiques** : Fiches pratiques, Guides, Modèles
@@ -237,7 +234,7 @@ Les types de contenu disponibles pour le filtrage :
 
 ## Volet droit des décisions — Décisions liées & Articles citant
 
-Lorsqu'on consulte une décision de jurisprudence, un **volet droit** affiche des informations contextuelles enrichies. Ces données proviennent de l'endpoint :
+Lorsqu’on consulte une décision de jurisprudence, un **volet droit** affiche des informations contextuelles enrichies. Ces données proviennent de l’endpoint :
 
 ```
 GET /api/navigation/links/{docId}?jp=true
@@ -247,7 +244,7 @@ GET /api/navigation/links/{docId}?jp=true
 
 ### Structure de la réponse
 
-La réponse est un **tableau d'objets**, chaque objet représentant une section du volet droit :
+La réponse est un **tableau d’objets**, chaque objet représentant une section du volet droit :
 
 ```json
 [
@@ -265,16 +262,16 @@ La réponse est un **tableau d'objets**, chaque objet représentant une section 
 
 | Ordre | Section | `qualif` | Description |
 |-------|---------|----------|-------------|
-| 1 | **Voir aussi** | `COMBINING` | Autres versions du même document (ex: Texte intégral ↔ Analyse JurisData). Lien via `combiningId` partagé. |
+| 1 | **Voir aussi** | `COMBINING` | Autres versions du même document (ex. : Texte intégral ↔ Analyse JurisData). Lien via `combiningId` partagé. |
 | 2 | **Commenté par** | `QRSC_QRSCPRSANALYSEDJP` | Articles de doctrine (revues) qui commentent/analysent cette décision |
-| 3 | **Cité par** | `null` | Fascicules d'encyclopédie, synthèses et articles qui citent cette décision. **Note** : le `qualif` est `null` pour cette section (contrairement aux autres sections qui ont un code explicite). |
+| 3 | **Cité par** | `null` | Fascicules d’encyclopédie, synthèses et articles qui citent cette décision. **Note** : le `qualif` est `null` pour cette section (contrairement aux autres sections qui ont un code explicite). |
 | 7 | **Jurisprudence dans le même sens** | `QRSC_QRSCRAPMSENS` | Autres décisions rendues dans le même sens |
 | 8 | **Suggérées par notre algorithme** | `SIMILAR_RELATED` | Décisions similaires identifiées algorithmiquement (direction: `DIRECT`) |
 | 11 | **Texte(s) visé(s) dans les Motifs** | `QRSC_QRSCTXTVISEMOT` | Articles de codes et textes de loi visés dans les motifs de la décision |
 
-> Les ordres 4, 5, 6, 9, 10 existent potentiellement pour d'autres types de liens (jurisprudence contraire, textes visés dans les moyens, etc.) mais n'ont pas été observés sur les décisions testées.
+> Les ordres 4, 5, 6, 9, 10 existent potentiellement pour d’autres types de liens (jurisprudence contraire, textes visés dans les moyens, etc.) mais n’ont pas été observés sur les décisions testées.
 
-### Structure d'un lien (`links[]`)
+### Structure d’un lien (`links[]`)
 
 Chaque lien dans une section a la structure suivante :
 
@@ -294,7 +291,7 @@ Chaque lien dans une section a la structure suivante :
 
 **Types de documents liés observés** :
 - `DOCTRINE_REVUE` — Articles de revues
-- `DOCTRINE_FASCICULE` — Fascicules d'encyclopédie (JurisClasseur)
+- `DOCTRINE_FASCICULE` — Fascicules d’encyclopédie (JurisClasseur)
 - `JURISPRUDENCE_COURCASSATION` — Décisions de la Cour de cassation
 - `SOURCES_CODEARTICLE` — Articles de codes
 
@@ -306,9 +303,9 @@ La frise chronologique visible sur les décisions de jurisprudence provient de :
 POST /api/navigation/time-line
 ```
 
-Elle affiche la chaîne procédurale (ex: TGI → CA → Cass.) avec les liens entre les décisions.
+Elle affiche la chaîne procédurale (ex. : TGI → CA → Cass.) avec les liens entre les décisions.
 
-### Table des matières d'une décision
+### Table des matières d’une décision
 
 ```
 GET /api/navigation/jurisprudence/toc/{docId}
@@ -320,7 +317,7 @@ Retourne la structure du document (En-tête, Exposé, Moyens, Motifs, Dispositif
 
 ## Format JurisData
 
-### Qu'est-ce que JurisData ?
+### Qu’est-ce que JurisData ?
 
 **JurisData** est le système de numérotation propriétaire de LexisNexis pour les décisions de jurisprudence. Chaque décision analysée par LexisNexis reçoit un numéro JurisData unique.
 
@@ -334,9 +331,9 @@ JurisData n° YYYY-NNNNNN
 - `NNNNNN` : numéro séquentiel (6 chiffres, parfois moins)
 - Exemples : `2025-017611`, `2024-010199`
 
-### Stockage dans l'API
+### Stockage dans l’API
 
-Le numéro JurisData est stocké dans le champ `jurisprudence.numeroJurisprudence` du endpoint `/api/document/metadata/{docId}`, **aux côtés du numéro de pourvoi** :
+Le numéro JurisData est stocké dans le champ `jurisprudence.numeroJurisprudence` de l’endpoint `/api/document/metadata/{docId}`, **aux côtés du numéro de pourvoi** :
 
 ```json
 {
@@ -349,9 +346,9 @@ Le numéro JurisData est stocké dans le champ `jurisprudence.numeroJurisprudenc
 }
 ```
 
-> Le numéro JurisData n'a **pas de champ dédié** — il est mélangé avec les autres numéros dans le tableau `numeroJurisprudence`. Il se distingue par son format `YYYY-NNNNNN` (année sur 4 chiffres, tiret, numéro sur 6 chiffres).
+> Le numéro JurisData n’a **pas de champ dédié** — il est mélangé avec les autres numéros dans le tableau `numeroJurisprudence`. Il se distingue par son format `YYYY-NNNNNN` (année sur 4 chiffres, tiret, numéro sur 6 chiffres).
 
-### Deux versions d'une décision (combining)
+### Deux versions d’une décision (combining)
 
 Chaque décision de jurisprudence peut exister en **deux versions**, reliées par un `combiningId` commun :
 
@@ -417,21 +414,20 @@ GET /api/document/metadata/{docId}
 
 > **Notes sur les champs (vérifiés le 2026-03-19)** :
 > - `commentedBy` : **nombre** (compte de commentaires), pas un booléen. Exemple : `6` = 6 articles commentent cette décision.
-> - `from` : valeur variable selon le document. Observé : `"countRenvois"` (jurisprudence Cass.), `"rdf"` (encyclopédies). Indique probablement la source d'indexation.
+> - `from` : valeur variable selon le document. Observé : `"countRenvois"` (jurisprudence Cass.), `"rdf"` (encyclopédies). Indique probablement la source d’indexation.
 > - `creationDate` : présent à la racine et dans `document` (timestamps différents — indexation vs publication).
 > - `docIdStable` : identique au `id` pour la jurisprudence.
 > - `thematique` : chaîne unique (`"CT_CTFR"`), pas un tableau.
 > - `ror` : tableau de variantes de citation de la décision (pour la recherche textuelle).
 > - `legiRef.label` : JSON stringifié contenant les références législatives avec `LinkType` (`TC` = texte codifié, `TNC` = texte non codifié), `NomCode` et `NumArt`.
-```
 
 ### Préfixes des identifiants de documents (kid)
 
 | Préfixe kid | Type | Description |
 |-------------|------|-------------|
 | `KODCASS-` | Jurisprudence | Décision de la Cour de cassation (texte intégral) |
-| `KAJD-` | Jurisprudence | Analyse JurisData d'une décision |
-| `KODCA-` | Jurisprudence | Décision de Cour d'appel |
+| `KAJD-` | Jurisprudence | Analyse JurisData d’une décision |
+| `KODCA-` | Jurisprudence | Décision de Cour d’appel |
 | `KJ-` | Jurisprudence | Autre décision de justice |
 | `KEJC-` | Encyclopédie | Fascicule JurisClasseur |
 | `KPRE-` | Revue | Article de presse/revue juridique |
@@ -509,9 +505,9 @@ GET /api/document/metadata/{docId}
 | `aggregations` | array | Facettes à calculer (voir liste complète) |
 | `relevanceProfile` | string\|null | Profil de pertinence. `null` pour la recherche générale, `"legal-cases"` pour la jurisprudence filtrée |
 | `combining` | any\|null | Combinaison de versions (texte intégral / analyse JurisData) |
-| `fields` | array\|null | Champs spécifiques à retourner. `null` = tous. Ex: `["DOCUMENT_ID", "DOCUMENT_ALL_JP", "DOCUMENT_TITLE", "DOCUMENT_TYPE"]` |
+| `fields` | array\|null | Champs spécifiques à retourner. `null` = tous. Ex. : `["DOCUMENT_ID", "DOCUMENT_ALL_JP", "DOCUMENT_TITLE", "DOCUMENT_TYPE"]` |
 
-**Structure d'un filtre** :
+**Structure d’un filtre** :
 
 ```json
 { "name": "typeDoc", "values": ["JURISPRUDENCE"] }
@@ -521,23 +517,29 @@ GET /api/document/metadata/{docId}
 |---------------|-------------------|
 | `typeDoc` | Voir tableau ci-dessous |
 | `typeDoc` (sous-types JP) | `JURISPRUDENCE_COURCASSATION`, `JURISPRUDENCE_COUAPPEL`, etc. |
-| `legiFiltre` | ID d'un article de code (ex: `"LG_SLD-LEGIARTI000006419280_0WJN"`) — filtre la JP citant cet article |
+| `legiFiltre` | ID d’un article de code (ex. : `"LG_SLD-LEGIARTI000006419280_0WJN"`) — filtre la JP citant cet article |
 
 > **Attention — mapping typeDoc filtre ↔ type affiché** (testé le 2026-03-20) :
 >
-> L'enum Java `DocumentType` (backend) n'accepte **pas** les mêmes codes que ceux retournés dans le champ `type` des hits. Le tableau ci-dessous donne la correspondance :
+> L’enum Java `DocumentType` (backend) n’accepte **pas** les mêmes codes que ceux retournés dans le champ `type` des hits. Le tableau ci-dessous donne la correspondance :
 >
 > | Valeur de filtre API | Type retourné dans les hits | Contenu |
 > |---|---|---|
 > | `JURISPRUDENCE` | `JURISPRUDENCE_COURCASSATION`, `JURISPRUDENCE_COUAPPEL`, … | Décisions de justice |
-> | `DOCTRINE` | `DOCTRINE_FASCICULE` | Fascicules d'encyclopédie (JurisClasseur) |
+> | `DOCTRINE` | `DOCTRINE_FASCICULE` | Fascicules d’encyclopédie (JurisClasseur) |
 > | `REVUES` | `DOCTRINE_REVUE` | Articles de revue |
 > | `FORMULE` | `DOCTRINE_REVUE` (sous-type formule) | Modèles / formulaires |
 > | `FICHES_PRATIQUES` | `PRATIQUE` | Fiches pratiques |
 > | `PUBLICATION_OFFICIELLE` | `REPMIN`, … | Réponses ministérielles, JO |
 > | `ACTUALITIES` | `ACTUALITES` | Actualités |
+> | `CODES` | articles de codes (`SOURCES_CODE…`) | Codes annotés (utilisé par `lire_texte_legal`, `plan_texte`) |
+> | `LEGISLATION_FRANCAISE` | textes législatifs et réglementaires | Lois, ordonnances, décrets, arrêtés, circulaires |
+> | `JORF` | publications du Journal officiel | JORF |
+> | `CONVENTION_COLLECTIVE` | `CC_SCC-…` (fiches), `CC_TCC-…` (textes) | Conventions et accords collectifs |
 >
-> Les codes d'agrégation `DOCTRINE_FASCICULE`, `DOCTRINE_SYNTHESE`, `PRATIQUE`, `SOURCES_CODE`, `SOURCES_LEGISLATION` etc. provoquent une **erreur 500** s'ils sont envoyés comme filtre. Le client Python (`search.py`) résout automatiquement ces alias vers les valeurs API correctes.
+> Les codes d’agrégation `DOCTRINE_FASCICULE`, `DOCTRINE_SYNTHESE`, `PRATIQUE`, `SOURCES_CODE`, `SOURCES_LEGISLATION` etc. provoquent une **erreur 500** s’ils sont envoyés comme filtre. Le client Python (`search.py`, `resolve_typedoc`) résout automatiquement ces alias vers les valeurs API correctes (par exemple `SOURCES_CODE` → `CODES`, `SOURCES_LEGISLATION` → `LEGISLATION_FRANCAISE`).
+>
+> Pour `CODES`, l’agrégat `CODE` (dans `aggregations`) liste les libellés des 77 codes avec leur identifiant `NC_…` ; le libellé sert ensuite de filtre `{"name": "code", "values": ["Code civil"]}`. C’est de là que vient la table `lex360/data/codes.json` (voir `legis.refresh_codes`).
 
 **Tri disponibles** :
 
@@ -570,7 +572,7 @@ GET /api/document/metadata/{docId}
 }
 ```
 
-**Structure d'un hit (document de doctrine/revue)** :
+**Structure d’un hit (document de doctrine/revue)** :
 
 ```json
 {
@@ -620,7 +622,7 @@ GET /api/document/metadata/{docId}
 }
 ```
 
-**Structure d'un hit (jurisprudence)** :
+**Structure d’un hit (jurisprudence)** :
 
 ```json
 {
@@ -662,7 +664,7 @@ GET /api/document/metadata/{docId}
 }
 ```
 
-**Structure d'un hit (actualité)** :
+**Structure d’un hit (actualité)** :
 
 Les actualités ont un ID de la forme `KC_NEWS-{id}_0KVW` et une clé `news` dans `source` :
 
@@ -746,7 +748,7 @@ Même structure de requête que `/search`, mais le champ `aggregations` détermi
 
 | Code agrégation | Label | Filtre API correspondant | Description |
 |------|-------|---|-------------|
-| `ACTUALITIES` | Actualités | `ACTUALITIES` | Articles d'actualité juridique |
+| `ACTUALITIES` | Actualités | `ACTUALITIES` | Articles d’actualité juridique |
 | `REVUES` | Revues | `REVUES` | Articles de revues/presse juridique |
 | `DOCTRINE_FASCICULE` | Encyclopédies | **`DOCTRINE`** ⚠️ | Fascicules JurisClasseur |
 | `DOCTRINE_SYNTHESE` | Synthèses | ❌ pas de filtre dédié | Documents de synthèse |
@@ -759,7 +761,7 @@ Même structure de requête que `/search`, mais le champ `aggregations` détermi
 | `SOURCES_CONVCOLL` | Conventions collectives | ❌ erreur 500 | Conventions et accords collectifs |
 | `PUBLICATION_OFFICIELLE` | Publications officielles | `PUBLICATION_OFFICIELLE` | JORF, BOFiP, rép. ministérielles |
 
-> ⚠️ Les codes marqués d'un avertissement ont un **nom de filtre différent** du code d'agrégation. Le client Python résout automatiquement ces alias.
+> ⚠️ Les codes marqués d’un avertissement ont un **nom de filtre différent** du code d’agrégation. Le client Python résout automatiquement ces alias.
 
 ---
 
@@ -771,7 +773,7 @@ Même structure de requête que `/search`, mais le champ `aggregations` détermi
 ["PS_KPRE-715798_0KU0", "PS_KPRE-685506_0KT6", ...]
 ```
 
-Le body est un **tableau de docIds** correspondant aux résultats de recherche affichés. La réponse est `{}` si aucun des documents n'est une décision de jurisprudence.
+Le body est un **tableau de docIds** correspondant aux résultats de recherche affichés. La réponse est `{}` si aucun des documents n’est une décision de jurisprudence.
 
 **Depuis une décision de jurisprudence** (pour une décision unique) :
 
@@ -821,7 +823,7 @@ Le body est un **tableau de docIds** correspondant aux résultats de recherche a
 }
 ```
 
-**Champs d'un élément de la timeline** :
+**Champs d’un élément de la timeline** :
 
 | Champ | Description |
 |-------|-------------|
@@ -832,7 +834,7 @@ Le body est un **tableau de docIds** correspondant aux résultats de recherche a
 | `date` | Tableau `[année, mois, jour]` |
 | `siege` | Ville du siège de la juridiction |
 | `direction` | `"DIRECT"` pour la chaîne procédurale directe |
-| `docId` | ID du document lié (peut être `null` si la décision n'est pas dans la base) |
+| `docId` | ID du document lié (peut être `null` si la décision n’est pas dans la base) |
 | `docIdSource` | ID du document source de la relation |
 
 ---
@@ -886,7 +888,7 @@ Appelé automatiquement après une recherche pour enrichir les résultats avec l
 
 Liste tous les codes disponibles avec indication `commenté` pour ceux ayant des annotations.
 
-### URL d'un code spécifique
+### URL d’un code spécifique
 
 ```
 /codes/{NomCode}/{codeIdStable}
@@ -894,9 +896,9 @@ Liste tous les codes disponibles avec indication `commenté` pour ceux ayant des
 
 Exemple : `/codes/Code_civil/SLD-LEGITEXT000006070721`
 
-### GET `/api/navigation/codes/{codeIdStable}` — Arborescence d'un code
+### GET `/api/navigation/codes/{codeIdStable}` — Arborescence d’un code
 
-Retourne la table des matières complète d'un code.
+Retourne la table des matières complète d’un code.
 
 **Format de réponse** :
 
@@ -929,14 +931,14 @@ Retourne la table des matières complète d'un code.
 }
 ```
 
-L'arborescence est récursive : chaque nœud a un `title`, un `doc_id_stable`, et optionnellement des `children`.
+L’arborescence est récursive : chaque nœud a un `title`, un `doc_id_stable`, et optionnellement des `children`.
 
-### Consultation d'un article de code
+### Consultation d’un article de code
 
 **URL** : `/codes/{NomCode}/{codeIdStable}/document/{articleDocId}?source=navigation`
 
 **Endpoints appelés** :
-1. `GET /api/document/metadata/{articleDocId}` — Métadonnées de l'article
+1. `GET /api/document/metadata/{articleDocId}` — Métadonnées de l’article
 2. `GET /api/navigation/codes/{codeIdStable}` — Arborescence pour la navigation latérale
 3. `GET /api/navigation/links/{articleDocId}?jp=false` — Liens depuis cet article
 4. `POST /api/recherche//search` avec filtre `legiFiltre` — Jurisprudence citant cet article :
@@ -959,7 +961,7 @@ L'arborescence est récursive : chaque nœud a un `title`, un `doc_id_stable`, e
 
 **Identifiants des articles de code** :
 - Format du docId : `LG_SLD-{LegifranceId}_0WJN`
-- Le `LegifranceId` correspond à l'identifiant Légifrance (ex: `LEGIARTI000006419280`, `LEGISCTA000006089696`)
+- Le `LegifranceId` correspond à l’identifiant Légifrance (ex. : `LEGIARTI000006419280`, `LEGISCTA000006089696`)
 
 ---
 
@@ -1016,7 +1018,7 @@ Endpoint appelé pour parser/valider la requête du formulaire avancé.
 | Valeur | Opérateur | Description |
 |--------|-----------|-------------|
 | `ALL_TERMS` | ET | Comprenant tous les termes suivants |
-| `ANY_TERMS` | OU | Comprenant l'un des termes suivants |
+| `ANY_TERMS` | OU | Comprenant l’un des termes suivants |
 | `NONE_TERMS` | SAUF | Ne comprenant aucun des termes suivants |
 
 **Syntaxe de la requête dans le champ `q`** :
@@ -1024,7 +1026,7 @@ Endpoint appelé pour parser/valider la requête du formulaire avancé.
 | Opérateur | Exemple | Description |
 |-----------|---------|-------------|
 | `ET` | `contrat ET bail` | Les deux termes doivent être présents |
-| `OU` | `contrat OU bail` | L'un ou l'autre terme |
+| `OU` | `contrat OU bail` | L’un ou l’autre terme |
 | `SAUF` | `contrat SAUF bail` | Le premier mais pas le second |
 | `PROX1[a b]` | `PROX1[contrat bail]` | Termes accolés |
 | `PROX2[a b]` | `PROX2[contrat bail]` | Termes proches (~1 phrase) |
@@ -1071,25 +1073,27 @@ POST /api/document/records/{docId}/docx
 
 ### Impression
 
-Le bouton d'impression utilise `window.print()` du navigateur — aucun appel API spécifique.
+Le bouton d’impression utilise `window.print()` du navigateur — aucun appel API spécifique.
 
 ---
 
 ## Dossiers de travail (Workfolders)
 
-### Vérification d'accès
+> Lex360 n’appelle pas ces endpoints.
+
+### Vérification d’accès
 
 ```
 GET /api/workfolder/v1/workfolders/CanUseWorkfolder
 ```
 
-### Liste des éléments d'un dossier
+### Liste des éléments d’un dossier
 
 ```
 GET /api/workfolder/v1/workfolders/itemlist/load
 ```
 
-### Ajout d'un document à un dossier
+### Ajout d’un document à un dossier
 
 ```
 POST /api/workfolder/v1/workfolders/ItemTree/item
@@ -1143,8 +1147,8 @@ POST /api/workfolder/v1/workfolders/ItemTree/item
 | `itemType` | `"document"` |
 | `coreDataItemDetails` | Métadonnées du document (spécifiques au type) |
 
-**Interface** : Le bouton "Classer dans" propose :
-1. **Dossier par défaut** — ajoute directement au dossier par défaut de l'utilisateur
+**Interface** : le bouton « Classer dans » propose :
+1. **Dossier par défaut** — ajoute directement au dossier par défaut de l’utilisateur
 2. **Choisir un autre dossier** — ouvre un sélecteur de dossiers
 
 ---
@@ -1159,7 +1163,7 @@ Ces types de contenu utilisent les **mêmes endpoints** que les autres documents
 | **Synthèses** | `DOCTRINE_SYNTHESE` | Variable | Idem |
 | **Formules** | `FORMULE` | `PS_KPRE-{id}_0KTC` | Idem — stockées comme des articles de revue (`type: DOCTRINE_REVUE`) |
 
-> **Note** : Les Formules sont techniquement des articles de revue avec un `typeDoc` spécifique dans l'agrégation. Elles ont les mêmes clés `source` que les revues (`taxo`, `revue`, `document`, `doctrine`).
+> **Note** : Les Formules sont techniquement des articles de revue avec un `typeDoc` spécifique dans l’agrégation. Elles ont les mêmes clés `source` que les revues (`taxo`, `revue`, `document`, `doctrine`).
 
 > **Note** : Les Actualités ont une clé supplémentaire `news` dans `source` avec des informations de thématique.
 
@@ -1167,7 +1171,7 @@ Ces types de contenu utilisent les **mêmes endpoints** que les autres documents
 
 | Préfixe docId | Type | Description |
 |---------------|------|-------------|
-| `KC_NEWS-` | Actualité | Article d'actualité juridique |
+| `KC_NEWS-` | Actualité | Article d’actualité juridique |
 | `LG_SLD-` | Source officielle | Article de code ou texte législatif (ID Légifrance) |
 | `SLD-` | Code | Identifiant de code (sans préfixe `LG_`, utilisé dans les URL de navigation) |
 
@@ -1187,7 +1191,9 @@ Retourne des résultats recommandés/connexes à la requête.
 
 ### POST `/api/counter-report/api/usages/search-activities` — Traçage recherche
 
-Appelé automatiquement à chaque recherche pour le comptage d'usage.
+Appelé automatiquement à chaque recherche pour le comptage d’usage.
+
+> Lex360 n’appelle pas cet endpoint.
 
 ### POST `/api/counter-report/api/usages/document-activities` — Traçage consultation
 
@@ -1219,11 +1225,11 @@ Appelé automatiquement à chaque recherche pour le comptage d'usage.
 }
 ```
 
-Le champ `suffixId` contient l'ID du code parent pour les articles de code.
+Le champ `suffixId` contient l’ID du code parent pour les articles de code.
 
-### Liste complète des facettes d'agrégation
+### Liste complète des facettes d’agrégation
 
-| Code d'agrégation | Description |
+| Code d’agrégation | Description |
 |--------------------|-------------|
 | `TYPEDOC` | Type de document |
 | `ANNEE` | Année |
@@ -1247,7 +1253,7 @@ Le champ `suffixId` contient l'ID du code parent pour les articles de code.
 
 ---
 
-## Structure des metadata d'encyclopédie (fascicule)
+## Structure des metadata d’encyclopédie (fascicule)
 
 > **Testé le 2026-03-19** sur le fascicule 212 du JurisClasseur Alsace-Moselle (`EN_KEJC-238100_0KR8`).
 
@@ -1288,77 +1294,8 @@ GET /api/document/metadata/EN_KEJC-238100_0KR8
 ```
 
 > **Différences avec la jurisprudence** :
-> - Clé `encyclo` au lieu de `jurisprudence`, contenant l'encyclopédie parente, le matricule (numéro de fascicule) et les auteurs.
+> - Clé `encyclo` au lieu de `jurisprudence`, contenant l’encyclopédie parente, le matricule (numéro de fascicule) et les auteurs.
 > - Clé `doctrine` avec la thématique éditoriale.
 > - `from` vaut `"rdf"` pour les encyclopédies (vs `"countRenvois"` pour la jurisprudence Cass.).
 > - `document.signatures` : format `"{codePublication}|{matricule}"`.
 
----
-
-## Automatisation avec Playwright (Python)
-
-L'API Lexis 360 est protégée par **TLS fingerprinting** au niveau du proxy Envoy (voir section 6). Les clients HTTP classiques (curl, Python `requests`) sont bloqués. **Playwright** est une option viable pour automatiser l'accès :
-
-```python
-# pip install playwright && playwright install chromium
-from playwright.sync_api import sync_playwright
-import json
-
-def download_fascicule(doc_id, output_path=None):
-    """
-    Télécharge un fascicule depuis Lexis 360 via Playwright.
-    Pré-requis : être connecté à Lexis 360 dans le navigateur Chromium géré par Playwright,
-    ou fournir un storage_state sauvegardé après un login manuel.
-    """
-    with sync_playwright() as p:
-        # Utiliser un contexte persistant pour réutiliser la session
-        browser = p.chromium.launch(headless=False)
-        context = browser.new_context()
-        page = context.new_page()
-
-        # Naviguer vers Lexis 360 (déclenche le login OIDC si pas de session)
-        page.goto("https://www.lexis360intelligence.fr/home")
-        page.wait_for_url("**/home**", timeout=60000)
-
-        # Récupérer le token depuis le localStorage
-        token = page.evaluate("localStorage.getItem('access_token')")
-
-        # Appeler l'API metadata
-        meta = page.evaluate(f"""
-            fetch('/api/document/metadata/{doc_id}', {{
-                headers: {{ 'Authorization': 'Bearer ' + localStorage.getItem('access_token') }}
-            }}).then(r => r.json())
-        """)
-        title = meta.get('document', {}).get('title', doc_id)
-        print(f"Titre : {{title}}")
-
-        # Appeler l'API records (SSE → HTML)
-        html = page.evaluate(f"""
-            fetch('/api/document/records/{doc_id}', {{
-                headers: {{ 'Authorization': 'Bearer ' + localStorage.getItem('access_token') }}
-            }}).then(r => r.text()).then(raw => {{
-                return raw.split('\\n')
-                    .filter(line => line.startsWith('data: '))
-                    .map(line => line.substring(6))
-                    .join('');
-            }})
-        """)
-
-        # Sauvegarder
-        fname = output_path or f"{{title.replace('/', '_').replace(':', '_')}}.html"
-        with open(fname, 'w', encoding='utf-8') as f:
-            f.write(html)
-        print(f"Sauvegardé : {{fname}} ({{len(html)}} octets)")
-
-        # Sauvegarder le state pour les prochaines fois
-        context.storage_state(path="lexis_session.json")
-        browser.close()
-
-# Exemple : télécharger le fascicule 212 Alsace-Moselle
-# download_fascicule("EN_KEJC-238100_0KR8")
-```
-
-> **Notes** :
-> - Au premier lancement (`headless=False`), une fenêtre Chrome s'ouvre pour le login OIDC. Les fois suivantes, charger `storage_state` pour réutiliser la session.
-> - Le token dure **24 heures**. Après expiration, le navigateur headless doit refaire le login OIDC ou utiliser le `refresh_token`.
-> - Pour un usage en production, préférer `headless=True` avec un `storage_state` pré-authentifié.

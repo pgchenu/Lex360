@@ -317,21 +317,23 @@ Le script de mesure n’est pas versionné ; une mesure de nuit (une requête to
 ## Publier une version
 
 ```bash
-python scripts/bump_version.py X.Y.Z   # met à jour pyproject.toml et manifest.json
-uv lock
+python scripts/bump_version.py X.Y.Z && uv lock   # met à jour pyproject.toml, manifest.json et uv.lock
 git commit -am "version X.Y.Z"
 git tag vX.Y.Z
-npx @anthropic-ai/mcpb pack            # produit lex360-X.Y.Z.mcpb
+git push --follow-tags                            # seulement quand vous décidez de publier
 ```
 
-Puis, seulement quand vous décidez de publier :
+Le push du tag déclenche le workflow `.github/workflows/release.yml`, qui :
 
-```bash
-git push --follow-tags                 # pousse le commit et le tag
-gh release create vX.Y.Z dist/lex360-X.Y.Z.mcpb --title "Lex360 X.Y.Z" --notes "…"
-```
+1. vérifie que le tag correspond à la version de `pyproject.toml` et de `manifest.json`&#8239;;
+2. vérifie que `uv.lock` est à jour et lance les tests (sans jeton : les tests live sont ignorés)&#8239;;
+3. valide le manifeste et construit `lex360-X.Y.Z.mcpb` avec `@anthropic-ai/mcpb` (version épinglée dans le workflow)&#8239;;
+4. contrôle le contenu du bundle (ni tests, ni scripts, ni fichier de jeton&#8239;; présence de `manifest.json`, `pyproject.toml`, `uv.lock`, `lex360/data/codes.json`)&#8239;;
+5. crée la release GitHub avec le `.mcpb`, son empreinte `.sha256` et des notes générées à partir des commits.
 
-Mettez ensuite à jour le nom du fichier cité dans [INSTALL.md](../INSTALL.md) et le [README](../README.md). Le job CI `manifest` exécute `mcpb validate manifest.json` : lancez la même commande en local avant de pousser (`npx -y @anthropic-ai/mcpb validate manifest.json`).
+Pour refaire une release existante : onglet *Actions* → *release* → *Run workflow*, avec le tag (les fichiers sont remplacés). Les tags avec tiret (`v0.5.0-rc1`) seraient publiés en préversion, mais `bump_version.py` n’accepte pour l’instant que `X.Y.Z`. Pour tester le bundle avant de taguer : `npx -y @anthropic-ai/mcpb pack . dist/lex360-X.Y.Z.mcpb`.
+
+Le README et INSTALL.md renvoient vers la dernière release publiée&#8239;: rien à y modifier à chaque version.
 
 Le fichier `.mcpbignore` exclut du bundle les tests, `scripts/`, `docs/`, `screenshots/`, les environnements virtuels et tout fichier de jeton.
 

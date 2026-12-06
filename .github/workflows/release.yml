@@ -1,0 +1,116 @@
+name: release
+
+# Pushing a tag vX.Y.Z builds the .mcpb bundle and publishes a GitHub release.
+# workflow_dispatch re-runs the release for an existing tag.
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to (re)release, e.g. v0.4.0"
+        required: true
+        type: string
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+  # Pinned (supply-chain policy: latest version at least 7 days old).
+  MCPB_VERSION: "2.1.2"
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+          fetch-depth: 0 # full history for generated release notes
+
+      # The tag must match pyproject.toml and manifest.json.
+      - name: Version guard
+        run: |
+          python3 - <<'EOF'
+          import json, os, sys, tomllib
+          tag = os.environ["TAG"]
+          expected = tag.removeprefix("v")
+          with open("pyproject.toml", "rb") as f:
+              py = tomllib.load(f)["project"]["version"]
+          with open("manifest.json", encoding="utf-8") as f:
+              mf = json.load(f)["version"]
+          print(f"tag={expected} pyproject={py} manifest={mf}")
+          if not (expected == py == mf):
+              sys.exit(
+                  f"Version mismatch: tag {tag} vs pyproject.toml {py} vs manifest.json {mf}. "
+                  "Run scripts/bump_version.py, commit, and re-tag."
+              )
+          EOF
+          echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
+
+      - uses: astral-sh/setup-uv@v5
+      - run: uv python install 3.13
+      - name: Lockfile is up to date
+        run: uv lock --check
+      - name: Tests (no token, integration tests skip)
+        run: uv run --python 3.13 pytest -q
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Validate manifest and pack bundle
+        run: |
+          npx -y "@anthropic-ai/mcpb@${MCPB_VERSION}" validate manifest.json
+          mkdir -p dist
+          npx -y "@anthropic-ai/mcpb@${MCPB_VERSION}" pack . "dist/lex360-${VERSION}.mcpb"
+
+      - name: Sanity-check bundle contents
+        run: |
+          bundle="dist/lex360-${VERSION}.mcpb"
+          unzip -l "$bundle"
+          files="$(unzip -Z1 "$bundle")"
+          fail=0
+          # Must not ship
+          if bad="$(grep -E '^(tests/|scripts/|\.github/|token\.env$|token\.json$|\.venv/)|\.headers$' <<<"$files")"; then
+            echo "::error::Bundle contains forbidden files:"
+            echo "$bad"
+            fail=1
+          fi
+          # Must ship
+          for required in manifest.json pyproject.toml uv.lock lex360/data/codes.json; do
+            if ! grep -qx "$required" <<<"$files"; then
+              echo "::error::Bundle is missing $required"
+              fail=1
+            fi
+          done
+          exit "$fail"
+
+      - name: Checksum
+        run: |
+          cd dist
+          sha256sum "lex360-${VERSION}.mcpb" > "lex360-${VERSION}.mcpb.sha256"
+          cat "lex360-${VERSION}.mcpb.sha256"
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          assets=("dist/lex360-${VERSION}.mcpb" "dist/lex360-${VERSION}.mcpb.sha256")
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # Re-run: the release exists, just replace the assets.
+            gh release upload "$TAG" "${assets[@]}" --clobber
+          else
+            flags=()
+            # Tags with a hyphen (v0.5.0-rc1) are prereleases.
+            if [[ "$TAG" == *-* ]]; then flags+=(--prerelease); fi
+            gh release create "$TAG" "${assets[@]}" \
+              --title "Lex360 ${VERSION}" \
+              --generate-notes \
+              --verify-tag \
+              "${flags[@]}"
+          fi

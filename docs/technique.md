@@ -1,0 +1,217 @@
+# Guide technique lex360
+
+Documentation destinée aux développeurs. Pour l'installation « grand public » dans Claude Desktop, voir le [README](../README.md) et [INSTALL.md](../INSTALL.md). Pour la référence des endpoints de l'API Lexis 360, voir [api-lexis360.md](api-lexis360.md).
+
+> Projet non officiel, non affilié à LexisNexis. L'API utilisée est privée et peut changer sans préavis (voir l'[avertissement](../README.md#avertissement)).
+
+## Sommaire
+
+1. [Architecture](#architecture)
+2. [Authentification](#authentification)
+3. [Outils MCP](#outils-mcp-12)
+4. [Utilisation avec Claude Code et autres clients MCP](#utilisation-avec-claude-code-et-autres-clients-mcp)
+5. [Client Python](#client-python)
+6. [Ligne de commande](#ligne-de-commande)
+7. [Développement et tests](#développement-et-tests)
+8. [Publier une version](#publier-une-version)
+
+## Architecture
+
+Package Python `lex360` (Python >= 3.11, dépendances : `curl_cffi`, `pydantic`, `click`, `beautifulsoup4`, `mcp`).
+
+| Module | Rôle |
+|--------|------|
+| `lex360/client.py` | `Lex360Client` : façade orchestrant transport, authentification et modules API |
+| `lex360/auth.py` | `TokenManager`, décodage/expiration du JWT |
+| `lex360/transport_curl.py`, `lex360/transport.py` | Transport HTTP via `curl_cffi` (empreinte TLS de Chrome), construction d'URL, contrôle des statuts |
+| `lex360/search.py` | Recherche full-text, recherche par numéro de décision, facettes |
+| `lex360/documents.py` | Métadonnées et contenu des documents |
+| `lex360/navigation.py` | Liens croisés, frise chronologique, arborescence des codes |
+| `lex360/text.py`, `lex360/export.py` | Conversion HTML vers Markdown/texte, export |
+| `lex360/models.py` | Modèles Pydantic |
+| `lex360/exceptions.py` | Exceptions (`AuthError`, `TransportError`, `NotFoundError`, `APIError`...) |
+| `lex360/cli.py` | CLI `lex360` (Click) |
+| `lex360/mcp_server.py` | Serveur MCP `lex360-mcp` (stdio) |
+
+Points clés :
+
+- Lexis 360 protège son API par un **filtrage d'empreinte TLS (JA3/JA4)** au niveau d'un proxy Envoy : `curl`/`requests` reçoivent un 401 même avec un token valide. `lex360` utilise `curl_cffi` avec `impersonate="chrome"`. Détails dans [api-lexis360.md](api-lexis360.md#6-protection-anti-bot--tls-fingerprinting).
+- Il n'y a pas de cookie d'authentification : le JWT seul, en `Authorization: Bearer`, suffit.
+- Conventions de sortie du client : liens, navigation et métadonnées sont des objets Pydantic sérialisables en JSON ; le contenu d'un document est une `str` (Markdown pour les documents structurés, texte brut pour la jurisprudence).
+- Le serveur MCP maintient un client unique (singleton paresseux) et le recrée si le token est expiré.
+
+## Authentification
+
+Le token est le JWT `access_token` du `localStorage` d'une session Lexis 360 connectée. Il est valide **24 heures**. Les guillemets éventuels en début et fin de valeur (renvoyés par `localStorage.getItem`) et les espaces sont retirés automatiquement.
+
+Sources, par ordre de priorité (`TokenManager.load`) :
+
+1. variable d'environnement `LEX_TOKEN` (c'est ce que l'extension Claude Desktop renseigne à partir du champ de configuration) ;
+2. fichier `~/.lex360/token.json` (créé par `lex360 login`), de la forme `{"access_token": "...", "refresh_token": "...", "expires_at": 1234567890}` ;
+3. token passé explicitement (`TokenManager.set_token`).
+
+Le JWT est décodé sans vérification de signature pour lire `exp` ; un token est considéré comme expiré 5 minutes avant son `exp` (`EXPIRY_BUFFER_SECONDS`). Le serveur MCP et le CLI expliquent la cause d'un échec d'authentification (token absent, mal formé, expiré ou refusé).
+
+Pour récupérer le token sans ouvrir la console, un **bookmarklet** est fourni dans [`bookmarklet.txt`](../bookmarklet.txt) : il lit `localStorage.getItem('access_token')` sur lexis360intelligence.fr, retire les guillemets et copie le résultat dans le presse-papiers. Équivalent manuel dans la console du navigateur :
+
+```js
+localStorage.getItem('access_token')
+```
+
+Le mécanisme complet (OIDC, WAM par IP, `refresh_token`...) est décrit dans [api-lexis360.md](api-lexis360.md#mécanisme-dauthentification).
+
+## Outils MCP (12)
+
+Le serveur (`lex360-mcp`, transport stdio) expose 12 outils (déclarés dans `lex360/mcp_server.py` et `manifest.json`) et un prompt `guide_lexis360` qui injecte un guide d'orientation en français : pourquoi mobiliser Lexis 360, conventions de `doc_id`, workflows recommandés, économie de tokens.
+
+### Recherche
+
+| Outil | Paramètres | Description |
+|-------|-----------|-------------|
+| `guide` | `contexte_juridique: str = ""` | Recommande les outils selon le contexte juridique (à appeler en premier). Sans argument : panorama général. |
+| `rechercher` | `requete: str`, `type_doc: str = ""`, `limite: int = 10`, `tri: str = "pertinence"` | Recherche full-text (doctrine, jurisprudence, revues...). `type_doc` : `JURISPRUDENCE`, `DOCTRINE`, `REVUES`, `FICHES_PRATIQUES`... Tri par `pertinence` ou `date`. Retourne titre, type, date et `doc_id`. |
+| `rechercher_decision` | `numero: str`, `strict: bool = True` | Recherche par numéro : pourvoi (`22-84.760`), JurisData (`2025-017611`), RG (`19/01466`). `strict=True` ne garde que les décisions portant ce numéro ; `False` inclut celles qui le citent. |
+
+### Codes annotés et textes
+
+| Outil | Paramètres | Description |
+|-------|-----------|-------------|
+| `arborescence_code` | `code_id_ou_nom: str`, `profondeur: int = 3` | Structure d'un code (parties, livres, titres, chapitres, articles) avec le `doc_id` de chaque article. Accepte un nom (« Code civil », « Code du travail »...) ou un identifiant technique `SLD-LEGITEXT...`. `profondeur=1` pour un aperçu. |
+| `lire_article_code` | `doc_id: str`, `annotations: bool = True` | Article de code annoté en Markdown, avec renvois doctrine et jurisprudence. `doc_id` du type `LG_SLD-LEGIARTI..._0WJN`, obtenu via `arborescence_code` ou `rechercher`. |
+| `lire_texte` | `doc_id: str` | Lois, décrets, ordonnances, publications officielles et tout document non couvert par `lire_doctrine` / `lire_decision`. Format détecté automatiquement. |
+
+### Doctrine et jurisprudence
+
+| Outil | Paramètres | Description |
+|-------|-----------|-------------|
+| `lire_doctrine` | `doc_id: str`, `sections: list[str] \| None = None` | Fascicule JurisClasseur ou article de revue (`EN_*`, `PS_*`, `FP_*`). Sans `sections` : table des matières JSON (uid hiérarchiques `s1`, `s1.1`, `s2`...) économe en tokens. Avec `sections=["s2","s4.1"]` : Markdown des sous-arbres demandés. Avec `["*"]` : document entier. Un document court ou sans titres est renvoyé en entier. |
+| `lire_decision` | `doc_id: str` | Texte brut d'une décision : cassation (`JP_*`), cours d'appel (`JU_*`), autres juridictions (`JK_*`). |
+| `metadata_document` | `doc_id: str` | Titre, type, date, auteur, juridiction, solution, thématique. Tous types de documents. |
+
+### Navigation inter-documents
+
+| Outil | Paramètres | Description |
+|-------|-----------|-------------|
+| `liens_document` | `doc_id: str`, `jurisprudence: bool = False` | Doctrine citant, décisions liées, textes visés, articles connexes. `jurisprudence=True` active le mode JP (commentaires, décisions dans le même sens). |
+| `frise_chronologique` | `doc_id: str` | Parcours procédural de l'affaire (TGI, CA, Cass.) avec dates, solutions, numéros. |
+| `table_des_matieres` | `doc_id: str` | Arborescence des sections d'un document structuré (fascicule, code, fiche pratique). |
+
+## Utilisation avec Claude Code et autres clients MCP
+
+Le bundle `.mcpb` lance le serveur avec `uv run --directory ${__dirname} lex360-mcp` en passant `LEX_TOKEN` (voir `manifest.json`). Pour un autre client, clonez le dépôt et définissez `LEX_TOKEN` dans l'environnement. La configuration ci-dessous ne contient pas le token.
+
+**Claude Code** :
+
+```bash
+export LEX_TOKEN="eyJ..."
+claude mcp add --transport stdio lex360 \
+  -- uv run --directory /chemin/vers/lex360 lex360-mcp
+```
+
+`uv` hérite de l'environnement du shell parent : `LEX_TOKEN` doit être exporté (ou passé en préfixe : `LEX_TOKEN=eyJ... claude`).
+
+**Cursor, Cline, Windsurf et autres clients MCP**, dans `mcpServers` :
+
+```json
+{
+  "mcpServers": {
+    "lex360": {
+      "command": "uv",
+      "args": ["run", "--directory", "/chemin/vers/lex360", "lex360-mcp"],
+      "env": { "LEX_TOKEN": "${LEX_TOKEN}" }
+    }
+  }
+}
+```
+
+`${LEX_TOKEN}` est résolu depuis l'environnement du processus client. Si le client ne gère pas cette interpolation, supprimez le bloc `env` : la plupart transmettent l'environnement parent.
+
+## Client Python
+
+Installation depuis un clone du dépôt :
+
+```bash
+uv sync            # ou : pip install -e ".[dev]"
+```
+
+Usage :
+
+```python
+from lex360.client import Lex360Client
+
+# Le token est lu depuis LEX_TOKEN ou ~/.lex360/token.json
+with Lex360Client() as client:
+    results = client.search("licenciement abusif", size=5)
+    meta = client.get_metadata("JP_KODCASS-0519779_0KRH")
+    text = client.get_document("JP_KODCASS-0519779_0KRH")
+```
+
+Méthodes principales de `Lex360Client` :
+
+| Méthode | Retour | Rôle |
+|---------|--------|------|
+| `search(query, *, filters=None, sort="SCORE", sort_order="DESC", offset=0, size=10)` | `SearchResponse` | Recherche full-text |
+| `search_by_number(number, *, size=5, strict=True)` | `SearchResponse` | Recherche par pourvoi, JurisData, RG |
+| `get_metadata(doc_id)` | `DocumentMetadata` | Métadonnées |
+| `get_document(doc_id, *, format="auto")` | `str` | Contenu (Markdown, texte ou HTML) |
+| `get_doctrine(doc_id, ...)` | `str` | Table des matières ou sections d'un fascicule (utilisé par `lire_doctrine`) |
+| `get_links(doc_id, jp=False)` | `list[NavigationSection]` | Liens croisés |
+| `get_toc(doc_id)` | `dict` | Table des matières |
+| `get_timeline(doc_ids)` | `dict[str, list[TimelineEntry]]` | Frise procédurale |
+| `get_code_tree(code_id)` | `CodeTree` | Arborescence d'un code |
+
+Le token peut aussi être géré directement :
+
+```python
+from lex360.auth import TokenManager, is_token_expired, decode_jwt_payload
+
+tm = TokenManager()
+tm.save("eyJ...")          # écrit ~/.lex360/token.json
+tm.is_expired
+```
+
+## Ligne de commande
+
+Installée avec le paquet (`lex360 = lex360.cli:main`) :
+
+```bash
+lex360 login                                   # sauvegarde un token dans ~/.lex360/token.json (ou --token)
+lex360 search "responsabilité contractuelle" --limit 5
+lex360 search "22-84.760"                      # détection automatique d'un numéro de pourvoi
+lex360 doc read EN_KEJC-238100_0KR8            # contenu d'un fascicule (-f markdown|text|html, -o fichier)
+lex360 doc meta JP_KODCASS-123456_0KRH         # métadonnées JSON
+lex360 links JP_KODCASS-123456_0KRH --jp       # liens / décisions liées
+lex360 timeline JP_KODCASS-123456_0KRH         # frise procédurale
+lex360 codes SLD-LEGITEXT000006070721          # arborescence du Code civil
+```
+
+Options de `search` : `--type/-t` (`JURISPRUDENCE`, `REVUES`, `DOCTRINE_FASCICULE`, `FORMULE`, `FICHES_PRATIQUES`, `PUBLICATION_OFFICIELLE`, `ACTUALITIES`), `--limit/-l`, `--sort/-s` (`score`|`date`), `--strict/--no-strict` (recherche par numéro), `--json/-j`. `links`, `timeline` et `codes` acceptent aussi `--json`.
+
+Avec `uv`, préfixez par `uv run` depuis le clone (`uv run lex360 search ...`). Le serveur MCP se lance avec `uv run lex360-mcp`.
+
+## Développement et tests
+
+```bash
+git clone https://github.com/pgchenu/Lex360.git
+cd Lex360
+uv sync
+uv run pytest
+```
+
+Les tests d'intégration appellent le vrai service et nécessitent un token valide, trouvé dans cet ordre : variable `LEX_TOKEN`, fichier `token.env` à la racine du dépôt (ignoré par git et par le bundle), ou `~/.lex360/token.json`. Sans token, ils sont ignorés (`skip`). Fixtures et identifiants de test : `tests/conftest.py`.
+
+L'intégration continue est définie dans `.github/workflows/tests.yml`.
+
+## Publier une version
+
+```bash
+python scripts/bump_version.py X.Y.Z   # met à jour pyproject.toml et manifest.json
+uv lock
+git commit -am "version X.Y.Z"
+git tag vX.Y.Z
+npx @anthropic-ai/mcpb pack            # produit lex360-X.Y.Z.mcpb
+```
+
+Puis envoyer le fichier `.mcpb` sur une release GitHub (`https://github.com/pgchenu/Lex360/releases`) et mettre à jour le nom du fichier cité dans [INSTALL.md](../INSTALL.md) et le [README](../README.md).
+
+Le fichier `.mcpbignore` exclut du bundle les tests, `scripts/`, `docs/`, `screenshots/`, les environnements virtuels et tout fichier de token.

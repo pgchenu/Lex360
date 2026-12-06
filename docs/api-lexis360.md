@@ -1,4 +1,12 @@
-Voici comment fonctionne l'authentification sur **Lexis 360 Intelligence** :
+# Référence de l'API privée de Lexis 360 Intelligence
+
+> Notes de rétro-ingénierie, issues de l'observation du trafic du site `www.lexis360intelligence.fr` (état au premier trimestre 2026). L'API est **privée et non documentée** : elle peut changer sans préavis. Ce document n'a aucune valeur contractuelle ; son usage reste soumis aux CGU de Lexis 360 (voir l'avertissement du [README](../README.md#avertissement)).
+>
+> Voir aussi le [guide technique](technique.md) pour l'implémentation du client.
+
+## Sommaire
+
+Authentification · Endpoints · Décisions liées · JurisData · Payloads POST · Codes · Recherche avancée · Export · Dossiers de travail · Compléments · Facettes · Métadonnées d'encyclopédie · Playwright
 
 ---
 
@@ -60,7 +68,7 @@ Lexis 360 joue aussi le rôle de **fournisseur d'identité** pour des applicatio
 > **Conséquences pour l'automatisation** :
 > - Les appels API **doivent** être effectués depuis un vrai contexte navigateur, ou via une librairie imitant le fingerprint TLS d'un navigateur.
 > - **Playwright** (navigateur headless) est une option viable pour automatiser l'accès en Python : il exécute un vrai Chrome, donc le fingerprint TLS est authentique.
-> - Les librairies `curl_cffi` ou `tls-client` (Python) permettent d'imiter le fingerprint TLS de Chrome sans lancer un navigateur complet, mais leur compatibilité n'a pas été testée sur ce site.
+> - Les librairies `curl_cffi` ou `tls-client` (Python) permettent d'imiter le fingerprint TLS de Chrome sans lancer un navigateur complet. `curl_cffi` (`impersonate="chrome"`) a été validé par la suite et est le transport utilisé par `lex360`.
 
 ### 7. Durée de vie du token
 
@@ -1098,7 +1106,7 @@ POST /api/workfolder/v1/workfolders/ItemTree/item
   "suffixId": null,
   "userPermId": null,
   "docId": "JP_KODCASS-0526258_0KRH",
-  "folderId": "ab5b296e-7a1f-4e2c-9202-be92b2b8bb99",
+  "folderId": "00000000-0000-0000-0000-000000000000",
   "itemType": "document",
   "coreDataItemDetails": {
     "documentDate": "1732665600000",

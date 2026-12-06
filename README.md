@@ -2,147 +2,97 @@
   <img src="logo.svg" alt="Lex360 logo" width="160" />
 </p>
 
-# lex360
+# Lex360
 
-Client Python pour l'API privée de [Lexis 360 Intelligence](https://www.lexis360intelligence.fr/) (LexisNexis France).
+[![Tests](https://github.com/pgchenu/Lex360/actions/workflows/tests.yml/badge.svg)](https://github.com/pgchenu/Lex360/actions/workflows/tests.yml)
+[![Licence MIT](https://img.shields.io/github/license/pgchenu/Lex360)](LICENSE)
+[![Dernière version](https://img.shields.io/github/v/release/pgchenu/Lex360)](https://github.com/pgchenu/Lex360/releases/latest)
 
-Compatible **macOS**, **Linux** et **Windows**.
+> **English summary.** Lex360 is an unofficial extension for Claude Desktop (MCPB bundle, plus a Python client and CLI) that lets Claude search and read French legal content (JurisClasseur doctrine, case law, annotated codes) from a **Lexis 360 Intelligence** subscription you already hold. It is not affiliated with or endorsed by LexisNexis and relies on a private API that may break at any time. Documentation is in French.
 
-## Extension MCP pour Claude
-
-Installez l'extension MCP (`.mcpb`) dans Claude Desktop et accédez directement à la doctrine, la jurisprudence, les codes annotés et la navigation Lexis 360 depuis une conversation Claude.
+**Lex360** branche votre abonnement [Lexis 360 Intelligence](https://www.lexis360intelligence.fr/) sur Claude Desktop. Claude peut alors chercher et lire, pendant la conversation, les fascicules JurisClasseur, les revues, la jurisprudence et les codes annotés, puis s'appuyer dessus pour répondre, avec les références des documents consultés.
 
 ![Claude consulte le JurisClasseur Administratif via Lexis 360](screenshots/screenshot9.png)
 
-### Installation rapide
+Exemples de questions :
 
-1. Télécharger `lex360-0.3.0.mcpb` depuis les [releases](https://github.com/pgchenu/Lex360/releases)
-2. Glisser le fichier dans **Paramètres > Extensions** de Claude Desktop
-3. Coller votre token JWT et cliquer **Enregistrer**
+- « En t'aidant du JurisClasseur, trouve-moi toutes les causes de résiliation unilatérale des contrats administratifs. »
+- « Retrouve l'arrêt de cassation n° 22-84.760 et dis-moi quelles décisions le commentent. »
+- « Lis l'article 1240 du Code civil avec ses annotations et résume la jurisprudence récente. »
+- « Quel est le parcours procédural de cette affaire, du tribunal à la Cour de cassation ? »
 
-Fonctionne sur macOS, Linux et Windows (Claude Desktop + Python 3.11+).
+## Prérequis
 
-Le guide d'installation détaillé avec captures d'écran est disponible dans [`INSTALL.md`](INSTALL.md).
+- Un **abonnement actif à Lexis 360 Intelligence** (accès personnel ou via votre cabinet, université, etc.).
+- [Claude Desktop](https://claude.ai/download) (Windows ou macOS).
+- **`uv`**, un petit outil gratuit dont l'extension a besoin pour se lancer (il installe automatiquement Python et les composants nécessaires) :
+  - **Windows** : dans PowerShell, `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`
+  - **macOS** : dans le Terminal, `curl -LsSf https://astral.sh/uv/install.sh | sh` (ou `brew install uv`)
+  - Puis **quittez et relancez Claude Desktop**. Autres méthodes : [documentation de uv](https://docs.astral.sh/uv/getting-started/installation/).
 
-Le serveur expose également un prompt MCP `guide_lexis360` qui injecte un guide d'orientation en français : pourquoi mobiliser Lexis 360, conventions de `doc_id`, workflows recommandés et économie de tokens.
+## Installation
 
-### Outils disponibles (12)
+Le guide pas à pas, avec toutes les explications, est dans [INSTALL.md](INSTALL.md). En résumé :
 
-#### Recherche
+1. **Télécharger** `lex360-0.3.0.mcpb` (ou la dernière version) depuis les [releases](https://github.com/pgchenu/Lex360/releases).
+2. **Installer** : dans Claude Desktop, ouvrez **Paramètres > Extensions** et glissez le fichier dans la zone de dépôt (ou double-cliquez dessus), puis cliquez **Installer**.
 
-| Outil | Description |
-|-------|-------------|
-| `guide` | Recommande les outils selon le contexte juridique (appeler en premier) |
-| `rechercher` | Recherche full-text (doctrine, JP, revues) avec filtres et tri |
-| `rechercher_decision` | Recherche par n° de pourvoi, JurisData ou RG |
+   ![Page Extensions de Claude Desktop](screenshots/screenshot3.png)
 
-#### Codes annotés et textes de loi
+3. **Installer le bookmarklet** : créez un favori « Lex360 token » dans votre navigateur et collez comme adresse le contenu du fichier [`bookmarklet.txt`](bookmarklet.txt) (code complet dans [INSTALL.md](INSTALL.md#étape-4--récupérer-le-token-lexis-360)).
+4. **Copier le token** : connectez-vous à [lexis360intelligence.fr](https://www.lexis360intelligence.fr/), puis cliquez sur le favori. Le token (jeton de connexion, valable 24 h) est copié dans le presse-papiers.
+5. **Le coller dans l'extension** : Claude Desktop vous demande le token à l'installation. Collez-le et cliquez **Enregistrer**. L'extension doit apparaître **Activée**.
 
-| Outil | Description |
-|-------|-------------|
-| `arborescence_code` | Structure d'un code juridique (Code civil, Code pénal, etc.) avec doc_id de chaque article |
-| `lire_article_code` | Article de code annoté — texte + annotations doctrine et jurisprudence |
-| `lire_texte` | Textes législatifs et réglementaires (lois, décrets, ordonnances) |
+   ![Extension activée](screenshots/screenshot6.png)
 
-#### Doctrine et jurisprudence
+Dans la conversation, vérifiez que Lex360 est coché parmi les outils, puis posez votre question. Si Claude n'utilise pas Lexis 360 de lui-même, demandez-le : « en t'aidant de Lexis 360... ».
 
-| Outil | Description |
-|-------|-------------|
-| `lire_doctrine` | Contenu d'un fascicule JurisClasseur ou article de revue (Markdown) avec consultation partielle (par section pour économiser des input tokens) |
-| `lire_decision` | Texte d'une décision de justice (texte brut) |
-| `metadata_document` | Métadonnées enrichies (auteur, juridiction, thématique) |
+## Renouveler le jeton
 
-#### Navigation inter-documents
+Le token expire après **24 heures** : chaque jour (ou après une reconnexion à Lexis 360), il faut en copier un nouveau. L'extension indique si le token est absent, mal formé, expiré ou refusé.
 
-| Outil | Description |
-|-------|-------------|
-| `liens_document` | Liens croisés : doctrine citant, décisions liées, textes visés |
-| `frise_chronologique` | Historique procédural (TGI → CA → Cass.) |
-| `table_des_matieres` | Table des matières d'un document structuré |
+1. Connectez-vous à Lexis 360 et cliquez sur le bookmarklet pour copier un nouveau token.
+2. Dans **Paramètres > Extensions**, cliquez **Configurer** à côté de Lexis 360 Intelligence.
 
-### Construire le bundle
+   ![Bouton Configurer](screenshots/screenshot7.png)
 
-```bash
-npm install -g @anthropic-ai/mcpb
-mcpb pack .
-```
+3. Collez le nouveau token et cliquez **Enregistrer**. Au besoin, ouvrez une nouvelle conversation.
 
-### Installation pour Claude Code et autres harnesses
+## Dépannage
 
-Le `LEX_TOKEN` est un JWT récupéré depuis le `localStorage` d'une session Lexis 360 connectée (voir [Authentification](#authentification)). Il est valide 24 heures.
+**L'extension ne démarre pas / « uv introuvable » / « spawn uv ENOENT ».**
+`uv` n'est pas installé ou Claude Desktop ne le voit pas. Installez-le (voir [Prérequis](#prérequis)), puis **quittez complètement Claude Desktop** (pas seulement fermer la fenêtre : « Quitter » depuis le menu ou la barre des tâches) et relancez-le. Vérifiez dans un terminal que `uv --version` répond.
 
-La configuration ci-dessous **ne contient pas le token** : il est laissé sous forme de variable d'environnement, à définir par l'utilisateur avant de lancer le client (`export LEX_TOKEN=eyJ...` dans le shell, ou en préfixe de la commande de lancement : `LEX_TOKEN=eyJ... claude`).
+**Les outils renvoient une erreur de token.**
+Le message précise la cause : token absent, mal formé (copie incomplète, texte en trop), expiré (la date d'expiration est indiquée) ou refusé par Lexis 360. Dans la plupart des cas, il suffit de [renouveler le jeton](#renouveler-le-jeton). Vérifiez que vous collez le token en entier, sans autre texte.
 
-**Claude Code** (ligne de commande) :
+**Le bookmarklet ne copie rien ou affiche « Aucun token ».**
+Vous n'êtes pas connecté à Lexis 360 dans cet onglet : connectez-vous (portail, SSO ou ENT compris), attendez que la page s'affiche, puis cliquez à nouveau. Si le navigateur refuse la copie automatique, le token s'affiche dans une fenêtre : copiez-le à la main.
 
-```bash
-claude mcp add --transport stdio lex360 \
-  -- uv run --directory /chemin/vers/lex360 lex360-mcp
-```
+**Claude n'utilise pas Lexis 360.**
+Vérifiez que l'extension est **Activée** et que Lex360 est coché dans les outils de la conversation. Vous pouvez aussi demander explicitement : « utilise Lexis 360 ».
 
-`uv` hérite des variables d'environnement du shell parent : `LEX_TOKEN` doit donc être exporté (ou passé en préfixe) au lancement de `claude`.
+**Ça marchait hier et plus aujourd'hui.**
+Le token a probablement expiré (24 h). Sinon, Lexis 360 a pu modifier son service (voir l'[avertissement](#avertissement)) : consultez les [releases](https://github.com/pgchenu/Lex360/releases) pour une mise à jour, ou ouvrez une [issue](https://github.com/pgchenu/Lex360/issues).
 
-**Cursor, Cline, Windsurf et autres clients MCP** — ajoutez le bloc suivant à la configuration `mcpServers` du client :
+**Un résultat semble faux ou incomplet.**
+Claude peut se tromper. Relisez toujours la source dans Lexis 360 (voir l'[avertissement](#avertissement)).
 
-```json
-{
-  "mcpServers": {
-    "lex360": {
-      "command": "uv",
-      "args": ["run", "--directory", "/chemin/vers/lex360", "lex360-mcp"],
-      "env": {
-        "LEX_TOKEN": "${LEX_TOKEN}"
-      }
-    }
-  }
-}
-```
+## Avertissement
 
-Le `${LEX_TOKEN}` est résolu depuis l'environnement du processus client. Si votre client ne supporte pas cette interpolation, supprimez le bloc `env` : la plupart des clients transmettent l'environnement parent par défaut.
+- **Projet non officiel.** Lex360 est un projet indépendant, non affilié à LexisNexis et non approuvé par lui. « Lexis 360 Intelligence » et « LexisNexis » sont des marques de leurs propriétaires.
+- **Abonnement requis.** L'extension n'ouvre aucun accès : vous devez disposer de votre propre abonnement Lexis 360 Intelligence valide et utiliser votre propre token.
+- **Usage personnel, dans le cadre des CGU.** Vérifiez que l'usage que vous en faites est compatible avec les conditions générales d'utilisation de Lexis 360 et les conditions de votre abonnement. N'utilisez pas Lex360 pour une extraction massive, et ne redistribuez ni ne republiez les contenus (doctrine, jurisprudence annotée...) obtenus : ils restent protégés.
+- **API privée, susceptible de casser.** Lex360 repose sur une API non documentée, déduite par rétro-ingénierie. Elle peut changer ou être restreinte à tout moment, sans préavis.
+- **Aucune garantie.** Le logiciel est fourni « en l'état », sans garantie d'aucune sorte, sous [licence MIT](LICENSE).
+- **Vérifiez le contenu juridique.** Les réponses d'une IA peuvent contenir des erreurs, et le contenu peut être tronqué ou mal converti. Vous restez responsable de la vérification des sources et de vos obligations professionnelles.
+- **Secret professionnel et confidentialité.** Vos questions et les documents consultés transitent par Claude (Anthropic). Ne saisissez pas de données couvertes par le secret professionnel ou de données personnelles de clients sans avoir vérifié que cet usage est conforme à vos obligations déontologiques, à vos engagements contractuels et aux conditions d'Anthropic.
+- **Votre token est un secret.** Il donne accès à votre compte pendant 24 h : ne le partagez pas.
 
----
+## Documentation technique
 
-## Installation (développement)
+Pour les développeurs : [docs/technique.md](docs/technique.md) (architecture, authentification, liste des 12 outils MCP et de leurs paramètres, client Python, ligne de commande, tests, publication d'une version) et [docs/api-lexis360.md](docs/api-lexis360.md) (notes de rétro-ingénierie sur l'API de Lexis 360).
 
-```bash
-pip install -e ".[dev]"
-```
+## Licence
 
-<a id="authentification"></a>
-## Authentification
-
-Le token JWT (`access_token`) se récupère depuis le `localStorage` du navigateur sur une session Lexis 360 connectée. Les guillemets éventuels en début et fin (renvoyés par `localStorage.getItem`) sont retirés automatiquement au chargement.
-
-Un **bookmarklet** est fourni dans [`bookmarklet.txt`](bookmarklet.txt) pour copier le token en un clic depuis n'importe quelle page lexis360intelligence.fr (utile après une reconnexion via portail universitaire / SSO). Voir [`INSTALL.md`](INSTALL.md#astuce--bookmarklet-de-récupération-du-token) pour le mode d'emploi.
-
-```bash
-# Option 1 : variable d'environnement
-export LEX_TOKEN="eyJ..."
-
-# Option 2 : sauvegarde via CLI
-lex360 login
-```
-
-## CLI
-
-```bash
-lex360 search "responsabilité contractuelle" --limit 5
-lex360 search "22-84.760"                     # détection auto pourvoi
-lex360 doc read EN_KEJC-238100_0KR8            # contenu d'un fascicule
-lex360 doc meta JP_KODCASS-123456_0KRH         # métadonnées JSON
-lex360 links JP_KODCASS-123456_0KRH --jp       # liens / décisions liées
-lex360 timeline JP_KODCASS-123456_0KRH         # frise procédurale
-lex360 codes SLD-LEGITEXT000006070721          # arborescence Code civil
-```
-
-## Tests
-
-Tests d'intégration (nécessitent un `LEX_TOKEN` valide) :
-
-```bash
-pytest tests/ -v
-```
-
-## Documentation API
-
-Voir [`docs/lex.md`](docs/lex.md) pour la documentation complète des endpoints reverse-engineerés.
+[MIT](LICENSE).

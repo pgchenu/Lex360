@@ -210,7 +210,7 @@ Avec la variable d'environnement `LEX360_DEBUG=1`, la pile d'appels complète (r
 
 ## Politique de dépendances
 
-`uv.lock` est versionné : les installations sont reproductibles. Les mises à jour arrivent via Dependabot (`.github/dependabot.yml`) : une PR groupée (mineures et correctifs) par semaine pour `uv`, une par mois pour GitHub Actions, avec un délai (`cooldown`) de 7 jours : une version publiée depuis moins d'une semaine n'est pas proposée. Les alertes de sécurité ne sont pas retardées. `mcp` est borné à `<2` (la 2.x renomme `FastMCP`) ; la migration est à faire séparément.
+`uv.lock` est versionné : les installations sont reproductibles. Pas de mise à jour automatique : les tests d'intégration exigent un jeton valide, donc une mise à jour se vérifie à la main. Tous les un ou deux mois : `uv lock --upgrade --exclude-newer <date d'il y a 7 jours>` (écarte les versions trop récentes, garde-fou contre les paquets compromis), puis la suite complète avec un jeton (`uv run pytest`), puis commit. Les alertes de sécurité GitHub restent actives. `mcp` est borné à `<2` (la 2.x renomme `FastMCP`) ; la migration est à faire séparément.
 
 Mise à jour manuelle : `uv lock --upgrade`, puis vérifier l'âge des versions (option `--exclude-newer <date>` pour ignorer les publications récentes) et lancer `uv run pytest`.
 

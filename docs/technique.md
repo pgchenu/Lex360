@@ -243,6 +243,8 @@ Erreurs réseau et serveur distinguées :
 | `GraphTimeoutError` (`ServerError`) | `/api/navigation/links/{id}` : 500 « api-graph Gateway Timeout », déterministe pour les documents très cités | une seule fois |
 | `ServerError` | autres 5xx | 502/503/504 et 500 « Gateway Timeout » seulement |
 
+En cas d’échec **côté Lexis** uniquement (`NetworkError` dont `LexisHangError` et `CertificateError`, `ServerError` 5xx, `IncompleteResponseError` réponse sans contenu), le message renvoyé par l’outil ajoute, après les détails techniques, un indice invitant l’agent à utiliser un serveur MCP **OpenLégi** (Légifrance) connecté comme repli — jamais en première intention, et jamais pour les erreurs de jeton, document introuvable ou saisie invalide. Les outils doctrinaux (`lire_doctrine`, `doctrine_liee`, recherche `type_doc="DOCTRINE"`) reçoivent une variante indiquant qu’OpenLégi ne contient pas de doctrine. L’indice est produit en un seul endroit (`_openlegi_fallback_hint` dans `mcp_server.py`) ; l’avis de mise à jour reste en toute fin de message.
+
 Certificats racines : le transport passe explicitement `verify=` à la session curl_cffi (`ca_bundle()` dans `transport_curl.py`) : `SSL_CERT_FILE`, `CURL_CA_BUNDLE` ou `REQUESTS_CA_BUNDLE` s’ils désignent un fichier existant, sinon `certifi.where()`. Le bundle retenu figure dans le journal de démarrage. Sans cela, curl_cffi ≥ 0.17 prend `ssl.get_default_verify_paths().cafile`, soit `/private/etc/ssl/cert.pem` sur macOS, à qui manque GlobalSign Root R46 (racine de la chaîne de certificats de Lexis) : curl 60 sur toutes les requêtes.
 
 ## Fiabilité réseau

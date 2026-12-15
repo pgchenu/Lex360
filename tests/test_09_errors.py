@@ -10,7 +10,8 @@ from tests.conftest import make_jwt
 from lex360 import mcp_server
 from lex360.auth import TokenManager, _strip_token, is_placeholder, is_well_formed
 from lex360.exceptions import (
-    APIError, ExpiredTokenError, MalformedTokenError, MissingTokenError,
+    APIError, CertificateError, ExpiredTokenError, IncompleteResponseError,
+    LexisHangError, MalformedTokenError, MissingTokenError,
     NetworkError, NotFoundError, RateLimitError, ServerError, TokenRejectedError,
 )
 from lex360.transport_curl import CurlCffiTransport, check_status
@@ -172,7 +173,11 @@ class TestTechnicalDetails:
             "set-cookie": "sid=SECRETCOOKIE", "authorization": "Bearer zzz", "content-type": "x"})
         out = mcp_server._handle_error(e)
         assert out.startswith("❌ ")
-        assert "\n\nDétails techniques :\n```\n" in out and out.endswith("\n```")
+        assert "\n\nDétails techniques :\n```\n" in out
+        if status == 500:  # panne côté Lexis : l'indice OpenLégi suit le bloc de détails
+            assert out.index("Détails techniques") < out.index("OpenLégi")
+        else:
+            assert out.endswith("\n```")
         assert "GET /api/document/metadata/DOC_1" in out
         assert f"Statut HTTP : {status}" in out
         assert "x-request-id: req-123" in out and "retry-after: 30" in out
@@ -227,3 +232,69 @@ class TestTechnicalDetails:
         except ValueError as e:
             mcp_server._handle_error(e)
         assert capsys.readouterr().err == ""
+
+
+class TestOpenlegiFallbackHint:
+    """Indice OpenLégi ajouté uniquement après un échec côté Lexis."""
+
+    HINT = "serveur MCP OpenLégi (Légifrance) est connecté"
+    NO_DOCTRINE = "OpenLégi ne contient pas de doctrine"
+
+    @pytest.mark.parametrize("err", [
+        LexisHangError(attempts=4, elapsed=24.5, kinds=["no_byte"]),
+        NetworkError("réseau coupé"),
+        ServerError("HTTP 503", status_code=503),
+        IncompleteResponseError("sans contenu", status_code=200),
+        CertificateError(ca_bundle="/etc/ssl/cert.pem"),
+    ])
+    def test_hint_present_on_lexis_side_failures(self, err):
+        out = mcp_server._handle_error(err, tool_name="lire_texte_legal")
+        assert self.HINT in out
+        assert self.NO_DOCTRINE not in out
+
+    @pytest.mark.parametrize("err", [
+        MissingTokenError("jeton absent"),
+        ExpiredTokenError("jeton expiré", expired_at=1.0),
+        MalformedTokenError("pas un JWT"),
+        TokenRejectedError("401", status_code=401),
+        NotFoundError("introuvable", doc_id="X"),
+        RateLimitError("429", status_code=429),
+        APIError("Erreur API 400", status_code=400),
+        ValueError("saisie invalide"),
+    ])
+    def test_hint_absent_on_non_lexis_failures(self, err):
+        out = mcp_server._handle_error(err, tool_name="lire_texte_legal")
+        assert "OpenLégi" not in out
+
+    @pytest.mark.parametrize("tool", ["lire_doctrine", "doctrine_liee"])
+    def test_doctrine_variant(self, tool):
+        out = mcp_server._handle_error(NetworkError("réseau coupé"), tool_name=tool)
+        assert self.NO_DOCTRINE in out
+        assert self.HINT not in out
+
+    def test_doctrine_flag_for_doctrine_search(self):
+        out = mcp_server._handle_error(ServerError("500", status_code=500), tool_name="rechercher", doctrine=True)
+        assert self.NO_DOCTRINE in out
+
+    def test_tool_name_inferred_from_caller(self):
+        def lire_doctrine():
+            return mcp_server._handle_error(NetworkError("réseau coupé"))
+        assert self.NO_DOCTRINE in lire_doctrine()
+
+    def test_hint_after_details_and_message(self):
+        err = ServerError("HTTP 500", status_code=500).with_context(method="GET", path="/api/x")
+        out = mcp_server._handle_error(err, tool_name="lire_texte_legal")
+        assert out.index("❌") < out.index("Détails techniques") < out.index(self.HINT)
+        assert out.rstrip().endswith("»")
+
+    def test_certificate_hint_after_fix_message(self):
+        out = mcp_server._handle_error(CertificateError(), tool_name="lire_texte_legal")
+        assert out.index("SSL_CERT_FILE") < out.index(self.HINT)
+
+    def test_instructions_state_the_rule(self):
+        instr = mcp_server.mcp.instructions
+        assert "OpenLégi" in instr and "source principale" in instr
+
+    def test_guide_states_the_rule(self):
+        out = mcp_server._guide_impl("responsabilité civile")
+        assert "OpenLégi" in out and "repli" in out

@@ -174,6 +174,10 @@ class ServerError(APIError):
     """Erreur côté serveur Lexis 360 (5xx)."""
 
 
+class IncompleteResponseError(APIError):
+    """Réponse 200 mais incomplète (ex. HTML sans <body> via legis.fetch_html)."""
+
+
 # Au-delà de ce nombre de décisions citant un article, `/navigation/links` échoue à
 # chaque appel (le calcul n'aboutit jamais côté Lexis). En dessous, l'échec est un
 # premier calcul « à froid » trop long, qui se poursuit et finit mis en cache.

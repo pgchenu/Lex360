@@ -391,6 +391,7 @@ name = "lex360"
 version = "0.4.0"
 source = { editable = "." }
 dependencies = [
+    { name = "anyio" },
     { name = "beautifulsoup4" },
     { name = "certifi" },
     { name = "click" },
@@ -411,6 +412,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "anyio", specifier = ">=4.1" },
     { name = "beautifulsoup4", specifier = ">=4.12" },
     { name = "certifi" },
     { name = "click", specifier = ">=8.0" },

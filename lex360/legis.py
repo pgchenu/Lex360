@@ -14,7 +14,9 @@ from __future__ import annotations
 import datetime as dt
 import difflib
 import json
+import os
 import re
+import threading
 import time
 import unicodedata
 from dataclasses import dataclass, field
@@ -627,12 +629,18 @@ def format_candidates(res: Resolution) -> str:
 # ──────────────────────────────────────────────
 
 _html_cache: dict[str, str] = {}
+_HTML_CACHE_MAX = 13
+# Outils exécutés en parallèle (threads) : lecture, insertion et éviction sous verrou (sinon
+# KeyError ou « dictionary changed size during iteration »). La requête reste hors verrou.
+_html_lock = threading.Lock()
 
 
 def fetch_html(client, docid: str) -> str:
     """HTML d'un document (SSE `records`), sans l'énorme JSON de liens en queue (~90 % du poids)."""
-    if docid in _html_cache:
-        return _html_cache[docid]
+    with _html_lock:
+        cached = _html_cache.get(docid)
+    if cached is not None:
+        return cached
     # Pas de boucle ici : le transport rejoue déjà les requêtes ignorées par Lexis
     # (4 tentatives sous un budget de 25 s) ; rejouer encore doublait l'attente.
     raw = client.transport.get_text(f"/api/document/records/{docid}")
@@ -645,9 +653,11 @@ def fetch_html(client, docid: str) -> str:
             "incomplète). Réessayez dans quelques secondes.",
             status_code=200, body=raw[:300],
         ).with_context(method="GET", path=f"/api/document/records/{docid}")
-    if len(_html_cache) > 12:
-        _html_cache.pop(next(iter(_html_cache)))
-    _html_cache[docid] = html
+    with _html_lock:
+        _html_cache.pop(docid, None)  # deux threads ont pu charger le même document
+        while len(_html_cache) >= _HTML_CACHE_MAX:
+            _html_cache.pop(next(iter(_html_cache)))
+        _html_cache[docid] = html
     return html
 
 
@@ -1163,23 +1173,32 @@ _tree_mem: dict[str, dict] = {}
 
 def code_tree(client, toc: str) -> dict:
     """Arbre complet d'un code (1 appel, ~0,4 Mo ; cache mémoire + disque 7 j). Jamais envoyé tel quel au LLM."""
-    if toc in _tree_mem:
-        return _tree_mem[toc]
+    cached = _tree_mem.get(toc)  # jamais vidé : lecture et affectation atomiques sous le GIL
+    if cached is not None:
+        return cached
     f = USER_DIR / "cache" / f"tree_{toc}.json"
     try:
         if f.exists() and time.time() - f.stat().st_mtime < _TREE_TTL:
-            _tree_mem[toc] = json.loads(f.read_text(encoding="utf-8"))
-            return _tree_mem[toc]
+            tree = json.loads(f.read_text(encoding="utf-8"))
+            _tree_mem[toc] = tree
+            return tree
     except (OSError, ValueError):
         pass
     tree = client.transport.get(f"/api/navigation/codes/{toc}")
     if isinstance(tree, dict) and tree.get("root"):
         _tree_mem[toc] = tree
+        # Fichier temporaire propre au thread puis remplacement atomique : un appel
+        # parallèle ne lit jamais un JSON à moitié écrit.
+        tmp = f.with_name(f"{f.name}.{os.getpid()}.{threading.get_ident()}.tmp")
         try:
             f.parent.mkdir(parents=True, exist_ok=True)
-            f.write_text(json.dumps(tree, ensure_ascii=False), encoding="utf-8")
+            tmp.write_text(json.dumps(tree, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, f)
         except OSError:
-            pass
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
     return tree if isinstance(tree, dict) else {}
 
 

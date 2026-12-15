@@ -16,6 +16,7 @@ dependencies = [
     "click>=8.0",
     "beautifulsoup4>=4.12",
     "mcp>=1.0,<2",
+    "anyio>=4.1",
 ]
 
 [project.optional-dependencies]

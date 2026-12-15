@@ -8,6 +8,7 @@ import logging
 import os
 import re
 import sys
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -113,15 +114,19 @@ class TokenManager:
         self._announced: str | None = None
         self._env_state = "absente"  # absente | vide | non remplie | utilisée
         self._file_state = "absent"  # absent | illisible | sans jeton | utilisé
+        # Outils MCP exécutés en parallèle dans des threads : relecture et lecture du jeton
+        # exclusives (réentrant : access_token appelle load).
+        self._lock = threading.RLock()
 
     @property
     def access_token(self) -> str:
         """Retourne le access_token courant, ou lève MissingTokenError."""
-        if self._access_token is None:
-            self.load()
-        if self._access_token is None:
-            raise MissingTokenError(self.missing_message())
-        return self._access_token
+        with self._lock:
+            if self._access_token is None:
+                self.load()
+            if self._access_token is None:
+                raise MissingTokenError(self.missing_message())
+            return self._access_token
 
     def missing_message(self) -> str:
         """Message expliquant où le jeton a été cherché et comment en obtenir un."""
@@ -187,11 +192,16 @@ class TokenManager:
         return FIX_DESKTOP
 
     def refresh(self) -> bool:
-        """Relit la source du jeton. Retourne True si le jeton a changé."""
-        old = self._access_token
-        self._access_token = None
-        self.load()
-        return self._access_token != old
+        """Relit la source du jeton. Retourne True si le jeton a changé.
+
+        Sous verrou : sans lui, un autre thread pouvait lire `_access_token` à None
+        pendant la relecture et conclure à tort à l'absence de jeton.
+        """
+        with self._lock:
+            old = self._access_token
+            self._access_token = None
+            self.load()
+            return self._access_token != old
 
     @property
     def is_expired(self) -> bool:

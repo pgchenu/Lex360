@@ -21,7 +21,7 @@ Documentation destinée aux développeurs. Pour l’installation « grand public
 
 ## Architecture
 
-Package Python `lex360` (Python >= 3.11, dépendances : `curl_cffi`, `pydantic`, `click`, `beautifulsoup4`, `mcp`).
+Package Python `lex360` (Python >= 3.11, dépendances : `curl_cffi`, `pydantic`, `click`, `beautifulsoup4`, `mcp`, `anyio`).
 
 | Module | Rôle |
 |--------|------|
@@ -54,7 +54,19 @@ Points clés :
 - Lexis 360 protège son API par un **filtrage d’empreinte TLS (JA3/JA4)** au niveau d’un proxy Envoy : `curl` ou `requests` reçoivent un **403 avec un corps HTML** (`FingerprintBlockedError`), même avec un jeton valide. Un 401 ou un 403 avec un corps JSON ou vide signifie en revanche que le jeton a été refusé (`TokenRejectedError`). `lex360` utilise `curl_cffi` avec l’empreinte `chrome152`. Détails dans [api-lexis360.md](api-lexis360.md#6-protection-anti-bot--tls-fingerprinting).
 - Il n’y a pas de cookie d’authentification : le JWT seul, en `Authorization: Bearer`, suffit.
 - Conventions de sortie du client : liens, navigation et métadonnées sont des objets Pydantic sérialisables en JSON ; le contenu d’un document est une `str` (Markdown pour les documents structurés, texte brut pour la jurisprudence).
-- Le serveur MCP maintient un client unique (singleton paresseux) et le recrée si le jeton est expiré.
+- Le serveur MCP maintient un client unique (singleton paresseux, créé sous verrou) et relit le jeton à chaque appel d’outil.
+
+### Appels d’outils concurrents
+
+Le corps des outils est synchrone (`curl_cffi` bloquant, jusqu’à ~25&nbsp;s pour un document récalcitrant). FastMCP (`mcp` 1.x) appelle une fonction synchrone **directement dans la boucle d’événements** (`func_metadata.call_fn_with_arg_validation`)&#8239;: un seul appel lent figeait tout le serveur, les appels parallèles d’un agent étaient sérialisés, et ni les pings ni les annulations n’étaient traités.
+
+Le décorateur `_tool` (`lex360/mcp_server.py`) enregistre donc une coroutine qui exécute le corps dans un thread de travail (`anyio.to_thread.run_sync`). Nom, description et schéma des paramètres sont ceux de la fonction synchrone (`functools.wraps`)&#8239;; le nom du module reste la fonction synchrone (tests, appel direct).
+
+- **Limiteur&nbsp;: 4 appels réseau simultanés** (`MAX_CONCURRENT_CALLS`, `anyio.CapacityLimiter`), les suivants attendent sans bloquer le serveur. Un agent lance rarement plus de 3 à 5 appels parallèles, et chacun enchaîne déjà plusieurs requêtes et jusqu’à 4 tentatives&#8239;; au-delà, on multiplierait les connexions simultanées sur un même jeton nominatif (429, soupçon d’automatisation) sans gain, le temps étant dominé par la latence de Lexis. `guide` et `lister_codes`, purement locaux, ne passent pas par ce limiteur.
+- **Annulation** (`notifications/cancelled`)&nbsp;: une requête curl ne s’interrompt pas&#8239;; le thread va au bout et garde sa place dans le limiteur, puis un point d’annulation (`anyio.lowlevel.checkpoint_if_cancelled`) écarte le résultat. Sans lui, le SDK MCP tentait une seconde réponse («&nbsp;Request already responded to&nbsp;») et le serveur s’arrêtait. À la fermeture du serveur, un appel en cours est de même attendu (≤&nbsp;25&nbsp;s).
+- **État partagé**&nbsp;: `curl_cffi.Session` utilise un handle curl par thread (`use_thread_local_curl=True` par défaut)&#8239;; une session remplacée après un échec réseau n’est pas fermée (un autre thread peut encore l’utiliser) et un seul thread la remplace. La relecture du jeton (`TokenManager`, verrou réentrant), la création du client, le cache HTML de `legis` (13 documents, lecture/insertion/éviction sous verrou) et l’avis de mise à jour («&nbsp;une seule fois&nbsp;» sous verrou) sont protégés&#8239;; l’arbre d’un code s’écrit sur disque par fichier temporaire puis `os.replace`. Les ensembles `_links_failed`/`_links_permanent` et l’arbre en mémoire, jamais vidés, n’ont besoin que des opérations atomiques du GIL.
+
+Mesure (2026-12-15, jeton réel, 4 `lire_decision` par `FastMCP.call_tool`)&nbsp;: 0,54&nbsp;s en séquence, 0,14&nbsp;s en parallèle (×&nbsp;3,8)&#8239;; la boucle reste réactive (retard max 3&nbsp;ms sur des ticks de 10&nbsp;ms). Tests hors réseau&nbsp;: `tests/test_13_concurrency.py`.
 
 ## Authentification
 

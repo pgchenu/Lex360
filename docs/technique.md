@@ -221,7 +221,7 @@ uv sync
 uv run pytest
 ```
 
-Les tests d’intégration appellent le vrai service et nécessitent un jeton valide, trouvé dans cet ordre : variable `LEX_TOKEN`, fichier `token.env` à la racine du dépôt (ignoré par git et par le bundle), ou `~/.lex360/token.json`. Sans jeton, ils sont ignorés (`skip`). Fixtures et identifiants de test : `tests/conftest.py`. Voir aussi [Contribuer](#contribuer).
+Les tests d’intégration appellent le vrai service et nécessitent un jeton valide, lu **uniquement** dans la variable d’environnement `LEX_TOKEN` : ni `token.env`, ni `~/.lex360/token.json` ne sont consultés pendant les tests. Jeton absent, mal formé ou expiré (claim `exp` du JWT, contrôlé localement une fois par session) : ils sont ignorés (`skip`) avec la raison, visible avec `pytest -rs`. Fixtures et identifiants de test : `tests/conftest.py`. Voir aussi [Contribuer](#contribuer).
 
 L’intégration continue est définie dans `.github/workflows/tests.yml` : le job `pytest` (Python 3.11 et 3.13, sans jeton, donc sans test live) et le job `manifest`, qui exécute `mcpb validate manifest.json`.
 
@@ -340,11 +340,17 @@ Le fichier `.mcpbignore` exclut du bundle les tests, `scripts/`, `docs/`, `scree
 
 ### Lancer les tests live sans risque
 
-Les tests d’intégration sont marqués `@pytest.mark.integration` et ignorés (`skip`) sans jeton (fixture `token` de `tests/conftest.py`). Sont concernés : tout `tests/test_11_legis_live.py` et les tests marqués dans `test_01_auth.py`, `test_02_search.py`, `test_03_documents.py`, `test_04_navigation.py`, `test_06_cli.py` et `test_07_mcp.py`.
+Les tests d’intégration sont marqués `@pytest.mark.integration` et ignorés (`skip`) si `LEX_TOKEN` est absent, mal formé ou expiré (`pytest_collection_modifyitems` de `tests/conftest.py`, sur le marqueur). Sont concernés : tout `tests/test_11_legis_live.py` et les tests marqués dans `test_01_auth.py`, `test_02_search.py`, `test_03_documents.py`, `test_04_navigation.py`, `test_06_cli.py` et `test_07_mcp.py`.
+
+Le jeton n’est lu que dans `LEX_TOKEN`, à passer à la commande sans l’écrire dans le dépôt :
 
 ```bash
-LEX_TOKEN=eyJ... uv run pytest -m integration
+LEX_TOKEN="$(cat /chemin/vers/fichier)" uv run pytest -m integration
+# ou depuis un gestionnaire de mots de passe, par ex. le trousseau macOS :
+LEX_TOKEN="$(security find-generic-password -s lex360 -w)" uv run pytest -m integration
 ```
+
+Pendant la session de tests, `~/.lex360/token.json` est neutralisé (chemin par défaut redirigé vers un fichier inexistant) : aucun test ne peut utiliser ce fichier par accident.
 
 Ces tests envoient de vraies requêtes depuis votre compte nominatif. Gardez le volume faible, ne les lancez jamais en CI ni depuis un compte partagé, et ne les relancez pas en boucle.
 

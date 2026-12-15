@@ -35,5 +35,5 @@ lex360-mcp = "lex360.mcp_server:main"
 [tool.pytest.ini_options]
 addopts = "-p no:asyncio -p no:anyio"
 markers = [
-    "integration: tests nécessitant un LEX_TOKEN valide",
+    "integration: tests nécessitant un LEX_TOKEN valide (variable d'environnement uniquement ; ignorés si absent ou expiré)",
 ]

@@ -1,22 +1,32 @@
 """Fixtures et aides partagées : tests d'intégration (jeton requis) et tests hors réseau."""
 
 import base64
+import functools
 import json
 import os
+import time
 from pathlib import Path
 
 import pytest
 
-from lex360.auth import TokenManager
+from lex360 import auth
+from lex360 import client as client_mod
+from lex360.auth import (
+    EXPIRY_BUFFER_SECONDS,
+    TokenManager,
+    _strip_token,
+    format_local,
+    get_token_expiry,
+    is_placeholder,
+    is_well_formed,
+)
 from lex360.client import Lex360Client
+from lex360.exceptions import MalformedTokenError
 from lex360.transport_curl import CurlCffiTransport
 
 # DocIds de test connus
 DOC_ID_FASCICULE = "EN_KEJC-238100_0KR8"  # Fasc. 212 Alsace-Moselle
 DOC_ID_JP_CASS = "JP_KODCASS-0519779_0KRH"  # Cass. Ass. plén. 28/06/2024
-
-# Chemin vers token.env à la racine du projet
-TOKEN_ENV_PATH = Path(__file__).parent.parent / "token.env"
 
 # Réponses de l'API rejouées hors réseau (données juridiques publiques)
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -76,24 +86,81 @@ def stub_client(**kw) -> Lex360Client:
 
 
 def get_token() -> str | None:
-    """Récupère le token depuis l'environnement, token.env, ou ~/.lex360/token.json."""
-    # 1. Charger token.env dans l'environnement si présent
-    if TOKEN_ENV_PATH.exists() and not os.environ.get("LEX_TOKEN"):
-        token = TOKEN_ENV_PATH.read_text(encoding="utf-8").strip()
-        if token:
-            os.environ["LEX_TOKEN"] = token
+    """Jeton des tests d'intégration : uniquement la variable d'environnement LEX_TOKEN.
 
-    tm = TokenManager()
-    return tm.load()
+    Aucun repli sur un fichier (ni `token.env`, ni `~/.lex360/token.json`) : le jeton se passe
+    à la commande, par ex. `LEX_TOKEN="$(cat /chemin/vers/fichier)" uv run pytest -m integration`.
+    """
+    raw = os.environ.get("LEX_TOKEN")
+    if not raw or is_placeholder(raw):
+        return None
+    return _strip_token(raw) or None
+
+
+@functools.cache
+def integration_skip_reason() -> str | None:
+    """Raison d'ignorer les tests d'intégration (jeton absent, mal formé ou expiré), ou None.
+
+    Contrôle local du JWT (claim `exp`, sans vérifier la signature), fait une fois par session.
+    """
+    token = get_token()
+    suffix = " — tests d'intégration ignorés"
+    if token is None:
+        return "LEX_TOKEN non défini" + suffix
+    if not is_well_formed(token):
+        return "LEX_TOKEN mal formé (JWT attendu : trois blocs séparés par des points)" + suffix
+    try:
+        exp = get_token_expiry(token)
+    except MalformedTokenError:
+        return "LEX_TOKEN illisible (payload JWT non décodable)" + suffix
+    if exp is not None:
+        now = time.time()
+        if now >= exp:
+            return f"LEX_TOKEN expiré le {format_local(exp)}" + suffix
+        if now > exp - EXPIRY_BUFFER_SECONDS:
+            return (
+                f"LEX_TOKEN expire le {format_local(exp)} "
+                f"(dans moins de {EXPIRY_BUFFER_SECONDS // 60} minutes)" + suffix
+            )
+    return None
+
+
+def pytest_collection_modifyitems(config, items):
+    """Ignore d'un bloc tous les tests marqués `integration` si le jeton est inutilisable."""
+    reason = integration_skip_reason()
+    if reason is None:
+        return
+    skip = pytest.mark.skip(reason=reason)
+    for item in items:
+        if "integration" in item.keywords:
+            item.add_marker(skip)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _no_token_file(tmp_path_factory):
+    """Coupe tout repli sur le vrai ~/.lex360/token.json pendant la session de tests.
+
+    `TokenManager()` et `Lex360Client()` sans chemin explicite (CLI, serveur MCP en processus)
+    pointent vers un fichier inexistant : seul LEX_TOKEN (ou un chemin temporaire passé par
+    le test) peut fournir un jeton.
+    """
+    absent = tmp_path_factory.mktemp("no-token") / "token.json"
+    mp = pytest.MonkeyPatch()
+    mp.setattr(auth, "DEFAULT_TOKEN_PATH", absent)
+    mp.setattr(client_mod, "DEFAULT_TOKEN_PATH", absent)
+    mp.setattr(TokenManager.__init__, "__defaults__", (absent,))
+    mp.setattr(Lex360Client.__init__, "__defaults__", (absent,))
+    yield absent
+    mp.undo()
 
 
 @pytest.fixture(scope="session")
 def token():
-    """Token JWT valide. Skip le test si absent."""
-    t = get_token()
-    if not t:
-        pytest.skip("LEX_TOKEN non défini — test d'intégration ignoré")
-    return t
+    """Jeton JWT valide lu dans LEX_TOKEN. Skip le test si absent, mal formé ou expiré."""
+    reason = integration_skip_reason()
+    if reason:
+        pytest.skip(reason)
+    return get_token()
 
 
 @pytest.fixture(scope="session")
@@ -106,9 +173,9 @@ def transport(token):
 
 
 @pytest.fixture(scope="session")
-def client(token, transport):
-    """Client Lex360 réutilisant le transport existant."""
-    c = Lex360Client()
+def client(token, transport, _no_token_file):
+    """Client Lex360 réutilisant le transport existant (jeton issu de LEX_TOKEN uniquement)."""
+    c = Lex360Client(token_path=_no_token_file)
     c.auth.set_token(token)
     c.transport = transport
     c._started = True

@@ -56,24 +56,24 @@ Le jeton expire environ 24&nbsp;h après sa création&#8239;; l’extension vous
 
 ## Autres clients que Claude Desktop
 
-Lex360 fonctionne dans tout client MCP, et d’abord dans les agents en ligne de commande comme [Claude Code](https://code.claude.com/docs) et [Mistral Vibe](https://docs.mistral.ai/vibe/). Pas de fichier `.mcpb` dans ce cas&nbsp;: Lex360 s’installe une fois avec [`uv`](https://docs.astral.sh/uv/getting-started/installation/), et vous transmettez le jeton au client par la **variable d’environnement `LEX_TOKEN`**. Le jeton se récupère avec le même favori «&nbsp;Lex360 token&nbsp;» (étape 3 ci-dessus).
+Lex360 fonctionne dans tout client MCP, et d’abord dans les agents en ligne de commande comme [Claude Code](https://code.claude.com/docs) et [Mistral Vibe](https://docs.mistral.ai/vibe/). Pas de fichier `.mcpb` ni de clone dans ce cas&nbsp;: le client lance Lex360 directement depuis GitHub avec `uvx` (seul [`uv`](https://docs.astral.sh/uv/getting-started/installation/) est à installer), et vous transmettez le jeton au client par la **variable d’environnement `LEX_TOKEN`**. Le jeton se récupère avec le même favori «&nbsp;Lex360 token&nbsp;» (étape 3 ci-dessus).
 
 **Le plus simple&nbsp;: demandez à votre agent de l’installer.** Copiez-lui cette demande&nbsp;:
 
 > Installe le serveur MCP Lex360 depuis https://github.com/pgchenu/Lex360 en suivant la section « Instructions pour les agents » de docs/agents-cli.md.
 
-L’agent installe et configure Lex360, puis vous dit comment fournir le jeton. **Ne collez jamais le jeton dans la conversation avec l’agent**&nbsp;: elle est transmise au fournisseur du modèle. C’est vous qui le placez dans `LEX_TOKEN`, dans votre terminal.
+L’agent configure Lex360, puis vous dit comment fournir le jeton. **Ne collez jamais le jeton dans la conversation avec l’agent**&nbsp;: elle est transmise au fournisseur du modèle. C’est vous qui le placez dans `LEX_TOKEN`, dans votre terminal.
 
 **À la main**, par exemple dans Claude Code sur macOS (autres systèmes et Mistral Vibe dans le guide)&nbsp;:
 
 ```bash
-uv tool install git+https://github.com/pgchenu/Lex360      # une seule fois
-claude mcp add -e 'LEX_TOKEN=${LEX_TOKEN}' --scope user --transport stdio lex360 -- lex360-mcp
+claude mcp add -e 'LEX_TOKEN=${LEX_TOKEN}' --scope user --transport stdio lex360 \
+  -- uvx --from git+https://github.com/pgchenu/Lex360 lex360-mcp
 export LEX_TOKEN="$(pbpaste)"   # après avoir cliqué sur le favori « Lex360 token »
 claude
 ```
 
-Lex360 est alors installé sur votre ordinateur&nbsp;: il démarre en une fraction de seconde, sans rien retélécharger. Pour le mettre à jour quand il annonce une nouvelle version&nbsp;: `uv tool upgrade lex360`, puis relancez le client.
+Le premier lancement télécharge et prépare Lex360 (4 à 5&nbsp;secondes)&#8239;; les suivants réutilisent le cache (environ 1&nbsp;seconde, avec une vérification rapide auprès de GitHub, qui doit donc être joignable). Les nouvelles versions sont prises automatiquement au lancement suivant&nbsp;: aucune mise à jour à faire.
 
 Le guide complet est dans [docs/agents-cli.md](docs/agents-cli.md)&nbsp;: Claude Code, Mistral Vibe (qui demande le jeton dans sa configuration), autres clients (Cursor, VS Code, Codex CLI, Gemini CLI…), mises à jour, renouvellement quotidien du jeton, vérification et précautions pour ne jamais commiter le jeton.
 

@@ -127,9 +127,9 @@ Champs communs de ciblage (tous optionnels, aucun obligatoire individuellement) 
 
 Le bundle `.mcpb` lance le serveur avec `uv run --directory ${__dirname} lex360-mcp` en passant `LEX_TOKEN` (voir `manifest.json`). Dans Claude Desktop, c’est le runtime `uv` fourni par l’application elle-même qui lance le serveur : les utilisateurs n’ont rien à installer (vérifié avec uv 0.9.7). `uv` n’est à installer que pour le développement et pour les autres clients.
 
-Pour les autres clients, le guide utilisateur est [agents-cli.md](agents-cli.md) (Claude Code, Mistral Vibe, autres clients, mises à jour, renouvellement du jeton, et une section «&nbsp;Instructions pour les agents&nbsp;» qu’un agent peut suivre pour s’installer Lex360 lui-même). Lex360 y est installé sans clone par `uv tool install git+https://github.com/pgchenu/Lex360` (mise à jour : `uv tool upgrade lex360`), le client lance `lex360-mcp`, avec le jeton dans `LEX_TOKEN`.
+Pour les autres clients, le guide utilisateur est [agents-cli.md](agents-cli.md) (Claude Code, Mistral Vibe, autres clients, mises à jour, renouvellement du jeton, et une section «&nbsp;Instructions pour les agents&nbsp;» qu’un agent peut suivre pour s’installer Lex360 lui-même). Le client y lance Lex360 sans clone par `uvx --from git+https://github.com/pgchenu/Lex360 lex360-mcp`, avec le jeton dans `LEX_TOKEN`.
 
-Pourquoi `uv tool install` plutôt que `uvx --from git+…` (mesures du 15 décembre 2026, macOS arm64, uv 0.13.15, cache vide puis chaud, temps jusqu’à la réponse à `initialize`) :
+**Choix retenu : `uvx` sans version figée.** Rien d’autre à installer que `uv`, aucune commande de mise à jour : un nouveau commit sur `main` est pris au lancement suivant. Contreparties acceptées : environ 1 s de démarrage (au lieu de 0,3 à 0,4 s) et GitHub doit être joignable au lancement. Un tag (`@vX.Y.Z`) reste possible pour figer une version ; on met à jour en changeant le tag. Mesures de référence (15 décembre 2026, macOS arm64, uv 0.13.15, cache vide puis chaud, temps jusqu’à la réponse à `initialize`) :
 
 | Lancement | 1er lancement | Lancements suivants | Hors ligne | Nouveau commit sur `main` |
 |-----------|---------------|---------------------|------------|---------------------------|
@@ -138,7 +138,7 @@ Pourquoi `uv tool install` plutôt que `uvx --from git+…` (mesures du 15 déce
 | `uvx --from git+…/Lex360@<sha complet>` | ≈ 3,3 s | ≈ 0,4 s, sans réseau | OK | ignoré |
 | `uv tool install git+…/Lex360` puis `lex360-mcp` | installation ≈ 3 s | ≈ 0,3 s, sans réseau | OK | pris par `uv tool upgrade lex360` (≈ 0,6 s s’il n’y a rien de neuf) |
 
-`uvx --refresh` coûte ≈ 0,9 s sans reconstruction si rien n’a changé. `uv tool upgrade` suit la branche de l’URL d’installation et prend un nouveau commit même à version inchangée ; une installation figée sur un tag ne bouge pas (« Nothing to upgrade ») et se met à jour par `uv tool install --force git+…@vX.Y.Z`. L’avis de mise à jour ([ci-dessous](#avis-de-mise-à-jour)) compare la version installée à la dernière release et décrit pour l’instant la procédure `.mcpb` de Claude Desktop ; le guide CLI demande d’ignorer cette partie.
+`uvx --refresh` coûte ≈ 0,9 s sans reconstruction si rien n’a changé. La ligne `uv tool install` est donnée pour comparaison (plus rapide et utilisable hors ligne, mais une installation et des mises à jour manuelles `uv tool upgrade lex360`) ; elle n’est pas proposée aux utilisateurs. L’avis de mise à jour ([ci-dessous](#avis-de-mise-à-jour)) compare la version installée à la dernière release et décrit pour l’instant la procédure `.mcpb` de Claude Desktop ; le guide CLI demande d’ignorer cette partie.
 
 Points vérifiés en décembre 2026 :
 

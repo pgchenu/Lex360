@@ -25,6 +25,7 @@ from typing import Any
 
 from bs4 import BeautifulSoup
 
+from lex360 import disk_cache
 from lex360.exceptions import GRAPH_UNCOMPUTABLE_THRESHOLD, APIError, IncompleteResponseError, Lex360Error, NotFoundError
 from lex360.models import LegisTarget, LegisVersion
 
@@ -307,8 +308,11 @@ def _search_body(q, filters, *, size=10, offset=0, sort="SCORE", order="DESC",
     }
 
 
-def _raw_search(client, q, filters, **kw) -> dict:
-    return client.transport.post("/api/recherche//search", _search_body(q, filters, **kw))
+def _raw_search(client, q, filters, *, cache_kind: str = "legis", **kw) -> dict:
+    """Recherche interne. Cache disque : « legis » (résolution d'un code, d'un texte : 1 jour,
+    copie périmée servie si Lexis est en panne), « graph » pour les listes citantes."""
+    with disk_cache.kind_override(cache_kind):
+        return client.transport.post("/api/recherche//search", _search_body(q, filters, **kw))
 
 
 def _hits(resp: dict) -> list[dict]:
@@ -1317,7 +1321,7 @@ def citing_decisions(client, *, code="", nature="", numero="", article="", nor="
     if tri == "ancien":
         order = "ASC"
     resp = _raw_search(client, q or "", filters, size=taille, offset=(page - 1) * taille, sort=sort, order=order,
-                       date_from=frm, date_to=to)
+                       date_from=frm, date_to=to, cache_kind="graph")
     data = resp.get("data") or {}
     total, hits = int(data.get("total") or 0), _hits(resp)
     capped = total >= 10000 or str(data.get("totalText", "")).startswith("+") and total >= 10000
@@ -1370,7 +1374,8 @@ def related_doctrine(client, *, code="", nature="", numero="", article="", nor="
     else:
         return "Indiquez un article (`code` + `article`) ou un texte (`nature` + `numero`)."
     dtype = "REVUES" if type_doc == "revues" else "DOCTRINE"
-    resp = _raw_search(client, q, [{"name": "typeDoc", "values": [dtype]}], size=taille * 2, offset=(max(1, page) - 1) * taille * 2)
+    resp = _raw_search(client, q, [{"name": "typeDoc", "values": [dtype]}], size=taille * 2,
+                       offset=(max(1, page) - 1) * taille * 2, cache_kind="graph")
     data = resp.get("data") or {}
     rows = []
     for h in _hits(resp):

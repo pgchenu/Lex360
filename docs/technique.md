@@ -16,9 +16,10 @@ Documentation destinée aux développeurs. Pour l’installation « grand public
 8. [Débogage des erreurs](#débogage-des-erreurs)
 9. [Fiabilité réseau](#fiabilité-réseau)
 10. [Journal des requêtes](#journal-des-requêtes)
-11. [Politique de dépendances](#politique-de-dépendances)
-12. [Publier une version](#publier-une-version)
-13. [Contribuer](#contribuer)
+11. [Cache disque](#cache-disque)
+12. [Politique de dépendances](#politique-de-dépendances)
+13. [Publier une version](#publier-une-version)
+14. [Contribuer](#contribuer)
 
 ## Architecture
 
@@ -42,6 +43,7 @@ Package Python `lex360` (Python >= 3.11, dépendances : `curl_cffi`, `pydantic`,
 | `lex360/mcp_server.py` | Serveur MCP `lex360-mcp` (stdio) |
 | `lex360/update_check.py` | Avis de nouvelle version publiée sur GitHub, ajouté en fin de réponse des outils (voir [Avis de mise à jour](#avis-de-mise-à-jour)) |
 | `lex360/request_log.py` | Journal local borné et sans donnée personnelle des requêtes Lexis 360, et commande `lex360 diagnostic` (voir [Journal des requêtes](#journal-des-requêtes)) |
+| `lex360/disk_cache.py` | Cache disque SQLite des réponses brutes de Lexis, durée de fraîcheur par type de contenu, copie périmée servie pendant une panne (voir [Cache disque](#cache-disque)) |
 | `scripts/bump_version.py` | Met à jour la version dans `pyproject.toml` et `manifest.json` (voir [Publier une version](#publier-une-version)) |
 
 Exceptions (`lex360/exceptions.py`), toutes dérivées de `Lex360Error` :
@@ -66,7 +68,7 @@ Le décorateur `_tool` (`lex360/mcp_server.py`) enregistre donc une coroutine qu
 
 - **Limiteur&nbsp;: 4 appels réseau simultanés** (`MAX_CONCURRENT_CALLS`, `anyio.CapacityLimiter`), les suivants attendent sans bloquer le serveur. Un agent lance rarement plus de 3 à 5 appels parallèles, et chacun enchaîne déjà plusieurs requêtes et jusqu’à 4 tentatives&#8239;; au-delà, on multiplierait les connexions simultanées sur un même jeton nominatif (429, soupçon d’automatisation) sans gain, le temps étant dominé par la latence de Lexis. `guide` et `lister_codes`, purement locaux, ne passent pas par ce limiteur.
 - **Annulation** (`notifications/cancelled`)&nbsp;: une requête curl ne s’interrompt pas&#8239;; le thread va au bout et garde sa place dans le limiteur, puis un point d’annulation (`anyio.lowlevel.checkpoint_if_cancelled`) écarte le résultat. Sans lui, le SDK MCP tentait une seconde réponse («&nbsp;Request already responded to&nbsp;») et le serveur s’arrêtait. À la fermeture du serveur, un appel en cours est de même attendu (≤&nbsp;25&nbsp;s).
-- **État partagé**&nbsp;: `curl_cffi.Session` utilise un handle curl par thread (`use_thread_local_curl=True` par défaut)&#8239;; une session remplacée après un échec réseau n’est pas fermée (un autre thread peut encore l’utiliser) et un seul thread la remplace. La relecture du jeton (`TokenManager`, verrou réentrant), la création du client, le cache HTML de `legis` (13 documents, lecture/insertion/éviction sous verrou) et l’avis de mise à jour («&nbsp;une seule fois&nbsp;» sous verrou) sont protégés&#8239;; l’arbre d’un code s’écrit sur disque par fichier temporaire puis `os.replace`. Les ensembles `_links_failed`/`_links_permanent` et l’arbre en mémoire, jamais vidés, n’ont besoin que des opérations atomiques du GIL.
+- **État partagé**&nbsp;: `curl_cffi.Session` utilise un handle curl par thread (`use_thread_local_curl=True` par défaut)&#8239;; une session remplacée après un échec réseau n’est pas fermée (un autre thread peut encore l’utiliser) et un seul thread la remplace. La relecture du jeton (`TokenManager`, verrou réentrant), la création du client, le cache HTML de `legis` (13 documents, lecture/insertion/éviction sous verrou) et l’avis de mise à jour («&nbsp;une seule fois&nbsp;» sous verrou) sont protégés&#8239;; l’arbre d’un code s’écrit sur disque par fichier temporaire puis `os.replace` ; le [cache disque](#cache-disque) partage une connexion SQLite sous verrou. Les ensembles `_links_failed`/`_links_permanent` et l’arbre en mémoire, jamais vidés, n’ont besoin que des opérations atomiques du GIL.
 
 Mesure (2026-12-15, jeton réel, 4 `lire_decision` par `FastMCP.call_tool`)&nbsp;: 0,54&nbsp;s en séquence, 0,14&nbsp;s en parallèle (×&nbsp;3,8)&#8239;; la boucle reste réactive (retard max 3&nbsp;ms sur des ticks de 10&nbsp;ms). Tests hors réseau&nbsp;: `tests/test_13_concurrency.py`.
 
@@ -221,7 +223,7 @@ lex360 doc meta JP_KODCASS-123456_0KRH         # métadonnées JSON
 lex360 links JP_KODCASS-123456_0KRH --jp       # liens / décisions liées
 lex360 timeline JP_KODCASS-123456_0KRH         # frise procédurale
 lex360 codes SLD-LEGITEXT000006070721          # arborescence du Code civil
-lex360 diagnostic                              # statistiques du journal des requêtes, hors ligne (--effacer)
+lex360 diagnostic                              # journal des requêtes et cache disque, hors ligne (--effacer, --vider-cache)
 ```
 
 Options de `search` : `--type/-t` (`JURISPRUDENCE`, `REVUES`, `DOCTRINE_FASCICULE`, `FORMULE`, `FICHES_PRATIQUES`, `PUBLICATION_OFFICIELLE`, `ACTUALITIES`), `--limit/-l`, `--sort/-s` (`score`|`date`), `--strict/--no-strict` (recherche par numéro), `--json/-j`. `links`, `timeline` et `codes` acceptent aussi `--json`.
@@ -258,7 +260,7 @@ Erreurs réseau et serveur distinguées :
 | `GraphTimeoutError` (`ServerError`) | `/api/navigation/links/{id}` : 500 « api-graph Gateway Timeout », déterministe pour les documents très cités | une seule fois |
 | `ServerError` | autres 5xx | 502/503/504 et 500 « Gateway Timeout » seulement |
 
-En cas d’échec **côté Lexis** uniquement (`NetworkError` dont `LexisHangError` et `CertificateError`, `ServerError` 5xx, `IncompleteResponseError` réponse sans contenu), le message renvoyé par l’outil ajoute, après les détails techniques, un indice invitant l’agent à utiliser un serveur MCP **OpenLégi** (Légifrance) connecté comme repli — jamais en première intention, et jamais pour les erreurs de jeton, document introuvable ou saisie invalide. Les outils doctrinaux (`lire_doctrine`, `doctrine_liee`, recherche `type_doc="DOCTRINE"`) reçoivent une variante indiquant qu’OpenLégi ne contient pas de doctrine ; le nom de l’outil en cours est posé par le décorateur `_tool` dans une `ContextVar` (`_current_tool`), dans le thread qui exécute l’outil et pour la durée de l’appel, sans inspection de la pile. L’indice est produit en un seul endroit (`_openlegi_fallback_hint` dans `mcp_server.py`) ; l’avis de mise à jour reste en toute fin de message.
+En cas d’échec **côté Lexis** uniquement (`NetworkError` dont `LexisHangError` et `CertificateError`, `ServerError` 5xx, `IncompleteResponseError` réponse sans contenu), le message renvoyé par l’outil ajoute, après les détails techniques, un indice invitant l’agent à utiliser un serveur MCP **OpenLégi** (Légifrance) connecté comme repli — jamais en première intention, et jamais pour les erreurs de jeton, document introuvable ou saisie invalide. Les outils doctrinaux (`lire_doctrine`, `doctrine_liee`, recherche `type_doc="DOCTRINE"`) reçoivent une variante indiquant qu’OpenLégi ne contient pas de doctrine ; le nom de l’outil en cours est posé par le décorateur `_tool` dans une `ContextVar` (`_current_tool`), dans le thread qui exécute l’outil et pour la durée de l’appel, sans inspection de la pile. L’indice est produit en un seul endroit (`_openlegi_fallback_hint` dans `mcp_server.py`) ; l’avis de mise à jour reste en toute fin de message. Pour ces mêmes échecs, si le [cache disque](#cache-disque) détient une copie périmée de la réponse, elle est servie à la place de l’erreur, précédée d’une note datée : pas d’erreur, donc pas d’indice OpenLégi.
 
 Certificats racines : le transport passe explicitement `verify=` à la session curl_cffi (`ca_bundle()` dans `transport_curl.py`) : `SSL_CERT_FILE`, `CURL_CA_BUNDLE` ou `REQUESTS_CA_BUNDLE` s’ils désignent un fichier existant, sinon `certifi.where()`. Le bundle retenu figure dans le journal de démarrage. Sans cela, curl_cffi ≥ 0.17 prend `ssl.get_default_verify_paths().cafile`, soit `/private/etc/ssl/cert.pem` sur macOS, à qui manque GlobalSign Root R46 (racine de la chaîne de certificats de Lexis) : curl 60 sur toutes les requêtes.
 
@@ -340,6 +342,45 @@ Pour mesurer le comportement réel de Lexis 360 (latences, nouvelles tentatives,
 - **Taille** : au plus 500 entrées et ~256 Ko ; au-delà, le fichier est réécrit en ne gardant que les 400 dernières entrées (remplacement atomique, verrou interne, aucune donnée synchronisée sur disque). Le journal ne lève jamais d’exception dans le chemin des requêtes. Il est écrit depuis les threads de travail des outils (voir [Appels d’outils concurrents](#appels-doutils-concurrents)) : son verrou ne couvre que l’écriture du fichier, sans autre verrou pris pendant ce temps.
 - **Désactivation** : `LEX360_NO_REQUEST_LOG=1`. Les tests la définissent pour toute la session (`tests/conftest.py`) et pointent le journal vers un dossier temporaire ; `tests/test_14_request_log.py` la retire pour ses propres tests.
 - **Diagnostic hors ligne** : `lex360 diagnostic` affiche le nombre d’entrées, la période, et par politique le taux de succès, les durées p50/p95/max, la part de requêtes avec nouvelle tentative et les échecs ; `--effacer` supprime le journal. Aucun appel réseau. Partagez cette sortie quand vous signalez un problème.
+
+## Cache disque
+
+Un agent relit souvent les mêmes documents, dans une session comme d’une session à l’autre. `lex360/disk_cache.py` garde les réponses de Lexis dans `~/.lex360/cache.sqlite3` pour ne pas les redemander, et sert une copie périmée quand Lexis est en panne.
+
+**Couche : le transport.** `CurlCffiTransport.get`, `post` et `get_text` consultent le cache avant `_call`. Toutes les lectures de l’API passent par là (outils MCP, CLI, `legis`) : un seul point d’entrée, et ce qui est stocké est exactement la réponse de Lexis (pas un rendu, donc pas de bug de conversion figé, et le cache survit aux changements du parsing). L’export PDF/DOCX (`post_binary`) n’est pas mis en cache. Les caches existants restent en place : HTML en mémoire de `legis` (13 documents) et arbres de codes sur disque (7 jours).
+
+**Clé.** SHA-256 de (compte, méthode, chemin, paramètres triés, corps JSON trié). Le *compte* est un condensat de `sub` + `accountUniqueId` du JWT, **jamais le jeton** : un jeton renouvelé retrouve le cache ; deux comptes (abonnements différents, donc contenus accessibles différents, cf. 403 « votre abonnement ne donne pas accès ») ne le partagent pas. Jeton illisible : compte « anon ». Les corps de recherche portent `to` = l’instant présent en millisecondes : une valeur à moins de 2 jours de maintenant est remplacée par `"now"` dans la clé, sinon aucune recherche ne serait jamais retrouvée. Clés et corps sont opaques : ni chemin ni identifiant de document en clair dans les clés.
+
+**Durées par type de contenu** (`KINDS`) — le type vient du chemin, et pour un document du préfixe de son identifiant :
+
+| Type | Requêtes | Fraîcheur | Copie périmée gardée | Servie en panne |
+|---|---|---|---|---|
+| décision | `records`, `metadata`, ToC d’un `J?_…` (`JP_`, `JU_`, `JK_`…) | 30 jours (une décision publiée ne change pas) | 90 jours | oui |
+| doctrine | idem pour `EN_`, `PS_`, `FP_`, `FO_`, `KC_` ; `encyclos/fascicule` | 7 jours (fascicules et revues mis à jour quelques fois par an) | 90 jours | oui |
+| codes et textes | idem pour `LG_`, `CC_` et tout préfixe inconnu ; arbres `navigation/codes` ; recherches internes de résolution (`legis._raw_search`) | 1 jour (le droit consolidé change à chaque publication au JO) | 90 jours | oui |
+| liens et citations | `navigation/links`, `time-line`, agrégats (`citing_count`), listes `jurisprudence_citant` et `doctrine_liee` | 1 jour : le graphe grandit avec chaque décision indexée (quotidien) et coûte cher à calculer (jusqu’à ~14 s), une journée de retard est sans conséquence | 90 jours | oui |
+| recherches | `POST /api/recherche//search` des outils `rechercher`, `rechercher_decision` | 10 minutes | non | **non** |
+
+Les recherches ne sont pas servies périmées : une liste de résultats est censée refléter l’état courant de la base (dernières décisions, tri par date), et une liste ancienne sans avertissement visible pour chaque résultat induirait en erreur ; la clé exacte (requête, filtres, page) n’est d’ailleurs retrouvée que si l’agent répète la même recherche. Les recherches internes de `legis` (trouver l’identifiant d’un article ou d’un texte) et les listes citantes, en revanche, relèvent des types « codes et textes » et « liens » (`disk_cache.kind_override`).
+
+**Jamais stocké** : erreurs et statuts ≥ 400 (dont 401/403 dépendant du jeton), réponses non JSON sur un endpoint JSON, contenu de document sans `<body` (la réponse incomplète qui donne `IncompleteResponseError`), exports.
+
+**Copie périmée (repli).** Quand Lexis échoue avec une des pannes qui valent l’indice OpenLégi (`LexisHangError` et autres `NetworkError` dont `CertificateError`, `ServerError` 5xx dont `GraphTimeoutError`, contenu sans `<body`) et qu’une copie expirée mais conservée existe, elle est renvoyée à la place de l’erreur. Le décorateur `_tool` collecte ces événements dans une `ContextVar` (`disk_cache.track_stale`, dans le thread de l’outil) et place **en tête** de la réponse :
+
+> ⚠️ Lexis 360 ne répond pas : version en cache du 12/12/2026 (peut ne pas refléter les dernières modifications).
+
+En tête, alors que l’avis de mise à jour est en fin : la note qualifie le contenu juridique lui-même et ne doit pas se perdre après une page de 8 000 caractères ou une troncature. Date : celle de la plus ancienne copie servie pendant l’appel. Pas de note sur un message d’erreur (une autre requête de l’outil a échoué sans copie : l’erreur et son indice suffisent), ni sur une copie fraîche (log debug seulement). Les erreurs non imputables à Lexis (jeton, 404, 429, saisie) ne déclenchent jamais le repli. Le repli intervient après l’échec du transport, donc après ses reprises (jusqu’à ~25 s pour un document).
+
+**Stockage.** SQLite en mode WAL, une table `entries` (clé, type, dates d’enregistrement, d’expiration, de fin de conservation et de dernier accès, taille, corps compressé zlib) et une table `stats` (compteurs `hit`, `miss`, `expired`, `stale`, `store`, `evicted`). Une connexion par processus, partagée par les threads sous un verrou (`check_same_thread=False`) : les opérations durent quelques millisecondes, négligeables devant une requête réseau. Deux processus (Claude Desktop et Claude Code) partagent le fichier grâce au WAL et à `busy_timeout` (2 s).
+
+- **Taille** : plafond `LEX360_CACHE_MAX_MB` (défaut 100, bornes 1 à 10 000) sur la somme des corps compressés ; au-delà, éviction des entrées les moins récemment lues jusqu’à 90 % du plafond. Une réponse plus grosse que le quart du plafond n’est pas stockée. Les entrées dont la conservation a expiré sont purgées à chaque écriture. Mesuré : une décision fait 3 à 5 Ko compressés, un article de code annoté ~20 Ko, soit plusieurs milliers de documents pour 100 Mo.
+- **Droits** : fichier créé en 0600 avant ouverture par SQLite (les fichiers `-wal` et `-shm` en héritent), répertoire `~/.lex360` créé ou ramené en 0700.
+- **Défaillances** : toute erreur (disque plein, emplacement inutilisable, verrou) fait retomber silencieusement sur « pas de cache » (log debug ; 60 s de pause après une erreur inattendue, une simple base occupée n’ignore que la requête en cours). Une base corrompue (« not a database », « malformed ») est supprimée et recréée.
+- **Confidentialité** : le contenu reste sur la machine de l’utilisateur, pour son propre usage, comme une page consultée dans le navigateur ; aucune clé, aucun chemin ni identifiant n’est écrit dans les logs ou le [journal des requêtes](#journal-des-requêtes), qui ne compte que les vraies requêtes réseau (un succès du cache n’y figure pas).
+- **Désactivation** : `LEX360_NO_CACHE=1`. Les tests la définissent pour toute la session et pointent le cache vers un dossier temporaire (`tests/conftest.py`) : les tests d’intégration interrogent toujours vraiment Lexis. `tests/test_15_disk_cache.py` la retire pour ses propres tests.
+- **Diagnostic et purge** : `lex360 diagnostic` affiche les entrées par type (dont à jour), la taille, le plafond, la part de lectures servies par le cache et le nombre de copies périmées servies ; `lex360 diagnostic --vider-cache` le vide (DELETE puis VACUUM, sans supprimer le fichier qu’un autre processus peut tenir ouvert). Sans la CLI : quitter Claude Desktop et supprimer `~/.lex360/cache.sqlite3*`.
+
+Mesure (2026-12-16, jeton réel, cache temporaire) : `lire_decision` sur 5 décisions, 1<sup>re</sup> lecture 0,08 à 0,16 s, 2<sup>e</sup> 2,3 à 3,2 ms (conversion en texte comprise) ; `lire_texte_legal` (C. civ. 1240) 0,32 s puis 3 ms. Panne simulée (`LexisHangError` sur toutes les requêtes) : `lire_decision` et `lire_texte_legal` renvoient la copie avec la note, `rechercher` renvoie l’erreur et l’indice OpenLégi.
 
 ## Politique de dépendances
 

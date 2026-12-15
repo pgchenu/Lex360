@@ -6,11 +6,13 @@ Les délais sont réduits par LEX360_TIMEOUT_SCALE=0.1 (métadonnées : 0,15 s/t
 
 import time
 
+import certifi
 import pytest
-from curl_cffi.requests.exceptions import Timeout
+from curl_cffi.requests.exceptions import CertificateVerifyError, Timeout
 
+from lex360 import mcp_server
 from lex360.exceptions import (
-    FingerprintBlockedError, GraphTimeoutError, LexisHangError, NetworkError,
+    CertificateError, FingerprintBlockedError, GraphTimeoutError, LexisHangError, NetworkError,
     NotFoundError, RateLimitError, ServerError, TokenRejectedError, technical_details,
 )
 from lex360 import transport_curl
@@ -290,3 +292,53 @@ class TestPolicies:
         assert transport_curl.timeout_scale() == 1.0
         monkeypatch.setenv("LEX360_MAX_ATTEMPTS", "99")
         assert transport_curl.max_attempts() == 6
+
+
+class TestCertificates:
+    """Régression : curl_cffi 0.17 prenait /private/etc/ssl/cert.pem sur macOS (curl 60)."""
+
+    @pytest.fixture(autouse=True)
+    def no_ca_env(self, monkeypatch):
+        for var in transport_curl.CA_BUNDLE_ENV_VARS:
+            monkeypatch.delenv(var, raising=False)
+
+    def test_session_verifies_with_certifi_by_default(self, monkeypatch):
+        created = []
+        monkeypatch.setattr(transport_curl, "Session", lambda **kw: created.append(kw) or Fake([ok()], []))
+        t = CurlCffiTransport()
+        t.start("x")
+        t._fresh_session(t._session)  # les sessions neuves aussi
+        assert len(created) == 2
+        assert all(kw["verify"] == certifi.where() for kw in created)
+        assert all(kw["impersonate"] == IMPERSONATE for kw in created)
+
+    @pytest.mark.parametrize("var", ["SSL_CERT_FILE", "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE"])
+    def test_env_var_with_existing_file_overrides(self, monkeypatch, tmp_path, var):
+        pem = tmp_path / "entreprise.pem"
+        pem.write_text("-----BEGIN CERTIFICATE-----\n")
+        monkeypatch.setenv(var, str(pem))
+        assert transport_curl.ca_bundle() == str(pem)
+        assert CurlCffiTransport()._ca_bundle == str(pem)
+
+    def test_env_var_with_missing_file_falls_back_to_certifi(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "absent.pem"))
+        monkeypatch.setenv("CURL_CA_BUNDLE", str(tmp_path))  # un dossier n'est pas un bundle
+        assert transport_curl.ca_bundle() == certifi.where()
+
+    @pytest.mark.parametrize("exc", [
+        CertificateVerifyError("SSL certificate problem: unable to get local issuer certificate", 60),
+        type("CurlErr", (OSError,), {"code": 60})("SSL certificate problem"),
+    ])
+    def test_cert_error_is_named_and_not_retried(self, make, exc):
+        t = make(exc, ok())
+        with pytest.raises(CertificateError) as ei:
+            t.get(META)
+        e = ei.value
+        assert isinstance(e, NetworkError) and len(t.calls) == 1
+        msg = str(e)
+        assert msg.startswith("Impossible de vérifier le certificat de sécurité (TLS) de Lexis 360")
+        assert certifi.where() in msg
+        assert "proxy d'entreprise" in msg and "antivirus" in msg and "SSL_CERT_FILE" in msg
+        assert "curl 60" in technical_details(e)
+        out = mcp_server._handle_error(e)
+        assert out.startswith("❌ Impossible de vérifier le certificat") and "Détails techniques" in out

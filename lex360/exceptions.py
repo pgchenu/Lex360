@@ -211,6 +211,21 @@ class GraphTimeoutError(ServerError):
         )
 
 
+class CertificateError(NetworkError):
+    """Certificat TLS de Lexis non vérifiable (curl 60) : pas de nouvelle tentative."""
+
+    def __init__(self, ca_bundle: str | None = None):
+        bundle = f" (certificats utilisés : {ca_bundle})" if ca_bundle else ""
+        super().__init__(
+            "Impossible de vérifier le certificat de sécurité (TLS) de Lexis 360"
+            f"{bundle}. Ce n'est pas votre jeton. Causes possibles : une liste de "
+            "certificats racines trop ancienne sur cet ordinateur, ou un proxy d'entreprise "
+            "ou un antivirus qui inspecte les connexions HTTPS. Si votre service "
+            "informatique vous fournit son certificat, indiquez le chemin du fichier .pem "
+            "dans la variable d'environnement SSL_CERT_FILE, puis relancez Claude Desktop."
+        )
+
+
 class LexisHangError(NetworkError):
     """Lexis 360 a ignoré la requête (0 octet reçu) à chaque tentative."""
 

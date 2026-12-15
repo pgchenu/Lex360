@@ -392,6 +392,7 @@ version = "0.4.0"
 source = { editable = "." }
 dependencies = [
     { name = "beautifulsoup4" },
+    { name = "certifi" },
     { name = "click" },
     { name = "curl-cffi" },
     { name = "mcp" },
@@ -411,6 +412,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "beautifulsoup4", specifier = ">=4.12" },
+    { name = "certifi" },
     { name = "click", specifier = ">=8.0" },
     { name = "curl-cffi", specifier = ">=0.7" },
     { name = "mcp", specifier = ">=1.0,<2" },

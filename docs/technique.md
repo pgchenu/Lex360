@@ -236,10 +236,13 @@ Erreurs réseau et serveur distinguées :
 | Classe | Cause | Réessayée ? |
 |---|---|---|
 | `LexisHangError` (`NetworkError`) | toutes les tentatives expirent sans un octet : le backend de Lexis a ignoré la requête | oui, jusqu’à épuisement |
+| `CertificateError` (`NetworkError`) | curl 60 (`CertificateVerifyError`) : certificat de Lexis non vérifiable avec le bundle de certificats racines utilisé (bundle trop ancien, proxy ou antivirus qui intercepte TLS) | non |
 | `FingerprintBlockedError` (`TransportError`) | 403 dont le corps est du HTML (ou non JSON) : filtre d’empreinte TLS d’Envoy, le jeton n’est pas en cause | non |
 | `TokenRejectedError` | 401/403 JSON ou à corps vide | non |
 | `GraphTimeoutError` (`ServerError`) | `/api/navigation/links/{id}` : 500 « api-graph Gateway Timeout », déterministe pour les documents très cités | une seule fois |
 | `ServerError` | autres 5xx | 502/503/504 et 500 « Gateway Timeout » seulement |
+
+Certificats racines : le transport passe explicitement `verify=` à la session curl_cffi (`ca_bundle()` dans `transport_curl.py`) : `SSL_CERT_FILE`, `CURL_CA_BUNDLE` ou `REQUESTS_CA_BUNDLE` s’ils désignent un fichier existant, sinon `certifi.where()`. Le bundle retenu figure dans le journal de démarrage. Sans cela, curl_cffi ≥ 0.17 prend `ssl.get_default_verify_paths().cafile`, soit `/private/etc/ssl/cert.pem` sur macOS, à qui manque GlobalSign Root R46 (racine de la chaîne de certificats de Lexis) : curl 60 sur toutes les requêtes.
 
 ## Fiabilité réseau
 

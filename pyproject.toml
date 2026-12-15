@@ -11,6 +11,7 @@ description = "Client Python pour l'API privée de Lexis 360 Intelligence"
 requires-python = ">=3.11"
 dependencies = [
     "curl_cffi>=0.7",
+    "certifi",
     "pydantic>=2.0",
     "click>=8.0",
     "beautifulsoup4>=4.12",

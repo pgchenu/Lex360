@@ -13,11 +13,14 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
+import certifi
 from curl_cffi.requests import Session
+from curl_cffi.requests.exceptions import CertificateVerifyError
 
 from lex360.exceptions import (
     Lex360Error,
     APIError,
+    CertificateError,
     FingerprintBlockedError,
     GraphTimeoutError,
     LexisHangError,
@@ -47,6 +50,30 @@ RETRYABLE_CURL_CODES = frozenset({7, 28, 35, 52, 55, 56})
 RETRYABLE_STATUS = frozenset({502, 503, 504})
 MAX_RETRY_AFTER = 2.0  # secondes : au-delà, on n'attend pas un 429
 MIN_USEFUL_ATTEMPT = 0.4  # secondes de budget restant en dessous desquelles on abandonne
+CURL_CERT_VERIFY_FAILED = 60  # « unable to get local issuer certificate », etc.
+
+# Variables d'environnement désignant un fichier de certificats racines, par priorité.
+CA_BUNDLE_ENV_VARS = ("SSL_CERT_FILE", "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE")
+
+
+def ca_bundle() -> str:
+    """Fichier de certificats racines utilisé pour vérifier TLS.
+
+    Une variable de CA_BUNDLE_ENV_VARS pointant vers un fichier existant l'emporte ;
+    sinon le bundle de certifi. Ne jamais laisser curl_cffi (≥ 0.17) choisir seul : à
+    défaut de variable, il prend `ssl.get_default_verify_paths().cafile`, qui sur macOS
+    est /private/etc/ssl/cert.pem, trop ancien pour la chaîne de Lexis (GlobalSign
+    Root R46) : curl 60 sur toutes les requêtes.
+    """
+    for var in CA_BUNDLE_ENV_VARS:
+        path = os.environ.get(var, "").strip()
+        if path and os.path.isfile(path):
+            return path
+    return certifi.where()
+
+
+def _is_cert_error(e: BaseException) -> bool:
+    return isinstance(e, CertificateVerifyError) or _curl_code(e) == CURL_CERT_VERIFY_FAILED
 
 
 @dataclass(frozen=True)
@@ -267,13 +294,16 @@ class CurlCffiTransport:
         self._session: Session | None = None
         self._token: str | None = None
         self._lock = threading.Lock()
-        self._session_factory = lambda: Session(impersonate=self._impersonate)
+        self._ca_bundle = ca_bundle()
+        self._session_factory = lambda: Session(impersonate=self._impersonate,
+                                                verify=self._ca_bundle)
 
     def start(self, token: str) -> None:
         """Crée la session curl_cffi avec le token."""
         self._token = token
         self._session = self._session_factory()
-        logger.info("Transport curl_cffi démarré (impersonate=%s).", self._impersonate)
+        logger.info("Transport curl_cffi démarré (impersonate=%s, certificats=%s).",
+                    self._impersonate, self._ca_bundle)
 
     def close(self) -> None:
         """Ferme la session."""
@@ -410,6 +440,10 @@ class CurlCffiTransport:
             if _is_timeout(exc):
                 logger.warning("Lexis a ignoré %s %s (%d tentatives).", method.upper(), safe_path(url), len(log))
                 raise LexisHangError(len(log), elapsed).with_context(**ctx) from exc
+            if _is_cert_error(exc):
+                logger.warning("Certificat TLS non vérifié sur %s %s (certificats=%s).",
+                               method.upper(), safe_path(url), self._ca_bundle)
+                raise CertificateError(self._ca_bundle).with_context(**ctx) from exc
             reason = f"{type(exc).__name__} : {redact(detail, 150)}"
             logger.warning("Erreur réseau sur %s %s : %s", method.upper(), url, reason)
             raise NetworkError(

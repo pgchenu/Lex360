@@ -6,13 +6,18 @@ Transport : stdio uniquement. Token via LEX_TOKEN env var.
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import json
 import logging
 import sys
+import threading
 from datetime import datetime
 from typing import Annotated, Literal
 
+import anyio
+import anyio.lowlevel
+import anyio.to_thread
 from mcp.server.fastmcp import FastMCP
 from pydantic import Field
 
@@ -45,22 +50,27 @@ mcp = FastMCP(
 # ──────────────────────────────────────────────
 
 _client: Lex360Client | None = None
+# Les outils s'exécutent dans des threads (voir `_tool`) : création du client et relecture
+# du jeton sous verrou. Les deux sont locales (aucune requête réseau), le verrou est bref.
+_client_lock = threading.Lock()
 
 
 def _get_client() -> Lex360Client:
-    """Retourne un client Lex360 prêt à l'emploi (singleton lazy).
+    """Retourne un client Lex360 prêt à l'emploi (singleton lazy, sûr entre threads).
 
     À chaque appel, le jeton est relu (variable d'environnement / token.json)
     puis validé localement : un jeton remplacé est pris en compte sans
     redémarrage, et un jeton expiré donne un message explicite avant toute requête.
     """
     global _client
-    if _client is None or not _client._started:
-        _client = Lex360Client()
-        _client.start()  # lève une AuthError explicite si le jeton est inutilisable
+    with _client_lock:
+        if _client is None or not _client._started:
+            client = Lex360Client()
+            client.start()  # lève une AuthError explicite si le jeton est inutilisable
+            _client = client
+            return client
+        _client.refresh_token()
         return _client
-    _client.refresh_token()
-    return _client
 
 
 # ──────────────────────────────────────────────
@@ -632,25 +642,72 @@ def _guarded(fn, *args, **kw) -> str:
         return _handle_error(e)
 
 
-def _tool(*, always_notice: bool = False, **kw):
-    """`@mcp.tool(...)` dont la réponse reçoit en fin de texte l'avis de mise à jour éventuel.
+# Appels d'outils exécutés en même temps vers Lexis (les autres attendent leur tour, sans
+# bloquer le serveur). Un client lance rarement plus de 3-5 appels parallèles ; chacun
+# enchaîne déjà jusqu'à 4 tentatives et plusieurs requêtes. Au-delà de 4, on ouvrirait des
+# connexions simultanées sur un même jeton (429, soupçon d'automatisation) sans gain : le
+# temps est dominé par la latence de Lexis, pas par le débit. Voir docs/technique.md.
+MAX_CONCURRENT_CALLS = 4
+
+_limiter_state: tuple[object, anyio.CapacityLimiter] | None = None
+
+
+def _limiter() -> anyio.CapacityLimiter:
+    """Limiteur des appels réseau, propre à la boucle d'événements courante (une seule en
+    production ; les tests enchaînent plusieurs `asyncio.run`). Toujours appelé depuis la
+    boucle, donc sans course entre threads."""
+    global _limiter_state
+    loop = asyncio.get_running_loop()
+    if _limiter_state is None or _limiter_state[0] is not loop:
+        _limiter_state = (loop, anyio.CapacityLimiter(MAX_CONCURRENT_CALLS))
+    return _limiter_state[1]
+
+
+def _tool(*, always_notice: bool = False, network: bool = True, **kw):
+    """`@mcp.tool(...)` exécuté dans un thread, avec l'avis de mise à jour en fin de texte.
+
+    Le corps des outils est synchrone (curl_cffi bloquant, jusqu'à ~25 s). FastMCP appelle
+    une fonction synchrone directement dans la boucle d'événements : un appel lent figeait
+    tout le serveur (appels parallèles sérialisés, annulations et pings en attente). On
+    enregistre donc une coroutine qui délègue le corps à un thread de travail
+    (`anyio.to_thread.run_sync`), au plus MAX_CONCURRENT_CALLS à la fois pour les outils
+    réseau. `network=False` (guide, lister_codes : purement locaux) : pas de file d'attente
+    derrière Lexis.
+
+    Annulation par le client : le thread va jusqu'au bout (une requête curl ne s'interrompt
+    pas) et garde sa place dans le limiteur ; son résultat est ensuite écarté.
 
     L'avis s'ajoute ici, sur la chaîne renvoyée par l'outil (réussite comme erreur), et non
     dans `FastMCP.call_tool` : le contenu texte et le `structuredContent` ({"result": …})
     restent identiques, sans dépendre d'une API interne de FastMCP. `functools.wraps`
     conserve nom, docstring et signature (schéma des paramètres inchangé).
+
+    Le nom du module reste la fonction synchrone (appel direct, tests, CLI).
     """
     def deco(fn):
         @functools.wraps(fn)
-        def wrapper(*args, **kwargs):
+        def call(*args, **kwargs):
             update_check.start()  # no-op si déjà lancé ou désactivé ; ne bloque jamais
             return update_check.with_notice(fn(*args, **kwargs), always=always_notice)
-        return mcp.tool(**kw)(wrapper)
+
+        @functools.wraps(fn)
+        async def run_in_thread(**kwargs):
+            result = await anyio.to_thread.run_sync(
+                functools.partial(call, **kwargs), limiter=_limiter() if network else None)
+            # Annulé pendant le thread : run_sync (protégé jusqu'à la fin du thread) rend
+            # quand même le résultat. Sans ce point d'annulation, le SDK MCP tenterait une
+            # seconde réponse (« Request already responded to ») et le serveur s'arrêterait.
+            await anyio.lowlevel.checkpoint_if_cancelled()
+            return result
+
+        mcp.tool(**kw)(run_in_thread)
+        return call
     return deco
 
 
 @_tool(
     always_notice=True,
+    network=False,
     description=(
         "Recommande les outils Lexis 360 selon le contexte juridique et liste les codes disponibles. "
         "À appeler en premier. Sans argument, retourne un panorama général des outils."
@@ -779,6 +836,7 @@ def doctrine_liee(
 
 
 @_tool(
+    network=False,
     description=(
         "Liste des codes juridiques disponibles (77 libellés Lexis) avec abréviations usuelles. "
         "Le libellé exact se passe dans le paramètre `code` des outils de législation. "

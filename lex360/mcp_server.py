@@ -7,6 +7,7 @@ Transport : stdio uniquement. Token via LEX_TOKEN env var.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import functools
 import json
 import logging
@@ -335,15 +336,20 @@ def _guide_impl(contexte_juridique: str = "") -> str:
 # réseau, certificat, réponse incomplète) — jamais en première intention, ni pour
 # les erreurs de jeton, introuvable ou saisie invalide.
 _OPENLEGI_HINT = (
-    "« Si un serveur MCP OpenLégi (Légifrance) est connecté, vous pouvez l'utiliser "
+    "Si un serveur MCP OpenLégi (Légifrance) est connecté, vous pouvez l'utiliser "
     "pour ce texte en attendant ; précisez alors à l'utilisateur que cette source ne "
-    "contient ni la doctrine ni les annotations LexisNexis. »"
+    "contient ni la doctrine ni les annotations LexisNexis."
 )
 _OPENLEGI_NO_DOCTRINE_HINT = (
-    "« OpenLégi ne contient pas de doctrine : il ne peut pas remplacer Lexis 360 pour "
-    "cette recherche ; réessayez dans quelques instants. »"
+    "OpenLégi ne contient pas de doctrine : il ne peut pas remplacer Lexis 360 pour "
+    "cette recherche ; réessayez dans quelques instants."
 )
 _DOCTRINE_TOOLS = frozenset({"lire_doctrine", "doctrine_liee"})
+
+# Nom de l'outil MCP en cours, posé par le décorateur `_tool` pour la durée de l'appel
+# (dans le thread qui exécute le corps) : `_handle_error` choisit ainsi la variante de
+# l'indice sans inspecter la pile d'appels.
+_current_tool: contextvars.ContextVar[str | None] = contextvars.ContextVar("lex360_current_tool", default=None)
 
 
 def _openlegi_fallback_hint(e: Exception, tool_name: str | None = None, doctrine: bool = False) -> str:
@@ -361,13 +367,13 @@ def _openlegi_fallback_hint(e: Exception, tool_name: str | None = None, doctrine
 def _handle_error(e: Exception, tool_name: str | None = None, doctrine: bool = False) -> str:
     """Message français (sans jeton), détails techniques bruts redactés, puis l'indice OpenLégi.
 
-    `tool_name` : nom de l'outil appelant (déduit du cadre appelant si omis) ;
+    `tool_name` : nom de l'outil appelant (par défaut, celui posé par `_tool`) ;
     `doctrine` : recherche restreinte à la doctrine (ex. rechercher(type_doc="DOCTRINE")).
     """
     if debug_enabled():
         print(full_traceback(e), file=sys.stderr, flush=True)
     if tool_name is None:
-        tool_name = sys._getframe(1).f_code.co_name
+        tool_name = _current_tool.get()
     if isinstance(e, Lex360Error):
         # Les exceptions Lex360 portent déjà un message utilisateur complet.
         head = f"❌ {redact(e, 1500)}"
@@ -677,13 +683,12 @@ _CIBLE = (
 
 
 def _guarded(fn, *args, **kw) -> str:
-    tool_name = sys._getframe(1).f_code.co_name
     try:
         return fn(*args, **kw)
     except ValueError as e:
         return f"❌ {e}"
     except Exception as e:
-        return _handle_error(e, tool_name=tool_name)
+        return _handle_error(e)
 
 
 # Appels d'outils exécutés en même temps vers Lexis (les autres attendent leur tour, sans
@@ -732,7 +737,13 @@ def _tool(*, always_notice: bool = False, network: bool = True, **kw):
         @functools.wraps(fn)
         def call(*args, **kwargs):
             update_check.start()  # no-op si déjà lancé ou désactivé ; ne bloque jamais
-            return update_check.with_notice(fn(*args, **kwargs), always=always_notice)
+            # Posé ici, côté thread de travail : vaut aussi pour l'appel direct (tests, CLI).
+            token = _current_tool.set(fn.__name__)
+            try:
+                result = fn(*args, **kwargs)
+            finally:
+                _current_tool.reset(token)
+            return update_check.with_notice(result, always=always_notice)
 
         @functools.wraps(fn)
         async def run_in_thread(**kwargs):

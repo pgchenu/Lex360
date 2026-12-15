@@ -276,16 +276,43 @@ class TestOpenlegiFallbackHint:
         out = mcp_server._handle_error(ServerError("500", status_code=500), tool_name="rechercher", doctrine=True)
         assert self.NO_DOCTRINE in out
 
-    def test_tool_name_inferred_from_caller(self):
+    def test_no_tool_context_gives_standard_hint(self):
+        # Hors outil (pas de nom posé par `_tool`), pas de déduction par la pile d'appels.
         def lire_doctrine():
             return mcp_server._handle_error(NetworkError("réseau coupé"))
-        assert self.NO_DOCTRINE in lire_doctrine()
+        out = lire_doctrine()
+        assert self.HINT in out and self.NO_DOCTRINE not in out
+
+    @pytest.mark.parametrize("tool, expected, absent", [
+        ("lire_doctrine", NO_DOCTRINE, HINT),
+        ("lire_decision", HINT, NO_DOCTRINE),
+    ])
+    def test_tool_name_from_tool_wrapper_via_call_tool(self, monkeypatch, tool, expected, absent):
+        """Le nom vient du décorateur `_tool`, posé dans le thread de travail (FastMCP call_tool)."""
+        import asyncio
+
+        from lex360 import update_check as uc
+        from tests.conftest import stub_client
+
+        monkeypatch.setenv(uc.ENV_DISABLE, "1")
+        monkeypatch.setattr(mcp_server, "_get_client", lambda: stub_client())
+
+        def boom(*a, **kw):
+            raise NetworkError("réseau coupé")
+
+        monkeypatch.setattr(mcp_server, f"_{tool}_impl", boom)
+        result = asyncio.run(mcp_server.mcp.call_tool(tool, {"doc_id": "X"}))
+        content = result[0] if isinstance(result, tuple) else result
+        out = "".join(getattr(c, "text", "") for c in content)
+        assert expected in out and absent not in out
+        assert mcp_server._current_tool.get() is None
 
     def test_hint_after_details_and_message(self):
         err = ServerError("HTTP 500", status_code=500).with_context(method="GET", path="/api/x")
         out = mcp_server._handle_error(err, tool_name="lire_texte_legal")
         assert out.index("❌") < out.index("Détails techniques") < out.index(self.HINT)
-        assert out.rstrip().endswith("»")
+        assert out.rstrip().endswith("annotations LexisNexis.")
+        assert "«" not in out and "»" not in out
 
     def test_certificate_hint_after_fix_message(self):
         out = mcp_server._handle_error(CertificateError(), tool_name="lire_texte_legal")

@@ -307,6 +307,45 @@ class TestOpenlegiFallbackHint:
         assert expected in out and absent not in out
         assert mcp_server._current_tool.get() is None
 
+    def test_order_message_details_hint_then_update_notice_once(self, monkeypatch, tmp_path):
+        """Via call_tool : ❌ message → détails → indice OpenLégi → avis de mise à jour (une fois)."""
+        import asyncio
+        import threading
+
+        from lex360 import update_check as uc
+        from tests.conftest import stub_client
+
+        monkeypatch.delenv(uc.ENV_DISABLE, raising=False)
+        monkeypatch.setattr(uc, "__version__", "0.4.0")
+        monkeypatch.setattr(uc, "CACHE_PATH", tmp_path / "update_check.json")
+        monkeypatch.setattr(uc, "fetch_latest", lambda *a, **kw: {
+            "version": "0.5.0", "url": uc.RELEASES_URL, "published_at": None})
+        monkeypatch.setattr(mcp_server, "_get_client", lambda: stub_client())
+
+        def boom(*a, **kw):
+            raise ServerError("HTTP 503", status_code=503).with_context(method="GET", path="/api/x")
+
+        monkeypatch.setattr(mcp_server, "_lire_decision_impl", boom)
+        uc._reset()
+        uc.check()
+        uc._thread = threading.Thread()  # start() : vérification déjà faite
+        try:
+            async def main():
+                outs = []
+                for _ in range(2):
+                    result = await mcp_server.mcp.call_tool("lire_decision", {"doc_id": "X"})
+                    content = result[0] if isinstance(result, tuple) else result
+                    outs.append("".join(getattr(c, "text", "") for c in content))
+                return outs
+
+            first, second = asyncio.run(main())
+        finally:
+            uc._reset()
+        notice = "nouvelle version de Lex360"
+        assert (first.index("❌") < first.index("Détails techniques") < first.index(self.HINT)
+                < first.index(notice))
+        assert self.HINT in second and notice not in second
+
     def test_hint_after_details_and_message(self):
         err = ServerError("HTTP 500", status_code=500).with_context(method="GET", path="/api/x")
         out = mcp_server._handle_error(err, tool_name="lire_texte_legal")

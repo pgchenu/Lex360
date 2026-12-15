@@ -39,6 +39,7 @@ Package Python `lex360` (Python >= 3.11, dépendances : `curl_cffi`, `pydantic`,
 | `lex360/exceptions.py` | Hiérarchie d’exceptions et utilitaires de diagnostic (voir ci-dessous) |
 | `lex360/cli.py` | CLI `lex360` (Click) |
 | `lex360/mcp_server.py` | Serveur MCP `lex360-mcp` (stdio) |
+| `lex360/update_check.py` | Avis de nouvelle version publiée sur GitHub, ajouté en fin de réponse des outils (voir [Avis de mise à jour](#avis-de-mise-à-jour)) |
 | `scripts/bump_version.py` | Met à jour la version dans `pyproject.toml` et `manifest.json` (voir [Publier une version](#publier-une-version)) |
 
 Exceptions (`lex360/exceptions.py`), toutes dérivées de `Lex360Error` :
@@ -335,6 +336,16 @@ Pour refaire une release existante : onglet *Actions* → *release* → *Run wor
 Le README et INSTALL.md renvoient vers la dernière release publiée&#8239;: rien à y modifier à chaque version.
 
 Le fichier `.mcpbignore` exclut du bundle les tests, `scripts/`, `docs/`, `screenshots/`, les environnements virtuels et tout fichier de jeton.
+
+### Avis de mise à jour
+
+`lex360/update_check.py`. Au démarrage du serveur MCP (et, à défaut, au premier appel d’outil), un thread démon lit la dernière release publiée&nbsp;: `GET https://api.github.com/repos/pgchenu/Lex360/releases/latest`, délai de 4&nbsp;s, `User-Agent: lex360/<version>`. Requête anonyme&nbsp;: ni jeton, ni identifiant, ni donnée de l’utilisateur&#8239;; GitHub ne voit que l’adresse IP et la version installée. Les brouillons et préversions sont ignorés (`releases/latest` les exclut déjà).
+
+- **Cache**&nbsp;: `~/.lex360/update_check.json` (`checked_at`, `installed_version`, `latest_version`, `url`, `published_at`). GitHub n’est rappelé qu’au-delà de 24&nbsp;h ou si la version installée a changé.
+- **Comparaison**&nbsp;: tags `vX.Y.Z` ou `X.Y.Z` comparés numériquement (`0.10.0` > `0.9.0`)&#8239;; tout autre format (préversion, `0+unknown` d’une exécution hors paquet) ne produit aucun avis.
+- **Jamais bloquant**&nbsp;: un outil lit seulement le résultat déjà connu&#8239;; tant que la vérification n’a pas abouti, pas d’avis. Toute erreur (hors ligne, 403 de quota, délai, JSON invalide, cache illisible ou non inscriptible) est ignorée, avec une trace de débogage sur stderr sous `LEX360_DEBUG=1`.
+- **Injection**&nbsp;: les outils sont déclarés par `_tool(...)` (`mcp_server.py`), qui enveloppe `@mcp.tool` et ajoute l’avis à la **fin** de la chaîne renvoyée, réussite ou erreur. L’avis (français, Markdown, après un `---`, avec le lien `releases/latest`, le chemin Paramètres → Application de bureau → Extensions et «&nbsp;Signalez-le à l’utilisateur&nbsp;») n’apparaît qu’**une fois par processus serveur**, sauf dans `guide`, qui le répète tant qu’une version plus récente est connue. Le wrapper agit sur la valeur de retour, et non sur `FastMCP.call_tool` : le texte et le `structuredContent` restent identiques, sans dépendre d’une API interne de FastMCP.
+- **Désactivation**&nbsp;: `LEX360_NO_UPDATE_CHECK=1` supprime l’appel à GitHub et l’avis. Les tests la définissent pour toute la session (`tests/conftest.py`) et pointent le cache vers un dossier temporaire.
 
 ## Contribuer
 

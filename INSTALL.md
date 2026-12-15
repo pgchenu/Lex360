@@ -99,6 +99,10 @@ Le jeton expire environ 24&nbsp;h après sa création. Quand il est absent, mal 
 
 Ne collez jamais le jeton ailleurs que dans ce réglage.
 
+## Mettre à jour l’extension
+
+Quand une nouvelle version est publiée, Lex360 l’annonce une fois par session, à la fin d’une réponse («&nbsp;Une nouvelle version de Lex360 est disponible…&nbsp;»), ainsi que dans chaque réponse de l’outil `guide`. Pour l’installer, refaites les [étapes 1 à 3](#étape-1-télécharger-le-fichier-mcpb) avec le nouveau fichier `.mcpb`&nbsp;; si le jeton est redemandé, collez-le à nouveau (étape 5). Pour ne plus recevoir cet avis, définissez la variable d’environnement `LEX360_NO_UPDATE_CHECK=1` (voir le [guide technique](docs/technique.md#avis-de-mise-à-jour)).
+
 ## Dépannage
 
 - **«&nbsp;Extensions&nbsp;» n’apparaît pas dans les paramètres**&nbsp;: il faut Claude Desktop (Windows ou macOS), pas la version web. Redémarrez Claude Desktop (menu «&nbsp;Quitter&nbsp;»). Dans une organisation Team ou Enterprise, les administrateurs peuvent désactiver les extensions&#8239;; contactez-les.

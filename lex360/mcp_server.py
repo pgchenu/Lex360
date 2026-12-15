@@ -6,6 +6,7 @@ Transport : stdio uniquement. Token via LEX_TOKEN env var.
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import sys
@@ -15,7 +16,7 @@ from typing import Annotated, Literal
 from mcp.server.fastmcp import FastMCP
 from pydantic import Field
 
-from lex360 import legis
+from lex360 import legis, update_check
 from lex360.legis import format_codes
 from lex360.client import Lex360Client
 from lex360.exceptions import (
@@ -631,7 +632,25 @@ def _guarded(fn, *args, **kw) -> str:
         return _handle_error(e)
 
 
-@mcp.tool(
+def _tool(*, always_notice: bool = False, **kw):
+    """`@mcp.tool(...)` dont la réponse reçoit en fin de texte l'avis de mise à jour éventuel.
+
+    L'avis s'ajoute ici, sur la chaîne renvoyée par l'outil (réussite comme erreur), et non
+    dans `FastMCP.call_tool` : le contenu texte et le `structuredContent` ({"result": …})
+    restent identiques, sans dépendre d'une API interne de FastMCP. `functools.wraps`
+    conserve nom, docstring et signature (schéma des paramètres inchangé).
+    """
+    def deco(fn):
+        @functools.wraps(fn)
+        def wrapper(*args, **kwargs):
+            update_check.start()  # no-op si déjà lancé ou désactivé ; ne bloque jamais
+            return update_check.with_notice(fn(*args, **kwargs), always=always_notice)
+        return mcp.tool(**kw)(wrapper)
+    return deco
+
+
+@_tool(
+    always_notice=True,
     description=(
         "Recommande les outils Lexis 360 selon le contexte juridique et liste les codes disponibles. "
         "À appeler en premier. Sans argument, retourne un panorama général des outils."
@@ -642,7 +661,7 @@ def guide(contexte_juridique: str = "") -> str:
     return _guide_impl(contexte_juridique)
 
 
-@mcp.tool(
+@_tool(
     description=(
         "Lit un article de code ou de texte (loi, ordonnance, décret, arrêté, circulaire, convention collective) "
         "en droit positif, avec les ANNOTATIONS LexisNexis (commentaire, jurisprudence citée, renvois JurisClasseur). "
@@ -676,7 +695,7 @@ def lire_texte_legal(
     return _guarded(run)
 
 
-@mcp.tool(
+@_tool(
     description=(
         "Table des matières PARESSEUSE d'un code ou d'un texte : un niveau à la fois, avec la plage d'articles de chaque "
         "section et les `id` à réutiliser. Sans `noeud` : parties et livres. Avec `noeud` (id d'une section reçu plus haut) : "
@@ -704,7 +723,7 @@ def plan_texte(
     return _guarded(run)
 
 
-@mcp.tool(
+@_tool(
     description=(
         "Décisions de justice qui CITENT un article ou un texte (le plus récent d'abord), avec filtres. "
         + _CIBLE + " "
@@ -734,7 +753,7 @@ def jurisprudence_citant(
     return _guarded(run)
 
 
-@mcp.tool(
+@_tool(
     description=(
         "Doctrine qui commente un article ou un texte : fascicules JurisClasseur (collection, n° de fascicule) ou, avec "
         "type_doc=\"revues\", articles de revue. Les résultats qui citent expressément l'article sont marqués ✓ et classés en tête. "
@@ -759,7 +778,7 @@ def doctrine_liee(
     return _guarded(run)
 
 
-@mcp.tool(
+@_tool(
     description=(
         "Liste des codes juridiques disponibles (77 libellés Lexis) avec abréviations usuelles. "
         "Le libellé exact se passe dans le paramètre `code` des outils de législation. "
@@ -771,7 +790,7 @@ def lister_codes(filtre: str = "") -> str:
     return _lister_codes_impl(filtre)
 
 
-@mcp.tool(
+@_tool(
     description=(
         "Recherche full-text dans Lexis 360. Retourne titre, type, date et doc_id. "
         "Utilisez type_doc pour filtrer : DOCTRINE, JURISPRUDENCE, REVUES, FICHES_PRATIQUES, "
@@ -796,7 +815,7 @@ def rechercher(
         return _handle_error(e)
 
 
-@mcp.tool(
+@_tool(
     description=(
         "Recherche une décision de justice par numéro : pourvoi (22-84.760), "
         "JurisData (2025-017611), RG (19/01466). "
@@ -812,7 +831,7 @@ def rechercher_decision(numero: str, strict: bool = True) -> str:
         return _handle_error(e)
 
 
-@mcp.tool(
+@_tool(
     description=(
         "Lit un fascicule de doctrine ou article de revue (EN_*, PS_*, FP_*). "
         "Sans `sections` : retourne la table des matières JSON "
@@ -835,7 +854,7 @@ def lire_doctrine(doc_id: str, sections: list[str] | None = None) -> str:
         return _handle_error(e)
 
 
-@mcp.tool(
+@_tool(
     description=(
         "Lit le texte d'une décision de justice (texte brut). "
         "Pour : arrêts de cassation (JP_*), cours d'appel (JU_*), "
@@ -851,7 +870,7 @@ def lire_decision(doc_id: str) -> str:
         return _handle_error(e)
 
 
-@mcp.tool(
+@_tool(
     description=(
         "Métadonnées enrichies d'un document : titre, type, date, auteur, "
         "juridiction, solution, thématique. "
@@ -867,7 +886,7 @@ def metadata_document(doc_id: str) -> str:
         return _handle_error(e)
 
 
-@mcp.tool(
+@_tool(
     description=(
         "Liens croisés d'une décision ou d'un document de doctrine : doctrine citant, décisions liées, "
         "textes visés dans les motifs. jurisprudence=True active le mode JP (commentaires, décisions dans le même sens). "
@@ -884,7 +903,7 @@ def liens_document(doc_id: str, jurisprudence: bool = False) -> str:
         return _handle_error(e)
 
 
-@mcp.tool(
+@_tool(
     description=(
         "Frise chronologique procédurale d'une décision : parcours de l'affaire "
         "à travers les instances (TGI → CA → Cass.), avec dates, solutions et numéros."
@@ -899,7 +918,7 @@ def frise_chronologique(doc_id: str) -> str:
         return _handle_error(e)
 
 
-@mcp.tool(
+@_tool(
     description=(
         "Table des matières d'un document de doctrine (fascicule, fiche pratique). "
         "Pour un code ou un texte législatif, utilisez plan_texte."
@@ -914,7 +933,7 @@ def table_des_matieres(doc_id: str) -> str:
         return _handle_error(e)
 
 
-@mcp.tool(
+@_tool(
     description=(
         "DÉPRÉCIÉ (supprimé dans une prochaine version) : utilisez lire_texte_legal, qui accepte `code` + `article` "
         "sans id préalable (ex. lire_texte_legal(code=\"Code civil\", article=\"1240\")). "
@@ -929,7 +948,7 @@ def lire_article_code(doc_id: str, annotations: bool = True) -> str:
     return _guarded(run)
 
 
-@mcp.tool(
+@_tool(
     description=(
         "Lit un document brut non couvert par lire_doctrine ou lire_decision (publications officielles, "
         "documents JORF, annexes). Pour un article de code, une loi, un décret : préférez lire_texte_legal."
@@ -969,6 +988,7 @@ def guide_lexis360() -> str:
 
 def main():
     """Lance le serveur MCP en mode stdio."""
+    update_check.start()  # thread démon : le résultat est prêt avant le premier appel d'outil
     mcp.run(transport="stdio")
 
 

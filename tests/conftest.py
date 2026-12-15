@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from lex360 import auth
+from lex360 import auth, update_check
 from lex360 import client as client_mod
 from lex360.auth import (
     EXPIRY_BUFFER_SECONDS,
@@ -151,6 +151,19 @@ def _no_token_file(tmp_path_factory):
     mp.setattr(TokenManager.__init__, "__defaults__", (absent,))
     mp.setattr(Lex360Client.__init__, "__defaults__", (absent,))
     yield absent
+    mp.undo()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _no_update_check(tmp_path_factory):
+    """Aucun appel à GitHub ni écriture du vrai ~/.lex360/update_check.json pendant les tests.
+
+    Les tests de `update_check` retirent la variable et remplacent `fetch_latest` eux-mêmes.
+    """
+    mp = pytest.MonkeyPatch()
+    mp.setenv(update_check.ENV_DISABLE, "1")
+    mp.setattr(update_check, "CACHE_PATH", tmp_path_factory.mktemp("update") / "update_check.json")
+    yield
     mp.undo()
 
 

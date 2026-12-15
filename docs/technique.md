@@ -45,7 +45,7 @@ Package Python `lex360` (Python >= 3.11, dépendances : `curl_cffi`, `pydantic`,
 Exceptions (`lex360/exceptions.py`), toutes dérivées de `Lex360Error` :
 
 - `AuthError` : `MissingTokenError` (aucun jeton), `MalformedTokenError` (pas un JWT), `ExpiredTokenError` (`exp` dépassé), `TokenRejectedError` (401/403 avec un corps JSON ou vide alors que le jeton n’est pas expiré) ;
-- `TransportError` : `NetworkError` (réseau, DNS, TLS, délai), dont `LexisHangError` (requête ignorée par Lexis, aucun octet reçu) ; `FingerprintBlockedError` (403 HTML : empreinte TLS non reconnue) ;
+- `TransportError` : `NetworkError` (réseau, DNS, TLS, délai), dont `LexisHangError` (toutes les tentatives expirées : requête ignorée ou figée par Lexis, ou connexion impossible) ; `FingerprintBlockedError` (403 HTML : empreinte TLS non reconnue) ;
 - `NotFoundError` (404) ;
 - `APIError` : `RateLimitError` (429), `ServerError` (5xx), dont `GraphTimeoutError` (500 « Gateway Timeout » de l’api-graph des liens).
 
@@ -230,13 +230,13 @@ L’intégration continue est définie dans `.github/workflows/tests.yml` : le j
 
 Les outils MCP renvoient le message français, suivi d’un bloc « Détails techniques » (méthode et chemin, statut HTTP, en-têtes utiles comme `x-request-id` ou `retry-after`, corps de réponse tronqué à 800 caractères, code curl pour les erreurs réseau, liste des tentatives avec leur durée et leur erreur, ou type d’exception et dernière ligne de la pile pour les erreurs inattendues). Tout passe par `redact()` : aucun jeton, cookie ni en-tête `Authorization`.
 
-Avec la variable d’environnement `LEX360_DEBUG=1`, la pile d’appels complète (redactée) et une ligne par nouvelle tentative (`[lex360] GET /api/... tentative 1/3 : Timeout (curl 28) après 1.50 s`) sont écrites sur stderr, donc dans le journal MCP de Claude Desktop. En ligne de commande, `lex360 --debug <commande>` (ou `LEX360_DEBUG=1`) affiche aussi les détails et la pile.
+Avec la variable d’environnement `LEX360_DEBUG=1`, la pile d’appels complète (redactée) et une ligne par nouvelle tentative (`[lex360] GET /api/... tentative 1/4 : aucun octet reçu (curl 28) après 6.00 s (plafond 6.00 s)`) sont écrites sur stderr, donc dans le journal MCP de Claude Desktop. En ligne de commande, `lex360 --debug <commande>` (ou `LEX360_DEBUG=1`) affiche aussi les détails et la pile.
 
 Erreurs réseau et serveur distinguées :
 
 | Classe | Cause | Réessayée ? |
 |---|---|---|
-| `LexisHangError` (`NetworkError`) | toutes les tentatives expirent sans un octet : le backend de Lexis a ignoré la requête | oui, jusqu’à épuisement |
+| `LexisHangError` (`NetworkError`) | la dernière tentative expire (curl 28) : connexion non établie, aucun octet, réponse figée en cours de route ou budget épuisé ; la nature de chaque tentative figure dans les détails | oui, jusqu’à épuisement, sans attente |
 | `CertificateError` (`NetworkError`) | curl 60 (`CertificateVerifyError`) : certificat de Lexis non vérifiable avec le bundle de certificats racines utilisé (bundle trop ancien, proxy ou antivirus qui intercepte TLS) | non |
 | `FingerprintBlockedError` (`TransportError`) | 403 dont le corps est du HTML (ou non JSON) : filtre d’empreinte TLS d’Envoy, le jeton n’est pas en cause | non |
 | `TokenRejectedError` | 401/403 JSON ou à corps vide | non |
@@ -263,27 +263,31 @@ Latences mesurées (110 requêtes, 2 en parallèle, jeton valide, session `chrom
 
 Une connexion neuve coûte environ 55 ms (TLS compris).
 
-Stratégie retenue : délai court par tentative, puis nouvelle tentative immédiate sur connexion neuve, sous un budget total par appel. Délais par classe (secondes, avant mise à l’échelle) :
+Contenu (`records`), mesures du 2026-12-15 (~140 requêtes, puis 102 lectures avec les réglages actuels) : premier octet en 0,08 à 0,52 s, réponse complète en 1,11 s au plus (220 Ko, `CC_…`). Environ 4 à 7 % des requêtes se figent après les en-têtes ou les premiers Ko (3 à 11 Ko reçus, puis plus rien) ; laissées à elles-mêmes, Lexis les coupe vers 60 s (curl 92, flux HTTP/2 réinitialisé). Le blocage ne dépend pas du document ; attendre plus longtemps n’aide jamais, une requête neuve répond en ~0,2 s (10 sur 10). Même blocage observé sur l’export DOCX.
 
-| Classe | Délai par tentative | Budget total |
-|---|---|---|
-| légère (métadonnées, utilisateur, frise, ToC JP, code) | 1,5 | 8 |
-| recherche | 2,5 | 10 |
-| ToC générée, encyclopédies | 3 | 10 |
-| liens | 8 (le 500 api-graph arrive après ~2,0 s côté serveur ; un succès « à chaud » peut prendre 3,7 à 4,4 s) | 14 (2 s + attente de 3 à 3,5 s + 8 s : 13,5 s au pire) |
-| contenu SSE (`records`) | 2 s sans octet, puis la lecture continue | 25 |
-| export PDF/DOCX | 3 s sans octet (2 tentatives au plus) | 60 |
+Stratégie retenue : plafond dur par tentative (connexion et réponse complète), puis nouvelle tentative immédiate sur connexion neuve, sous un budget total par appel. Plafonds par classe (secondes, avant mise à l’échelle ; connexion DNS + TCP + TLS : 3 s, ou le plafond de la tentative s’il est plus court) :
 
-Pour les classes en flux, le délai est un détecteur de blocage (`LOW_SPEED_TIME` de curl, via `stream=True`) : il ne coupe pas une réponse dont les octets arrivent ; seul le budget total la coupe.
+| Classe | Plafond par tentative | Tentatives | Budget total |
+|---|---|---|---|
+| légère (métadonnées, utilisateur, frise, ToC JP, code) | 1,5 | 3 | 8 |
+| recherche | 2,5 | 3 | 10 |
+| ToC générée, encyclopédies | 3 | 3 | 10 |
+| liens | 8 (le 500 api-graph arrive après ~2,0 s côté serveur ; un succès « à chaud » peut prendre 3,7 à 4,4 s) | 2 | 14 (2 s + attente de 3 à 3,5 s + 8 s : 13,5 s au pire) |
+| contenu SSE (`records`) | 6 (5,4 fois le téléchargement sain le plus lent) | 4 | 25 (4 × 6 s + reprises ≈ 24,5 s) |
+| export PDF/DOCX | 8 (0,1 à 0,6 s mesurés) | 3 | 25 |
+
+Le plafond est le `CURLOPT_TIMEOUT_MS` de curl (requête sans `stream`, `timeout=(connexion, reste)`), respecté à la milliseconde : blocage détecté en 6,00 s mesurées pour 6 s configurées, puis la reprise aboutit en 6,2 à 6,3 s au total (4 blocages sur 102 lectures, 100 % de réussite, p50 0,09 s, p95 0,35 s). Avant, le contenu et l’export passaient par `stream=True`, où curl_cffi traduit le délai en `LOW_SPEED_LIMIT=1` / `LOW_SPEED_TIME` : curl mesure la vitesse sur une fenêtre glissante d’environ 6 s qui inclut les octets déjà reçus, si bien qu’un blocage n’était détecté qu’au bout de ~10 s pour 3 s configurées (~22 s avec `LEX360_TIMEOUT_SCALE=5`), et `legis.fetch_html` rejouait encore deux fois l’appel : jusqu’à ~60 s pour un article. Un plafond dur coupe aussi un téléchargement lent mais vivant : 220 Ko en 6 s supposent moins de ~40 Ko/s ; pour une liaison aussi lente, augmenter `LEX360_TIMEOUT_SCALE`.
+
+Diagnostic : chaque tentative expirée est qualifiée d’après le message de curl, dans l’avertissement du journal (`Lexis n'a pas répondu à GET … (4 tentatives en 24,5 s) : #1 6.00 s : aucun octet reçu (curl 28) ; …`) et dans les détails techniques de l’erreur : `connexion non établie`, `aucun octet reçu`, `bloqué en cours de réception (N octets reçus)`, `budget total épuisé` (plafond réduit au reste du budget). Le message de `LexisHangError` suit : connexion impossible, réponse interrompue, ou requête ignorée.
 
 Pourquoi pas la requête « hedgée » (seconde requête parallèle après un court délai, la plus rapide gagne) : un appel perdu coûte `délai + 20 ms` dans les deux cas. Les latences saines étant 15 à 60 fois plus basses que le délai (p99 métadonnées 25 ms pour 1,5 s), le délai court ne produit pas de faux positifs. Le hedging n’apporterait un gain (hedge à ~0,4 s) qu’au prix d’un doublement des requêtes sur l’API privée d’un compte nominatif, et de threads et sessions supplémentaires. Coût d’une requête perdue : environ 1,6 s pour les appels légers, au pire 3 tentatives (≈ 4,7 s), toujours sous le budget de 8 s.
 
-Nouvelles tentatives : GET et POST de lecture (recherche, frise, export), sur curl 7/28/35/52/55/56 et HTTP 502/503/504 ou 500 « Gateway Timeout », avec un délai aléatoire de 20 à 150 ms (200 à 500 ms pour les 5xx) et une session curl neuve après un échec réseau. Jamais pour 400/401/403/404. Un 429 n’est rejoué qu’une fois, si `Retry-After` ≤ 2 s. Le 500 api-graph des liens n’est rejoué qu’une fois, après une attente de 3 à 3,5 s (mise à l’échelle) : le calcul continue côté Lexis et se met en cache, donc un nouvel essai immédiat échouerait de nouveau ; si la seconde tentative échoue aussi, `GraphTimeoutError`.
+Nouvelles tentatives : GET et POST de lecture (recherche, frise, export), sur curl 7/16/18/28/35/52/55/56/92 et HTTP 502/503/504 ou 500 « Gateway Timeout », avec un délai aléatoire de 20 à 150 ms (200 à 500 ms pour les 5xx) et une session curl neuve après un échec réseau. Jamais pour 400/401/403/404. Un 429 n’est rejoué qu’une fois, si `Retry-After` ≤ 2 s. Le 500 api-graph des liens n’est rejoué qu’une fois, après une attente de 3 à 3,5 s (mise à l’échelle) : le calcul continue côté Lexis et se met en cache, donc un nouvel essai immédiat échouerait de nouveau ; si la seconde tentative échoue aussi, `GraphTimeoutError`.
 
 Variables d’environnement :
 
-- `LEX360_TIMEOUT_SCALE` (défaut `1`, bornes 0,01 à 20) : multiplie tous les délais et budgets. À augmenter (2 ou 3) sur une connexion lente ou un VPN.
-- `LEX360_MAX_ATTEMPTS` (défaut `3`, bornes 1 à 6) : nombre maximal de tentatives par appel (l’export reste limité à 2, les liens à 2).
+- `LEX360_TIMEOUT_SCALE` (défaut `1`, bornes 0,01 à 20) : multiplie tous les plafonds et budgets. Seulement pour une liaison réellement lente (téléchargements de plus de quelques secondes) ; inutile, voire nuisible, contre les requêtes ignorées par Lexis : chaque blocage coûterait autant de fois plus cher avant la reprise.
+- `LEX360_MAX_ATTEMPTS` (bornes 1 à 6) : abaisse le nombre maximal de tentatives par appel ; sans la variable, celui de la classe (4 pour le contenu, 2 pour les liens, 3 sinon).
 
 L’empreinte imitée est épinglée dans `IMPERSONATE = "chrome152"` (`lex360/transport_curl.py`) : l’alias `chrome` de curl_cffi change de cible à chaque version. À ne modifier qu’après un test avec jeton.
 

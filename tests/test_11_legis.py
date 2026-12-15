@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from lex360 import legis
-from lex360.exceptions import GraphTimeoutError, NotFoundError
+from lex360.exceptions import APIError, GraphTimeoutError, LexisHangError, NotFoundError
 
 FX = Path(__file__).parent / "fixtures"
 ID_1240 = "LG_SLD-LEGIARTI000032041571_0WJN"
@@ -296,6 +296,28 @@ class TestContent:
     def test_fetch_html_drops_trailing_link_json(self, fc):
         html = legis.fetch_html(fc, ID_1240)
         assert html.rstrip().endswith("</html>") and "JP_X" not in html and len(html) < 20000
+
+    def test_fetch_html_does_not_retry_on_top_of_transport(self, fc, monkeypatch):
+        """Le transport rejoue déjà (4 tentatives) : fetch_html ne double pas l'attente."""
+        calls = []
+
+        def hang(path):
+            calls.append(path)
+            raise LexisHangError(4, 24.5, ["no_byte"] * 4)
+        monkeypatch.setattr(fc.transport, "get_text", hang)
+        with pytest.raises(LexisHangError):
+            legis.fetch_html(fc, ID_1240)
+        assert len(calls) == 1
+
+    @pytest.mark.parametrize("raw", ["", "id: x\nevent: DOCVIEW\ndata: <html><head></head>\n"])
+    def test_fetch_html_without_body_raises_and_is_not_cached(self, fc, monkeypatch, raw):
+        calls = []
+        monkeypatch.setattr(fc.transport, "get_text", lambda path: calls.append(path) or raw)
+        for _ in range(2):
+            with pytest.raises(APIError, match="sans son contenu") as ei:
+                legis.fetch_html(fc, ID_1240)
+        assert ID_1240 in str(ei.value) and len(calls) == 2  # jamais mis en cache
+        assert ID_1240 not in legis._html_cache
 
     def test_parse_article(self):
         p = legis.parse_article_html((FX / "article_1240.html").read_text(encoding="utf-8"))

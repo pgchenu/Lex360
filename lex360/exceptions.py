@@ -227,18 +227,31 @@ class CertificateError(NetworkError):
 
 
 class LexisHangError(NetworkError):
-    """Lexis 360 a ignoré la requête (0 octet reçu) à chaque tentative."""
+    """La dernière tentative a expiré (curl 28), après épuisement des tentatives.
 
-    def __init__(self, attempts: int, elapsed: float):
+    `kinds` : nature de chaque expiration, au sens de transport_curl.TIMEOUT_LABELS
+    (connect, no_byte, stall, budget). Le détail par tentative est dans le contexte.
+    """
+
+    def __init__(self, attempts: int, elapsed: float, kinds=()):
         self.attempts = attempts
         self.elapsed = elapsed
+        self.kinds = list(kinds)
         n = f"{attempts} tentative" + ("s" if attempts > 1 else "")
         secs = f"{elapsed:.1f}".replace(".", ",")
-        super().__init__(
-            "Lexis 360 n'a pas répondu (le serveur de Lexis a ignoré la requête, problème "
-            f"connu de leur côté, qui touche aussi leur site web) ; {n} en {secs} s. "
-            "Réessayez dans quelques secondes."
-        )
+        kset = set(self.kinds)
+        if kset and kset <= {"connect"}:
+            cause = ("Impossible d'établir la connexion avec Lexis 360 dans le délai (réseau, "
+                     f"VPN ou proxy) ; {n} en {secs} s. Vérifiez votre connexion Internet "
+                     "puis réessayez.")
+        elif "stall" in kset:
+            cause = ("Lexis 360 a commencé à envoyer la réponse puis s'est interrompu (problème "
+                     f"connu de leur côté) ; {n} en {secs} s. Réessayez dans quelques secondes.")
+        else:
+            cause = ("Lexis 360 n'a pas répondu (le serveur de Lexis a ignoré la requête, problème "
+                     f"connu de leur côté, qui touche aussi leur site web) ; {n} en {secs} s. "
+                     "Réessayez dans quelques secondes.")
+        super().__init__(cause)
 
 
 class FingerprintBlockedError(TransportError):

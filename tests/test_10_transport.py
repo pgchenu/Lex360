@@ -36,7 +36,20 @@ class Resp:
         pass
 
 
-HANG = "hang"
+HANG = "hang"  # en-têtes puis plus rien : le plafond total de curl expire, 0 octet
+CONNECT = "connect"  # connexion jamais établie : le délai de connexion expire
+
+
+class Stall:
+    """Quelques octets reçus, puis plus rien : le plafond total expire."""
+
+    def __init__(self, nbytes):
+        self.nbytes = nbytes
+
+
+def total(timeout):
+    """Plafond total appliqué par curl_cffi hors stream : connexion + reste."""
+    return sum(timeout) if isinstance(timeout, tuple) else timeout
 
 
 class Fake:
@@ -48,10 +61,20 @@ class Fake:
     def _do(self, method, url, timeout=None, **kw):
         step = self.script.pop(0) if len(self.script) > 1 else self.script[0]
         self.calls.append((method, url, timeout, time.monotonic()))
+        t = total(timeout)
         if step is HANG:  # le serveur ignore la requête : le délai curl expire
-            t = timeout[1] if isinstance(timeout, tuple) else timeout
             time.sleep(t)
-            raise Timeout("Operation timed out after %d milliseconds with 0 bytes received" % (t * 1000), 28)
+            raise Timeout("Failed to perform, curl: (28) Operation timed out after %d milliseconds "
+                          "with 0 out of 100000 bytes received." % (t * 1000), 28)
+        if step is CONNECT:
+            c = timeout[0] if isinstance(timeout, tuple) else timeout
+            time.sleep(c)
+            raise Timeout("Failed to perform, curl: (28) Connection timed out after %d milliseconds."
+                          % (c * 1000), 28)
+        if isinstance(step, Stall):
+            time.sleep(t)
+            raise Timeout("Failed to perform, curl: (28) Operation timed out after %d milliseconds "
+                          "with %d out of 100000 bytes received." % (t * 1000, step.nbytes), 28)
         if isinstance(step, BaseException):
             raise step
         return step
@@ -117,6 +140,8 @@ class TestRetry:
         assert str(e).endswith("Réessayez dans quelques secondes.")
         details = technical_details(e)
         assert "Tentatives :" in details and "#1" in details and "#3" in details and "curl 28" in details
+        assert details.count("aucun octet reçu (curl 28)") == 3
+        assert e.kinds == ["no_byte"] * 3
         assert elapsed < 8.0 * 0.1 + 0.3
 
     def test_single_attempt_wording(self, make, monkeypatch):
@@ -240,7 +265,8 @@ class TestStatusClassification:
         assert (transport_curl.POLICY_LINKS.attempt, transport_curl.POLICY_LINKS.budget) == (8.0, 14.0)
         t = make(ok("[]"))  # échelle 0,1 du fixture
         t.get(LINKS)
-        assert t.calls[0][2] == pytest.approx(0.8)  # 8 s x 0,1
+        connect, rest = t.calls[0][2]
+        assert connect == pytest.approx(0.3) and connect + rest == pytest.approx(0.8)  # 3 s, 8 s x 0,1
         assert transport_curl.POLICY_LIGHT.attempt == 1.5
 
     def test_429_large_retry_after_fails_fast(self, make):
@@ -259,20 +285,99 @@ class TestStatusClassification:
         assert len(t.calls) == 2
 
 
-class TestStreaming:
-    def test_sse_streams_and_retries_on_stall(self, make):
-        t = make(HANG, Resp(200, "data: hello"))
-        assert t.get_text("/api/document/records/DOC_1") == "data: hello"
-        assert len(t.calls) == 2
-        # délai sans octet, pas un plafond total : tuple (connexion, blocage)
-        assert isinstance(t.calls[0][2], tuple)
+RECORDS = "/api/document/records/DOC_1"
 
-    def test_binary_returns_bytes_and_max_two_attempts(self, make):
+
+class TestDocumentDeadlines:
+    """Contenu (records) : plafond dur par tentative, reprise immédiate, 4 tentatives."""
+
+    def test_policy_values(self):
+        p = transport_curl.POLICY_DOCUMENT
+        assert (p.attempt, p.budget, p.connect, p.max_attempts) == (6.0, 25.0, 3.0, 4)
+        assert not hasattr(p, "stream")  # plus de détecteur LOW_SPEED_TIME (mode stream)
+
+    def test_hard_deadline_then_immediate_retry_on_fresh_session(self, make):
+        t = make(HANG, Resp(200, "data: hello"))
+        t0 = time.monotonic()
+        assert t.get_text(RECORDS) == "data: hello"
+        elapsed = time.monotonic() - t0
+        assert len(t.calls) == 2 and len(t.sessions) == 2  # connexion neuve pour la reprise
+        connect, rest = t.calls[0][2]
+        assert connect == pytest.approx(0.3) and connect + rest == pytest.approx(0.6)  # 3 s, 6 s x 0,1
+        gap = t.calls[1][3] - t.calls[0][3]
+        assert 0.6 <= gap < 0.6 + 0.15 + 0.15  # plafond, puis ≤ 150 ms (pas d'attente croissante)
+        assert elapsed < 1.2
+
+    def test_four_attempts_then_error_with_per_attempt_details(self, make, caplog):
+        t = make(HANG)
+        with caplog.at_level("WARNING", logger="lex360.transport_curl"):
+            with pytest.raises(LexisHangError) as ei:
+                t.get_text(RECORDS)
+        e = ei.value
+        assert e.attempts == 4 and len(t.calls) == 4 and len(t.sessions) == 5
+        assert "4 tentatives en " in str(e) and "a ignoré la requête" in str(e)
+        details = technical_details(e)
+        for i in range(1, 5):
+            assert f"#{i} 0." in details
+        # 4 x 0,6 s + reprises dépassent le budget réduit (2,5 s) : la 4e peut être écourtée
+        assert details.count("aucun octet reçu") == 4
+        warn = " ".join(r.getMessage() for r in caplog.records)
+        assert "GET /api/document/records/DOC_1 (4 tentatives en " in warn
+        assert "#1" in warn and "#4" in warn and "aucun octet reçu" in warn
+
+    def test_mid_stream_stall_retried_with_same_deadline(self, make):
+        # Le blocage réel livre ~3 Ko puis se fige : pas de plafond allongé ensuite.
+        t = make(Stall(3274), Resp(200, "data: ok"))
+        assert t.get_text(RECORDS) == "data: ok"
+        assert total(t.calls[1][2]) == pytest.approx(0.6)
+
+    def test_stall_message_does_not_claim_zero_bytes(self, make, monkeypatch):
+        monkeypatch.setenv("LEX360_MAX_ATTEMPTS", "2")
+        t = make(Stall(5000))
+        with pytest.raises(LexisHangError) as ei:
+            t.get_text(RECORDS)
+        e = ei.value
+        assert e.kinds == ["stall", "stall"]
+        assert "a commencé à envoyer la réponse puis s'est interrompu" in str(e)
+        assert "ignoré" not in str(e) and "0 octet" not in str(e)
+        assert "bloqué en cours de réception (5000 octets reçus) (curl 28)" in technical_details(e)
+
+    def test_budget_exceeded_is_named(self, make, monkeypatch):
+        # budget 10 s x 0,1 = 1 s : 0,6 s (bloqué), puis il reste < 0,6 s : plafond réduit
+        monkeypatch.setattr(transport_curl, "POLICY_DOCUMENT",
+                            transport_curl.Policy("document", 6.0, 10.0, max_attempts=4))
+        t = make(Stall(10))
+        t0 = time.monotonic()
+        with pytest.raises(LexisHangError) as ei:
+            t.get_text(RECORDS)
+        assert time.monotonic() - t0 < 1.0 + 0.3
+        assert ei.value.kinds == ["stall", "budget"]
+        assert "budget total épuisé (10 octets reçus)" in technical_details(ei.value)
+
+    def test_connect_timeout_is_named(self, make, monkeypatch):
+        monkeypatch.setenv("LEX360_MAX_ATTEMPTS", "2")
+        t = make(CONNECT)
+        with pytest.raises(LexisHangError) as ei:
+            t.get_text(RECORDS)
+        e = ei.value
+        assert e.kinds == ["connect", "connect"]
+        assert str(e).startswith("Impossible d'établir la connexion avec Lexis 360")
+        assert "#1 0.3" in technical_details(e) and "connexion non établie (curl 28)" in technical_details(e)
+
+    def test_http2_stream_reset_is_retried(self, make):
+        class Reset(OSError):
+            code = 92
+        t = make(Reset("HTTP/2 stream 1 was not closed cleanly: INTERNAL_ERROR"), Resp(200, "data: x"))
+        assert t.get_text(RECORDS) == "data: x"
+        assert len(t.calls) == 2
+
+    def test_binary_returns_bytes_and_three_attempts(self, make):
         t = make(Resp(200, "", content=b"%PDF-1.7 bytes"))
         assert t.post_binary("/api/document/records/DOC_1/pdf", {"filename": "a.pdf"}) == b"%PDF-1.7 bytes"
         t = make(HANG)
-        with pytest.raises(LexisHangError, match="2 tentatives"):
+        with pytest.raises(LexisHangError, match="3 tentatives"):
             t.post_binary("/api/document/records/DOC_1/pdf", {})
+        assert total(t.calls[0][2]) == pytest.approx(0.8)  # 8 s x 0,1
 
 
 class TestPolicies:

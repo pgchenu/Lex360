@@ -23,7 +23,7 @@ from typing import Any
 
 from bs4 import BeautifulSoup
 
-from lex360.exceptions import GRAPH_UNCOMPUTABLE_THRESHOLD, Lex360Error, NotFoundError
+from lex360.exceptions import GRAPH_UNCOMPUTABLE_THRESHOLD, APIError, Lex360Error, NotFoundError
 from lex360.models import LegisTarget, LegisVersion
 
 try:  # nouvelles classes du transport (peuvent arriver après ce module)
@@ -633,23 +633,18 @@ def fetch_html(client, docid: str) -> str:
     """HTML d'un document (SSE `records`), sans l'énorme JSON de liens en queue (~90 % du poids)."""
     if docid in _html_cache:
         return _html_cache[docid]
-    html = ""
-    last: Exception | None = None
-    for _ in range(2):  # 1 retry : le corps est parfois vide
-        try:
-            raw = client.transport.get_text(f"/api/document/records/{docid}")
-        except Lex360Error as e:
-            last = e
-            if isinstance(e, NotFoundError):
-                raise
-            continue
-        data = "".join(l[6:] for l in raw.split("\n") if l.startswith("data: "))
-        end = data.find("</html>")
-        html = data[: end + 7] if end >= 0 else data
-        if "<body" in html:
-            break
-    if not html and last:
-        raise last
+    # Pas de boucle ici : le transport rejoue déjà les requêtes ignorées par Lexis
+    # (4 tentatives sous un budget de 25 s) ; rejouer encore doublait l'attente.
+    raw = client.transport.get_text(f"/api/document/records/{docid}")
+    data = "".join(l[6:] for l in raw.split("\n") if l.startswith("data: "))
+    end = data.find("</html>")
+    html = data[: end + 7] if end >= 0 else data
+    if "<body" not in html:
+        raise APIError(
+            f"Lexis 360 a renvoyé le document « {docid} » sans son contenu (réponse "
+            "incomplète). Réessayez dans quelques secondes.",
+            status_code=200, body=raw[:300],
+        ).with_context(method="GET", path=f"/api/document/records/{docid}")
     if len(_html_cache) > 12:
         _html_cache.pop(next(iter(_html_cache)))
     _html_cache[docid] = html

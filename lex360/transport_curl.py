@@ -45,8 +45,9 @@ logger = logging.getLogger(__name__)
 IMPERSONATE = "chrome152"
 
 # Erreurs curl qui justifient une nouvelle tentative : 28 délai, 7 connexion refusée,
-# 35 TLS, 52 réponse vide, 55 envoi, 56 réception.
-RETRYABLE_CURL_CODES = frozenset({7, 28, 35, 52, 55, 56})
+# 16 HTTP/2, 18 transfert incomplet, 35 TLS, 52 réponse vide, 55 envoi, 56 réception,
+# 92 flux HTTP/2 réinitialisé (ce que fait Lexis ~60 s après une requête ignorée).
+RETRYABLE_CURL_CODES = frozenset({7, 16, 18, 28, 35, 52, 55, 56, 92})
 RETRYABLE_STATUS = frozenset({502, 503, 504})
 MAX_RETRY_AFTER = 2.0  # secondes : au-delà, on n'attend pas un 429
 MIN_USEFUL_ATTEMPT = 0.4  # secondes de budget restant en dessous desquelles on abandonne
@@ -80,20 +81,26 @@ def _is_cert_error(e: BaseException) -> bool:
 class Policy:
     """Délais d'une classe d'endpoints (secondes, avant LEX360_TIMEOUT_SCALE).
 
-    attempt : délai d'une tentative. Pour les classes `stream`, c'est le délai sans
-    aucun octet (connexion + premier octet, via le détecteur de blocage de curl) ;
-    ensuite la réponse peut durer jusqu'à `budget`.
+    attempt : plafond total d'une tentative (connexion + réponse complète), appliqué
+    par curl (CURLOPT_TIMEOUT_MS, exact à la milliseconde près). connect : plafond de
+    la seule connexion (DNS + TCP + TLS). budget : plafond de l'appel, nouvelles
+    tentatives comprises.
+
+    Pas de détecteur « sans octet » (LOW_SPEED_TIME de curl, mode stream de
+    curl_cffi) : curl calcule la vitesse sur une fenêtre glissante d'environ 6 s qui
+    inclut les en-têtes, si bien qu'un blocage juste après les en-têtes n'était
+    détecté qu'au bout de ~10 s pour 3 s configurées.
     """
     name: str
     attempt: float
     budget: float
-    stream: bool = False
-    connect: float = 1.0
+    connect: float = 3.0
     max_attempts: int = 3
 
 
 # Calibrées sur des mesures du 2026-12-06 (p99 ≈ 25 ms métadonnées, 0,26 s recherche,
-# 0,19 s ToC, 0,5 s records SSE, 0,76 s liens d'un article très cité). Voir docs/technique.md.
+# 0,19 s ToC, 0,76 s liens d'un article très cité) et du 2026-12-15 (records : premier
+# octet 0,08-0,52 s, réponse complète ≤ 1,11 s pour 220 Ko). Voir docs/technique.md.
 POLICY_LIGHT = Policy("light", 1.5, 8.0)
 POLICY_SEARCH = Policy("search", 2.5, 10.0)
 POLICY_TOC = Policy("toc", 3.0, 10.0)
@@ -102,8 +109,15 @@ POLICY_TOC = Policy("toc", 3.0, 10.0)
 # Budget : 2 + 3,5 + 8 = 13,5 s -> 14 s au pire (voir docs/technique.md).
 POLICY_LINKS = Policy("links", 8.0, 14.0)
 GRAPH_RETRY_WAIT = (3.0, 3.5)  # secondes (avant LEX360_TIMEOUT_SCALE) entre les deux tentatives
-POLICY_DOCUMENT = Policy("document", 2.0, 25.0, stream=True)
-POLICY_EXPORT = Policy("export", 3.0, 60.0, stream=True, connect=2.0, max_attempts=2)
+# Contenu (SSE records) : quelques % des requêtes se figent après les en-têtes ou les
+# premiers Ko (Lexis coupe le flux à ~60 s) ; attendre ne sert à rien, une requête neuve
+# répond en ~0,2 s. 6 s par tentative = 5,4 fois le téléchargement sain le plus lent
+# (220 Ko en 1,11 s) ; 4 tentatives et 3 reprises ≈ 24,5 s, sous le budget de 25 s.
+# Pas d'allongement du plafond quand des octets sont arrivés : le blocage réel livre
+# justement ~3 Ko avant de se figer. Pour une liaison très lente : LEX360_TIMEOUT_SCALE.
+POLICY_DOCUMENT = Policy("document", 6.0, 25.0, max_attempts=4)
+# Export PDF/DOCX : 0,1-0,6 s mesurés, même blocage observé ; marge plus large (fichiers).
+POLICY_EXPORT = Policy("export", 8.0, 25.0)
 
 
 def policy_for(method: str, path: str) -> Policy:
@@ -132,8 +146,9 @@ def timeout_scale() -> float:
 
 
 def max_attempts() -> int:
-    """LEX360_MAX_ATTEMPTS : nombre maximal de tentatives par appel (défaut 3, 1 à 6)."""
-    return int(_env_float("LEX360_MAX_ATTEMPTS", 3, 1, 6))
+    """LEX360_MAX_ATTEMPTS : plafond des tentatives par appel (1 à 6 ; sans la variable,
+    celui de la classe : 4 pour le contenu, 2 pour les liens, 3 sinon)."""
+    return int(_env_float("LEX360_MAX_ATTEMPTS", 6, 1, 6))
 
 
 def _sleep(seconds: float) -> None:  # isolé pour les tests
@@ -157,6 +172,44 @@ def _curl_code(e: BaseException) -> int | None:
 
 def _is_timeout(e: BaseException) -> bool:
     return _curl_code(e) == 28 or "Timeout" in type(e).__name__
+
+
+_BYTES_RE = re.compile(r"with (\d+)(?: out of -?\d+)? bytes received")
+_CONNECT_RE = re.compile(r"(?i)connection timed out|resolving timed out|failed to connect")
+
+# Issue d'une tentative expirée (curl 28), pour le journal et le message final.
+TIMEOUT_LABELS = {
+    "connect": "connexion non établie",
+    "no_byte": "aucun octet reçu",
+    "stall": "bloqué en cours de réception",
+    "budget": "budget total épuisé",
+}
+
+
+def _timeout_kind(e: BaseException, clipped: bool) -> tuple[str, int | None]:
+    """(nature, octets reçus) d'une expiration, d'après le message de curl.
+
+    connect : connexion (DNS, TCP, TLS) non établie dans le délai ; no_byte : aucun
+    octet de corps ; stall : des octets reçus, puis plus rien ; budget : délai de la
+    tentative réduit au reste du budget de l'appel.
+    """
+    msg = str(e)
+    m = _BYTES_RE.search(msg)
+    nbytes = int(m.group(1)) if m else None
+    if _CONNECT_RE.search(msg):
+        return "connect", None
+    if clipped:
+        return "budget", nbytes
+    return ("stall" if nbytes else "no_byte"), nbytes
+
+
+def _timeout_label(kind: str, nbytes: int | None) -> str:
+    label = TIMEOUT_LABELS[kind]
+    if kind in ("stall", "budget") and nbytes:
+        label += f" ({nbytes} octets reçus)"
+    elif kind == "budget" and nbytes == 0:
+        label += " (aucun octet reçu)"
+    return label
 
 
 def _is_html(body: str) -> bool:
@@ -272,20 +325,14 @@ def handle_json_response(result: dict, url: str) -> dict[str, Any] | list:
         ) from e
 
 
-
-class _Timeout(Exception):
-    """Plafond total dépassé pendant la lecture d'une réponse en flux."""
-    code = 28
-
-
 class CurlCffiTransport:
     """
     Transport HTTP utilisant curl_cffi pour imiter le fingerprint TLS de Chrome.
 
     Contourne le TLS fingerprinting Envoy de Lexis 360 en imitant le fingerprint
-    JA3/JA4 de Chrome. Chaque appel a un délai court par tentative, des nouvelles
-    tentatives sur connexion neuve (le backend Lexis ignore parfois une requête :
-    0 octet, puis rien) et un budget total (voir `Policy`). Choix documenté dans
+    JA3/JA4 de Chrome. Chaque appel a un plafond court par tentative, des nouvelles
+    tentatives immédiates sur connexion neuve (le backend Lexis ignore parfois une
+    requête : en-têtes, puis plus rien) et un budget total (voir `Policy`). Choix documenté dans
     docs/technique.md (« Fiabilité réseau »).
     """
 
@@ -332,33 +379,18 @@ class CurlCffiTransport:
     # ── exécution d'un appel avec délais, nouvelles tentatives, budget ──
 
     def _once(self, session, method: str, url: str, pol: Policy, timeout: float,
-              deadline: float, kwargs: dict) -> dict:
-        """Une tentative : retourne {"status", "body", "content", "headers"}."""
-        if pol.stream:
-            resp = getattr(session, method)(
-                url, stream=True,
-                timeout=(min(pol.connect * timeout_scale(), timeout), timeout), **kwargs)
-            try:
-                if hasattr(resp, "iter_content"):
-                    chunks = []
-                    for chunk in resp.iter_content():
-                        chunks.append(chunk)
-                        if time.monotonic() > deadline:
-                            raise _Timeout("plafond total dépassé pendant le téléchargement")
-                    content = b"".join(chunks)
-                else:
-                    content = resp.content
-            finally:
-                if hasattr(resp, "close"):
-                    try:
-                        resp.close()
-                    except Exception:
-                        pass
-            body = content.decode("utf-8", errors="replace")
-        else:
-            resp = getattr(session, method)(url, timeout=timeout, **kwargs)
-            body = resp.text
-            content = getattr(resp, "content", None)
+              kwargs: dict) -> dict:
+        """Une tentative : retourne {"status", "body", "content", "headers"}.
+
+        Sans `stream` : curl_cffi traduit le tuple (connexion, reste) en
+        CURLOPT_CONNECTTIMEOUT_MS = connexion et CURLOPT_TIMEOUT_MS = somme, soit un
+        plafond total `timeout` appliqué par curl lui-même.
+        """
+        connect = min(pol.connect * timeout_scale(), timeout)
+        resp = getattr(session, method)(url, timeout=(connect, timeout - connect), **kwargs)
+        content = getattr(resp, "content", None)
+        # L'API répond en UTF-8 ; le flux SSE ne déclare pas toujours de charset.
+        body = content.decode("utf-8", errors="replace") if isinstance(content, bytes) else resp.text
         return {"status": resp.status_code, "body": body, "content": content,
                 "method": method.upper(), "headers": getattr(resp, "headers", None)}
 
@@ -374,33 +406,41 @@ class CurlCffiTransport:
             limit = min(limit, 2)  # 500 déterministe : une seule nouvelle tentative
         t_start = time.monotonic()
         log: list[str] = []
+        kinds: list[str] = []  # nature de chaque expiration (TIMEOUT_LABELS)
         last_exc: BaseException | None = None
         last_result: dict | None = None
+        attempt = pol.attempt * scale
         n = 0
         while n < limit:
             remaining = budget - (time.monotonic() - t_start)
             if n and remaining < MIN_USEFUL_ATTEMPT * scale:
                 break
             n += 1
-            timeout = max(0.05, min(pol.attempt * scale, remaining))
+            timeout = max(0.05, min(attempt, remaining))
             session = self._session
             t0 = time.monotonic()
             last_exc = last_result = None
             wait = 0.0
             try:
-                result = self._once(session, method, url, pol, timeout,
-                                    t_start + budget, kwargs)
+                result = self._once(session, method, url, pol, timeout, kwargs)
             except Lex360Error:
                 raise
             except Exception as e:  # curl_cffi (OSError/CurlError), TLS, timeout, DNS...
                 last_exc = e
                 code = _curl_code(e)
-                log.append(f"#{n} {time.monotonic() - t0:.2f} s : "
-                           f"curl {code if code is not None else '?'} {type(e).__name__}")
+                dt = time.monotonic() - t0
+                if _is_timeout(e):
+                    kind, nbytes = _timeout_kind(e, clipped=timeout < attempt - 1e-6)
+                    kinds.append(kind)
+                    outcome = f"{_timeout_label(kind, nbytes)} (curl 28)"
+                else:
+                    outcome = f"curl {code if code is not None else '?'} {type(e).__name__}"
+                log.append(f"#{n} {dt:.2f} s : {outcome}")
                 _debug(f"{method.upper()} {safe_path(url)} tentative {n}/{limit} : "
-                       f"{type(e).__name__} (curl {code}) après {time.monotonic() - t0:.2f} s")
+                       f"{outcome} après {dt:.2f} s (plafond {timeout:.2f} s)")
                 if not (_is_timeout(e) or code in RETRYABLE_CURL_CODES):
                     break
+                # Attendre n'aide pas : nouvelle connexion TCP/TLS, à peine décalée.
                 self._fresh_session(session)
                 wait = random.uniform(0.02, 0.15)
             else:
@@ -429,23 +469,26 @@ class CurlCffiTransport:
             if n < limit and remaining > MIN_USEFUL_ATTEMPT * scale:
                 _debug(f"nouvelle tentative dans {min(wait, remaining / 2):.2f} s")
                 _sleep(min(wait, remaining / 2))
-        self._raise_final(method, url, log, last_exc, last_result, time.monotonic() - t_start)
+        self._raise_final(method, url, log, last_exc, last_result, time.monotonic() - t_start,
+                          kinds)
 
-    def _raise_final(self, method, url, log, exc, result, elapsed):
+    def _raise_final(self, method, url, log, exc, result, elapsed, kinds=()):
         ctx = dict(method=method.upper(), path=safe_path(url), attempts=log)
         if exc is not None:
             code = _curl_code(exc)
             detail = re.sub(r"\s*See https?://\S+( first for more details\.?)?", "", str(exc))
             ctx.update(curl_code=code, network_error=f"{type(exc).__name__}: {detail}")
             if _is_timeout(exc):
-                logger.warning("Lexis a ignoré %s %s (%d tentatives).", method.upper(), safe_path(url), len(log))
-                raise LexisHangError(len(log), elapsed).with_context(**ctx) from exc
+                logger.warning("Lexis n'a pas répondu à %s %s (%d tentatives en %.1f s) : %s",
+                               method.upper(), safe_path(url), len(log), elapsed, " ; ".join(log))
+                raise LexisHangError(len(log), elapsed, kinds).with_context(**ctx) from exc
             if _is_cert_error(exc):
                 logger.warning("Certificat TLS non vérifié sur %s %s (certificats=%s).",
                                method.upper(), safe_path(url), self._ca_bundle)
                 raise CertificateError(self._ca_bundle).with_context(**ctx) from exc
             reason = f"{type(exc).__name__} : {redact(detail, 150)}"
-            logger.warning("Erreur réseau sur %s %s : %s", method.upper(), url, reason)
+            logger.warning("Erreur réseau sur %s %s : %s (tentatives : %s)", method.upper(), url,
+                           reason, " ; ".join(log))
             raise NetworkError(
                 "Impossible de joindre Lexis 360 (réseau, VPN/proxy, certificat TLS "
                 f"ou délai dépassé) : {reason}. Vérifiez votre connexion Internet "

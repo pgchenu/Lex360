@@ -1,6 +1,6 @@
 # Guide technique lex360
 
-Documentation destinée aux développeurs. Pour l’installation « grand public » dans Claude Desktop, voir le [README](../README.md) et [INSTALL.md](../INSTALL.md). Pour la référence des endpoints de l’API Lexis 360, voir [api-lexis360.md](api-lexis360.md). Pour les outils de législation « tels que construits », voir [legislation.md](legislation.md).
+Documentation destinée aux développeurs. Pour l’installation « grand public » dans Claude Desktop, voir le [README](../README.md) et [INSTALL.md](../INSTALL.md)&#8239;; dans Claude Code, Mistral Vibe ou un autre client MCP, voir [agents-cli.md](agents-cli.md). Pour la référence des endpoints de l’API Lexis 360, voir [api-lexis360.md](api-lexis360.md). Pour les outils de législation « tels que construits », voir [legislation.md](legislation.md).
 
 > Projet non officiel, non affilié à LexisNexis. L’API utilisée est privée et peut changer sans préavis (voir l’[avertissement](../README.md#avertissement)).
 
@@ -125,33 +125,28 @@ Champs communs de ciblage (tous optionnels, aucun obligatoire individuellement) 
 
 ## Utilisation avec Claude Code et autres clients MCP
 
-Le bundle `.mcpb` lance le serveur avec `uv run --directory ${__dirname} lex360-mcp` en passant `LEX_TOKEN` (voir `manifest.json`). Dans Claude Desktop, c’est le runtime `uv` fourni par l’application elle-même qui lance le serveur : les utilisateurs n’ont rien à installer (vérifié avec uv 0.9.7). `uv` n’est à installer que pour le développement et pour les autres clients. Pour un autre client, clonez le dépôt et définissez `LEX_TOKEN` dans l’environnement. La configuration ci-dessous ne contient pas le jeton.
+Le bundle `.mcpb` lance le serveur avec `uv run --directory ${__dirname} lex360-mcp` en passant `LEX_TOKEN` (voir `manifest.json`). Dans Claude Desktop, c’est le runtime `uv` fourni par l’application elle-même qui lance le serveur : les utilisateurs n’ont rien à installer (vérifié avec uv 0.9.7). `uv` n’est à installer que pour le développement et pour les autres clients.
 
-**Claude Code** :
+Pour les autres clients, le guide utilisateur est [agents-cli.md](agents-cli.md) (Claude Code, Mistral Vibe, autres clients, mises à jour, renouvellement du jeton, et une section «&nbsp;Instructions pour les agents&nbsp;» qu’un agent peut suivre pour s’installer Lex360 lui-même). Lex360 y est installé sans clone par `uv tool install git+https://github.com/pgchenu/Lex360` (mise à jour : `uv tool upgrade lex360`), le client lance `lex360-mcp`, avec le jeton dans `LEX_TOKEN`.
 
-```bash
-export LEX_TOKEN="eyJ..."
-claude mcp add --transport stdio lex360 \
-  -- uv run --directory /chemin/vers/lex360 lex360-mcp
-```
+Pourquoi `uv tool install` plutôt que `uvx --from git+…` (mesures du 15 décembre 2026, macOS arm64, uv 0.13.15, cache vide puis chaud, temps jusqu’à la réponse à `initialize`) :
 
-`uv` hérite de l’environnement du shell parent : `LEX_TOKEN` doit être exporté (ou passé en préfixe : `LEX_TOKEN=eyJ... claude`).
+| Lancement | 1er lancement | Lancements suivants | Hors ligne | Nouveau commit sur `main` |
+|-----------|---------------|---------------------|------------|---------------------------|
+| `uvx --from git+…/Lex360` | ≈ 4,6 s | ≈ 0,9 s (`git fetch` à chaque lancement) | échec | installé automatiquement au lancement suivant (≈ 2 s, reconstruction) |
+| `uvx --from git+…/Lex360@v0.4.0` | ≈ 3,9 s | ≈ 1,3 s (`git fetch` à chaque lancement : un tag est mutable) | échec | ignoré |
+| `uvx --from git+…/Lex360@<sha complet>` | ≈ 3,3 s | ≈ 0,4 s, sans réseau | OK | ignoré |
+| `uv tool install git+…/Lex360` puis `lex360-mcp` | installation ≈ 3 s | ≈ 0,3 s, sans réseau | OK | pris par `uv tool upgrade lex360` (≈ 0,6 s s’il n’y a rien de neuf) |
 
-**Cursor, Cline, Windsurf et autres clients MCP**, dans `mcpServers` :
+`uvx --refresh` coûte ≈ 0,9 s sans reconstruction si rien n’a changé. `uv tool upgrade` suit la branche de l’URL d’installation et prend un nouveau commit même à version inchangée ; une installation figée sur un tag ne bouge pas (« Nothing to upgrade ») et se met à jour par `uv tool install --force git+…@vX.Y.Z`. L’avis de mise à jour ([ci-dessous](#avis-de-mise-à-jour)) compare la version installée à la dernière release et décrit pour l’instant la procédure `.mcpb` de Claude Desktop ; le guide CLI demande d’ignorer cette partie.
 
-```json
-{
-  "mcpServers": {
-    "lex360": {
-      "command": "uv",
-      "args": ["run", "--directory", "/chemin/vers/lex360", "lex360-mcp"],
-      "env": { "LEX_TOKEN": "${LEX_TOKEN}" }
-    }
-  }
-}
-```
+Points vérifiés en décembre 2026 :
 
-`${LEX_TOKEN}` est résolu depuis l’environnement du processus client. Si le client ne gère pas cette interpolation, supprimez le bloc `env` : la plupart transmettent l’environnement parent.
+- **Claude Code** (2.1.347) : les serveurs stdio héritent de l’environnement de `claude`, et `-e 'LEX_TOKEN=${LEX_TOKEN}'` est stocké tel quel dans `~/.claude.json` puis résolu à chaque lancement. Une variable absente laisse `${LEX_TOKEN}` brut, que `TokenManager` traite comme un gabarit non substitué (`is_placeholder`).
+- **Mistral Vibe** (3.2.3) : le serveur ne reçoit que `PATH`, `HOME`, `USER`, `SHELL`, `LOGNAME` et la table `env` de `[[mcp_servers]]`, sans substitution de `${…}`. Le jeton doit y figurer en clair (configuration utilisateur `~/.vibe/config.toml`), ou passer par `~/.lex360/token.json` (`lex360 login`).
+- Le serveur reçoit `LEX_TOKEN` au démarrage : un nouveau jeton suppose de relancer le client (le fichier `token.json`, lui, est relu à chaque appel).
+
+Pour travailler sur le code, pointez le client vers un clone : commande `uv`, arguments `run --directory /chemin/vers/lex360 lex360-mcp`, même variable `LEX_TOKEN`.
 
 ## Client Python
 

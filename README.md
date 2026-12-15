@@ -8,11 +8,13 @@
 [![Licence MIT](https://img.shields.io/github/license/pgchenu/Lex360)](LICENSE)
 [![Dernière version](https://img.shields.io/github/v/release/pgchenu/Lex360)](https://github.com/pgchenu/Lex360/releases/latest)
 
-> **English summary.** Lex360 is an unofficial extension for Claude Desktop (Windows and macOS) that lets Claude search and read French legal content (JurisClasseur doctrine, case law, annotated codes) from a **Lexis 360 Intelligence** subscription you already hold. You need your own subscription; the content and the documentation are in French. Technically it is an MCP server (the standard Claude uses to talk to external tools) shipped as an `.mcpb` bundle (a one-file package that Claude Desktop installs); developers also get a Python client and CLI. Lex360 is not affiliated with or endorsed by LexisNexis and relies on a private API that may break at any time.
+> **English summary.** Lex360 is an unofficial extension for Claude Desktop (Windows and macOS) that lets Claude search and read French legal content (JurisClasseur doctrine, case law, annotated codes) from a **Lexis 360 Intelligence** subscription you already hold. You need your own subscription; the content and the documentation are in French. Technically it is an MCP server (the standard Claude uses to talk to external tools) shipped as an `.mcpb` bundle (a one-file package that Claude Desktop installs). It also works in any other MCP client, first of all CLI coding agents such as Claude Code and Mistral Vibe, with the token passed in the `LEX_TOKEN` environment variable: see [docs/agents-cli.md](docs/agents-cli.md). Developers also get a Python client and CLI. Lex360 is not affiliated with or endorsed by LexisNexis and relies on a private API that may break at any time.
 
 **Lex360** branche votre abonnement [Lexis 360 Intelligence](https://www.lexis360intelligence.fr/) sur Claude Desktop. Claude peut alors chercher et lire, pendant la conversation, les fascicules JurisClasseur, les revues, la jurisprudence et les codes annotés, puis s’appuyer dessus pour répondre, avec les références des documents consultés.
 
 Lex360 est une **extension Claude Desktop**, à ne pas confondre avec les « plug-ins », un autre système de Claude.
+
+> **Pas seulement Claude Desktop.** Lex360 est un serveur MCP standard&nbsp;: il fonctionne aussi dans les **agents en ligne de commande** comme **Claude Code** et **Mistral Vibe**, et dans les autres clients MCP (Cursor, VS Code, Codex CLI, Gemini CLI…). Le jeton se transmet alors par la variable d’environnement `LEX_TOKEN`. Voir [Autres clients que Claude Desktop](#autres-clients-que-claude-desktop).
 
 ![Claude consulte le JurisClasseur Administratif via Lexis 360](screenshots/screenshot9.png)
 
@@ -30,9 +32,9 @@ Exemples de questions&nbsp;:
 ## Prérequis
 
 - Un **abonnement actif à Lexis 360 Intelligence** (accès personnel ou via votre cabinet, votre université, etc.).
-- [Claude Desktop](https://claude.ai/download) (Windows ou macOS).
+- [Claude Desktop](https://claude.ai/download) (Windows ou macOS)&#8239;; ou un autre client MCP, voir [Autres clients que Claude Desktop](#autres-clients-que-claude-desktop).
 
-Rien d’autre à installer&nbsp;: Claude Desktop embarque tout ce qu’il faut pour lancer l’extension.
+Avec Claude Desktop, rien d’autre à installer&nbsp;: l’application embarque tout ce qu’il faut pour lancer l’extension.
 
 ## Installation
 
@@ -52,6 +54,29 @@ Dans la conversation, vérifiez que Lex360 est coché parmi les outils, puis pos
 
 Le jeton expire environ 24&nbsp;h après sa création&#8239;; l’extension vous dit quand il est expiré. Il faut alors en copier un nouveau&nbsp;: connectez-vous à Lexis&nbsp;360, cliquez sur le favori «&nbsp;Lex360 token&nbsp;», puis, dans **Paramètres → Application de bureau → Extensions**, ouvrez les réglages de Lex360 (**«&nbsp;Configurer&nbsp;»**), collez le nouveau jeton et enregistrez. Les étapes détaillées sont dans [INSTALL.md](INSTALL.md#renouveler-le-jeton).
 
+## Autres clients que Claude Desktop
+
+Lex360 fonctionne dans tout client MCP, et d’abord dans les agents en ligne de commande comme [Claude Code](https://code.claude.com/docs) et [Mistral Vibe](https://docs.mistral.ai/vibe/). Pas de fichier `.mcpb` dans ce cas&nbsp;: Lex360 s’installe une fois avec [`uv`](https://docs.astral.sh/uv/getting-started/installation/), et vous transmettez le jeton au client par la **variable d’environnement `LEX_TOKEN`**. Le jeton se récupère avec le même favori «&nbsp;Lex360 token&nbsp;» (étape 3 ci-dessus).
+
+**Le plus simple&nbsp;: demandez à votre agent de l’installer.** Copiez-lui cette demande&nbsp;:
+
+> Installe le serveur MCP Lex360 depuis https://github.com/pgchenu/Lex360 en suivant la section « Instructions pour les agents » de docs/agents-cli.md.
+
+L’agent installe et configure Lex360, puis vous dit comment fournir le jeton. **Ne collez jamais le jeton dans la conversation avec l’agent**&nbsp;: elle est transmise au fournisseur du modèle. C’est vous qui le placez dans `LEX_TOKEN`, dans votre terminal.
+
+**À la main**, par exemple dans Claude Code sur macOS (autres systèmes et Mistral Vibe dans le guide)&nbsp;:
+
+```bash
+uv tool install git+https://github.com/pgchenu/Lex360      # une seule fois
+claude mcp add -e 'LEX_TOKEN=${LEX_TOKEN}' --scope user --transport stdio lex360 -- lex360-mcp
+export LEX_TOKEN="$(pbpaste)"   # après avoir cliqué sur le favori « Lex360 token »
+claude
+```
+
+Lex360 est alors installé sur votre ordinateur&nbsp;: il démarre en une fraction de seconde, sans rien retélécharger. Pour le mettre à jour quand il annonce une nouvelle version&nbsp;: `uv tool upgrade lex360`, puis relancez le client.
+
+Le guide complet est dans [docs/agents-cli.md](docs/agents-cli.md)&nbsp;: Claude Code, Mistral Vibe (qui demande le jeton dans sa configuration), autres clients (Cursor, VS Code, Codex CLI, Gemini CLI…), mises à jour, renouvellement quotidien du jeton, vérification et précautions pour ne jamais commiter le jeton.
+
 ## Dépannage
 
 Les cas courants&nbsp;: «&nbsp;Extensions&nbsp;» introuvable, fichier `.mcpb` refusé, extension qui ne démarre pas, erreur de jeton, favori qui ne copie rien, Claude qui n’utilise pas Lexis&nbsp;360, «&nbsp;ça marchait hier&nbsp;». Premier réflexe&nbsp;: quitter complètement Claude Desktop (menu «&nbsp;Quitter&nbsp;», pas seulement la fenêtre) et le relancer&#8239;; si le problème est un jeton, [renouvelez-le](#renouveler-le-jeton). La liste complète est dans le [dépannage d’INSTALL.md](INSTALL.md#dépannage). Sinon, ouvrez une [issue](https://github.com/pgchenu/Lex360/issues) en joignant le message d’erreur.
@@ -64,12 +89,12 @@ Les cas courants&nbsp;: «&nbsp;Extensions&nbsp;» introuvable, fichier `.mcpb` 
 - **API privée, susceptible de casser.** Lex360 repose sur une API non documentée, déduite par rétro-ingénierie. Elle peut changer ou être restreinte à tout moment, sans préavis.
 - **Aucune garantie.** Le logiciel est fourni «&nbsp;en l’état&nbsp;», sans garantie d’aucune sorte, sous [licence MIT](LICENSE).
 - **Vérifiez le contenu juridique.** Les réponses d’une IA peuvent contenir des erreurs, et le contenu peut être tronqué ou mal converti. Vous restez responsable de la vérification des sources et de vos obligations professionnelles.
-- **Secret professionnel et confidentialité.** Lex360 n’envoie vos données qu’à Lexis&nbsp;360&#8239;; le jeton est conservé par Claude Desktop. Vos questions et les extraits lus passent par Claude (Anthropic). Ne saisissez pas de données couvertes par le secret professionnel ou de données personnelles de clients sans avoir vérifié que cet usage est conforme à vos obligations déontologiques, à vos engagements contractuels et aux conditions d’Anthropic.
-- **Votre jeton est un secret.** Il donne accès à votre compte pendant environ 24&nbsp;h&nbsp;: ne le partagez pas et ne le collez jamais dans une conversation, un e-mail ou un fichier.
+- **Secret professionnel et confidentialité.** Lex360 n’envoie vos données qu’à Lexis&nbsp;360&#8239;; le jeton est conservé par Claude Desktop (ou, avec un autre client, là où vous l’avez placé&nbsp;: variable d’environnement ou configuration personnelle). Vos questions et les extraits lus passent par Claude (Anthropic). Ne saisissez pas de données couvertes par le secret professionnel ou de données personnelles de clients sans avoir vérifié que cet usage est conforme à vos obligations déontologiques, à vos engagements contractuels et aux conditions d’Anthropic.
+- **Votre jeton est un secret.** Il donne accès à votre compte pendant environ 24&nbsp;h&nbsp;: ne le partagez pas et ne le collez jamais dans une conversation, un e-mail ou un fichier (seule exception&nbsp;: la configuration personnelle d’un client en ligne de commande, jamais commitée, voir [docs/agents-cli.md](docs/agents-cli.md#protéger-le-jeton)).
 
 ## Documentation technique
 
-Pour les développeurs&nbsp;: [docs/technique.md](docs/technique.md) (architecture, authentification, liste des 16 outils MCP et de leurs paramètres, client Python, ligne de commande, tests, publication d’une version) et [docs/api-lexis360.md](docs/api-lexis360.md) (notes de rétro-ingénierie sur l’API de Lexis&nbsp;360).
+Pour utiliser Lex360 dans Claude Code, Mistral Vibe ou un autre client MCP&nbsp;: [docs/agents-cli.md](docs/agents-cli.md). Pour les développeurs&nbsp;: [docs/technique.md](docs/technique.md) (architecture, authentification, liste des 16 outils MCP et de leurs paramètres, client Python, ligne de commande, tests, publication d’une version) et [docs/api-lexis360.md](docs/api-lexis360.md) (notes de rétro-ingénierie sur l’API de Lexis&nbsp;360).
 
 ## Licence
 

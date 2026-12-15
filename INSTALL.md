@@ -2,6 +2,8 @@
 
 Ce guide complète le [README](README.md). Il détaille chaque étape. En cas de problème, voir la section [Dépannage](#dépannage) en bas de cette page.
 
+> Vous utilisez un agent en ligne de commande (Claude Code, Mistral Vibe…) ou un autre client MCP plutôt que Claude Desktop&nbsp;? Suivez [docs/agents-cli.md](docs/agents-cli.md). Seule l’[étape 4](#étape-4-récupérer-le-jeton-lexis-360) (récupérer le jeton) vous concerne ici.
+
 Quelques mots employés dans ce guide&nbsp;:
 
 - **Extension**&nbsp;: une extension Claude Desktop, à ne pas confondre avec les «&nbsp;plug-ins&nbsp;», un autre système. Lex360 est fourni sous la forme d’un fichier `.mcpb`, le paquet d’installation d’une extension.

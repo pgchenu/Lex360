@@ -15,9 +15,10 @@ Documentation destinée aux développeurs. Pour l’installation « grand public
 7. [Développement et tests](#développement-et-tests)
 8. [Débogage des erreurs](#débogage-des-erreurs)
 9. [Fiabilité réseau](#fiabilité-réseau)
-10. [Politique de dépendances](#politique-de-dépendances)
-11. [Publier une version](#publier-une-version)
-12. [Contribuer](#contribuer)
+10. [Journal des requêtes](#journal-des-requêtes)
+11. [Politique de dépendances](#politique-de-dépendances)
+12. [Publier une version](#publier-une-version)
+13. [Contribuer](#contribuer)
 
 ## Architecture
 
@@ -40,6 +41,7 @@ Package Python `lex360` (Python >= 3.11, dépendances : `curl_cffi`, `pydantic`,
 | `lex360/cli.py` | CLI `lex360` (Click) |
 | `lex360/mcp_server.py` | Serveur MCP `lex360-mcp` (stdio) |
 | `lex360/update_check.py` | Avis de nouvelle version publiée sur GitHub, ajouté en fin de réponse des outils (voir [Avis de mise à jour](#avis-de-mise-à-jour)) |
+| `lex360/request_log.py` | Journal local borné et sans donnée personnelle des requêtes Lexis 360, et commande `lex360 diagnostic` (voir [Journal des requêtes](#journal-des-requêtes)) |
 | `scripts/bump_version.py` | Met à jour la version dans `pyproject.toml` et `manifest.json` (voir [Publier une version](#publier-une-version)) |
 
 Exceptions (`lex360/exceptions.py`), toutes dérivées de `Lex360Error` :
@@ -313,6 +315,16 @@ L’empreinte imitée est épinglée dans `IMPERSONATE = "chrome152"` (`lex360/t
 - **Seuil de 1 million** (`GRAPH_UNCOMPUTABLE_THRESHOLD`, `lex360/exceptions.py`) : avant d’appeler `/links` pour un article de code (repli de l’historique des versions, `liens_document`, `lex360 links`), Lex360 lit le nombre de décisions citantes (agrégat `TYPEDOC` avec `legiFiltre`, exact ; le `search` plafonne à 10 000). À partir de 1 000 000, `/links` n’est pas appelé et le résultat dégradé est immédiat. `GraphTimeoutError.permanent` distingue deux messages : *transitoire* (échec après la nouvelle tentative, compte < 1 M ou inconnu : « réessayez dans quelques secondes à une minute ») et *permanent* (compte ≥ 1 M ou identifiant déjà écarté dans le processus : limite connue de Lexis, « inutile de réessayer », renvoi vers `jurisprudence_citant`).
 
 Le script de mesure n’est pas versionné ; une mesure de nuit (une requête toutes les 10 minutes pendant 8 h) permettrait de confirmer l’absence d’effet horaire.
+
+## Journal des requêtes
+
+Pour mesurer le comportement réel de Lexis 360 (latences, nouvelles tentatives, blocages), le transport écrit une ligne JSON par requête logique (après reprises) dans `~/.lex360/requests.jsonl` (`lex360/request_log.py`). C’est un **journal strictement borné et sans donnée personnelle** :
+
+- **Écrit** : horodatage UTC (seconde), politique (`light`, `search`, `toc`, `links`, `document`, `export`), méthode HTTP, résultat (`ok`, `http_4xx`/`http_5xx` avec le statut, ou la nature de l’erreur : `connect`, `no_byte`, `stall`, `budget`), durée totale, nombre de tentatives et liste `[durée, code curl, nature]` par tentative, octets reçus, version de lex360, plateforme.
+- **Jamais écrit** : URL, chemin, identifiants de documents, paramètres de requête, termes de recherche, corps de requête, en-têtes, jetons, noms d’utilisateur, chemins personnels (les utilisateurs sont des avocats : une requête ou un `doc_id` peut révéler une affaire client).
+- **Taille** : au plus 500 entrées et ~256 Ko ; au-delà, le fichier est réécrit en ne gardant que les 400 dernières entrées (remplacement atomique, verrou interne, aucune donnée synchronisée sur disque). Le journal ne lève jamais d’exception dans le chemin des requêtes.
+- **Désactivation** : `LEX360_NO_REQUEST_LOG=1`.
+- **Diagnostic hors ligne** : `lex360 diagnostic` affiche le nombre d’entrées, la période, et par politique le taux de succès, les durées p50/p95/max, la part de requêtes avec nouvelle tentative et les échecs ; `--effacer` supprime le journal. Aucun appel réseau. Partagez cette sortie quand vous signalez un problème.
 
 ## Politique de dépendances
 

@@ -49,10 +49,15 @@ def _debug(msg: str) -> None:
         logger.debug("mise à jour : %s", msg)
 
 
+def env_flag(name: str) -> bool:
+    """Vrai si la variable d'environnement est définie (toute valeur sauf 0/false/no/off)."""
+    value = os.environ.get(name, "").strip().lower()
+    return value not in ("", "0", "false", "no", "off")
+
+
 def disabled() -> bool:
     """Vrai si LEX360_NO_UPDATE_CHECK est défini (toute valeur sauf 0/false/no/off)."""
-    value = os.environ.get(ENV_DISABLE, "").strip().lower()
-    return value not in ("", "0", "false", "no", "off")
+    return env_flag(ENV_DISABLE)
 
 
 def parse_version(s: str | None) -> tuple[int, int, int] | None:

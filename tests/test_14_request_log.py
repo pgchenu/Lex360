@@ -114,6 +114,41 @@ def test_privacy_no_url_id_query_body_or_token_in_log(log_path):
     assert all(e["outcome"] == "ok" and e["status"] == 200 for e in entries)
 
 
+class _CurlErr(Exception):
+    def __init__(self, code, msg):
+        super().__init__(msg)
+        self.code = code
+
+
+@pytest.mark.parametrize("errors, outcome", [
+    # Expiration puis refus de connexion : l'issue est celle de la DERNIÈRE tentative.
+    ([(28, "Operation timed out after 6000 milliseconds with 0 bytes received"),
+      (7, "Failed to connect to host")], "curl_7"),
+    ([(7, "Failed to connect to host"),
+      (28, "Operation timed out after 6000 milliseconds with 0 bytes received")], "no_byte"),
+])
+def test_failure_outcome_is_the_last_attempt(log_path, monkeypatch, errors, outcome):
+    from lex360 import transport_curl
+
+    monkeypatch.setattr(transport_curl, "_sleep", lambda s: None)
+    queue = list(errors)
+
+    class _Failing(_FakeSession):
+        def get(self, url, **kw):
+            code, msg = queue.pop(0) if queue else (7, "Failed to connect to host")
+            raise _CurlErr(code, msg)
+
+    t = CurlCffiTransport()
+    t._session_factory = lambda: _Failing()
+    t.start(SECRET_TOKEN)
+    monkeypatch.setattr(transport_curl, "max_attempts", lambda: len(errors))
+    with pytest.raises(Exception):
+        t.get("/api/document/metadata/X")
+    (entry,) = rl.read_entries(log_path)
+    assert entry["attempts"] == len(errors)
+    assert entry["outcome"] == outcome and entry["status"] is None
+
+
 # ──────────────────────────────────────────────
 # Anneau borné
 # ──────────────────────────────────────────────

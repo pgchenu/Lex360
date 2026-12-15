@@ -469,20 +469,20 @@ class CurlCffiTransport:
                     _debug(f"{method.upper()} {safe_path(url)} tentative {n}/{limit} : "
                            f"HTTP {status} après {dt:.2f} s")
                 else:
-                    self._log_request(method, pol, result, None, attempts, kinds,
+                    self._log_request(method, pol, result, None, attempts,
                                       time.monotonic() - t_start)
                     return result
             remaining = budget - (time.monotonic() - t_start)
             if n < limit and remaining > MIN_USEFUL_ATTEMPT * scale:
                 _debug(f"nouvelle tentative dans {min(wait, remaining / 2):.2f} s")
                 _sleep(min(wait, remaining / 2))
-        self._log_request(method, pol, last_result, last_exc, attempts, kinds,
+        self._log_request(method, pol, last_result, last_exc, attempts,
                           time.monotonic() - t_start)
         self._raise_final(method, url, log, last_exc, last_result, time.monotonic() - t_start,
                           kinds)
 
     def _log_request(self, method: str, pol: Policy, result: dict | None,
-                     exc: BaseException | None, attempts: list, kinds: list,
+                     exc: BaseException | None, attempts: list,
                      elapsed: float) -> None:
         """Une entrée de journal par requête logique (après reprises).
 
@@ -491,7 +491,11 @@ class CurlCffiTransport:
         """
         try:
             if exc is not None:
-                outcome = kinds[-1] if kinds else "error"
+                # Issue de la DERNIÈRE tentative (des expirations antérieures ne doivent pas
+                # masquer, p. ex., un refus de connexion final) : nature d'expiration,
+                # sinon code curl.
+                _, code, kind = attempts[-1] if attempts else (None, None, None)
+                outcome = kind or (f"curl_{code}" if code is not None else "error")
                 status = None
             elif result is not None:
                 status = result["status"]

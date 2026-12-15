@@ -52,12 +52,6 @@ Rien à cloner, rien d’autre à installer&nbsp;: `uvx` récupère Lex360 sur G
 - **Le premier lancement** télécharge et prépare Lex360&nbsp;: environ 4 à 5&nbsp;secondes.
 - **Les lancements suivants** réutilisent le cache, sans tout retélécharger&nbsp;: environ 1&nbsp;seconde, le temps d’une vérification rapide auprès de GitHub. GitHub doit donc être joignable au démarrage du client.
 
-Pour que le premier démarrage dans votre client soit rapide, vous pouvez préparer le cache à l’avance (la commande affiche l’aide de Lex360)&nbsp;:
-
-```bash
-uvx --from git+https://github.com/pgchenu/Lex360 lex360 --help
-```
-
 ## Mises à jour
 
 **Rien à faire&nbsp;:** à chaque lancement, `uvx` vérifie si Lex360 a changé sur GitHub et, si c’est le cas, récupère la nouvelle version (ce lancement-là prend quelques secondes de plus). Relancer le client suffit donc à passer à la dernière version.
@@ -66,10 +60,10 @@ Lex360 signale aussi les nouvelles versions publiées, à la fin d’une répons
 
 **Figer une version (facultatif).** Pour utiliser exactement une version publiée, et ne changer qu’au moment choisi, ajoutez son numéro à l’adresse dans la configuration du client (liste sur la page des [releases](https://github.com/pgchenu/Lex360/releases))&nbsp;: `git+https://github.com/pgchenu/Lex360@v0.4.0`. Pour mettre à jour, remplacez le numéro par le nouveau&nbsp;; votre agent peut le faire pour vous («&nbsp;passe Lex360 en version 0.5.0&nbsp;»).
 
-Si jamais une mise à jour ne semble pas prise en compte, forcez-la puis relancez le client&nbsp;:
+Si jamais une mise à jour ne semble pas prise en compte, videz le cache de Lex360 puis relancez le client (le lancement suivant retélécharge Lex360)&nbsp;:
 
 ```bash
-uvx --refresh --from git+https://github.com/pgchenu/Lex360 lex360 --help
+uv cache clean lex360
 ```
 
 ## Mettre le jeton dans `LEX_TOKEN`
@@ -91,13 +85,7 @@ $env:LEX_TOKEN = Get-Clipboard
 
 Ces méthodes évitent que le jeton apparaisse à l’écran ou dans l’historique du terminal. La variable ne vaut que pour **ce terminal**, jusqu’à sa fermeture&nbsp;: c’est voulu, puisque le jeton expire environ 24&nbsp;h après sa création.
 
-Pour vérifier le jeton sans passer par un agent, lancez une recherche depuis ce même terminal&nbsp;:
-
-```bash
-uvx --from git+https://github.com/pgchenu/Lex360 lex360 search "responsabilité contractuelle" --limit 3
-```
-
-Trois résultats s’affichent&nbsp;: le jeton est bon. Sinon, le message d’erreur indique la cause (jeton absent, mal formé, expiré ou refusé).
+Pour vérifier le jeton, passez par votre client une fois Lex360 configuré (voir ci-dessous)&nbsp;: demandez-lui par exemple «&nbsp;Cherche “responsabilité contractuelle” avec l’outil rechercher de Lex360, 3 résultats&nbsp;». Des résultats s’affichent&nbsp;: le jeton est bon. Sinon, le message d’erreur indique la cause (jeton absent, mal formé, expiré ou refusé).
 
 ## Claude Code
 
@@ -186,23 +174,20 @@ Gardez cette configuration dans `~/.vibe/config.toml`&nbsp;: **ne la mettez pas 
 
 ### Vérifier
 
-Lancez `vibe`, puis tapez `/mcp`&nbsp;: Lex360 doit figurer dans la liste des serveurs, et `/mcp lex360` affiche ses outils. Dans Vibe, ils sont nommés `lex360_<outil>` (`lex360_rechercher`, `lex360_lire_texte_legal`…). Posez ensuite une première question en mentionnant Lexis&nbsp;360.
+Lancez `vibe`, puis tapez `/mcp`&nbsp;: Lex360 doit figurer dans la liste des serveurs, et `/mcp lex360` affiche ses 16 outils. Posez ensuite une première question en mentionnant Lexis&nbsp;360, par exemple «&nbsp;Cherche “responsabilité du fait des choses” avec l’outil rechercher de Lex360, 3 résultats&nbsp;».
+
+Bon à savoir&nbsp;: Vibe 3.2.3 regroupe les outils de Lex360 dans un connecteur `mcp_lex360` (l’agent les trouve, puis appelle par exemple `mcp_lex360.rechercher`)&#8239;; dans la configuration, les réglages par outil gardent la forme `lex360_<outil>`. Pour que Vibe ne demande pas d’autorisation à chaque recherche, vous pouvez ajouter à `~/.vibe/config.toml`&nbsp;:
+
+```toml
+[tools.lex360_rechercher]
+permission = "always"
+```
 
 ### Renouveler le jeton (chaque jour)
 
 1. Copiez un nouveau jeton avec le favori.
 2. Ouvrez `~/.vibe/config.toml` dans un éditeur de texte et remplacez la valeur de `LEX_TOKEN`, sous `[mcp_servers.env]`, par le nouveau jeton, entre guillemets. Enregistrez. (Autre possibilité&nbsp;: `vibe mcp remove lex360`, puis la commande ci-dessus.)
 3. Relancez Vibe (`vibe --continue` reprend la dernière conversation).
-
-### Variante sans jeton dans la configuration de Vibe
-
-Si vous préférez ne pas écrire le jeton dans `~/.vibe/config.toml`, supprimez la table `[mcp_servers.env]` et enregistrez plutôt le jeton avec la commande `login` de Lex360, **dans votre propre terminal** (pas par l’agent)&nbsp;:
-
-```bash
-uvx --from git+https://github.com/pgchenu/Lex360 lex360 login
-```
-
-Collez le jeton puis Entrée&nbsp;: il est enregistré dans `~/.lex360/token.json`. Lex360 relit ce fichier à chaque appel&nbsp;: pour le renouveler, relancez simplement cette commande, sans redémarrer Vibe. Le jeton reste en clair dans ce fichier, mais hors de la configuration de l’agent. Cette variante marche avec n’importe quel client, à condition que `LEX_TOKEN` ne soit pas définie (la variable est prioritaire sur le fichier).
 
 Référence&nbsp;: [documentation MCP de Mistral Vibe](https://docs.mistral.ai/vibe/code/cli/mcp-servers).
 
@@ -228,21 +213,20 @@ Beaucoup de clients reprennent ce format `mcpServers`&nbsp;:
 }
 ```
 
-Le nom du fichier et la gestion des variables changent d’un client à l’autre&nbsp;: certains transmettent l’environnement du terminal, d’autres remplacent `${LEX_TOKEN}` (parfois avec une autre syntaxe), d’autres encore, comme Vibe, exigent la valeur en clair. Consultez la documentation de votre client. En cas de doute, la [variante `lex360 login`](#variante-sans-jeton-dans-la-configuration-de-vibe) fonctionne partout. Si le client ne trouve pas `uvx` (applications lancées hors d’un terminal), indiquez le chemin complet, donné par `command -v uvx` (macOS, Linux) ou `where.exe uvx` (Windows).
+Le nom du fichier et la gestion des variables changent d’un client à l’autre&nbsp;: certains transmettent l’environnement du terminal, d’autres remplacent `${LEX_TOKEN}` (parfois avec une autre syntaxe), d’autres encore, comme Vibe, exigent la valeur en clair. Consultez la documentation de votre client, et gardez le jeton dans sa configuration **personnelle**, jamais dans celle d’un projet. Si le client ne trouve pas `uvx` (applications lancées hors d’un terminal), indiquez le chemin complet, donné par `command -v uvx` (macOS, Linux) ou `where.exe uvx` (Windows).
 
 ## Protéger le jeton
 
 Le jeton donne accès à votre compte Lexis&nbsp;360 pendant environ 24&nbsp;h.
 
-- **Ne le collez pas dans la conversation avec l’agent**&nbsp;: tout ce que vous y tapez est envoyé au fournisseur du modèle. Le jeton se met dans la variable d’environnement, dans la configuration personnelle du client ou via `lex360 login`, toujours par vous-même, jamais dans le prompt.
+- **Ne le collez pas dans la conversation avec l’agent**&nbsp;: tout ce que vous y tapez est envoyé au fournisseur du modèle. Le jeton se met dans la variable d’environnement ou dans la configuration personnelle du client, toujours par vous-même, jamais dans le prompt.
 - **Ne le commitez jamais.** Dans un fichier destiné à être partagé (`.mcp.json`, configuration de projet), n’écrivez que la référence `${LEX_TOKEN}`. Les configurations personnelles (`claude mcp add --scope user`, `~/.vibe/config.toml`) restent hors de vos dépôts.
-- **`LEX_TOKEN` l’emporte sur `~/.lex360/token.json`.** Si les deux existent, c’est la variable qui sert, même expirée.
 
 Voir aussi l’[avertissement](../README.md#avertissement) du README (secret professionnel, conditions d’utilisation de Lexis&nbsp;360).
 
 ## Dépannage
 
-- **`✘ Failed to connect` ou serveur qui ne démarre pas**&nbsp;: vérifiez que `uvx --version` fonctionne dans un terminal&#8239;; si `uv` vient d’être installé, ouvrez un nouveau terminal. Au tout premier lancement, la préparation peut dépasser le délai d’attente du client&nbsp;: lancez la commande de [préparation du cache](#comment-lex360-est-lancé), puis relancez le client (dans Claude Code, `/mcp` puis «&nbsp;Reconnect&nbsp;» suffit). Vérifiez aussi que GitHub est joignable (réseau, proxy, VPN)&nbsp;: `uvx` le contacte à chaque lancement.
+- **`✘ Failed to connect` ou serveur qui ne démarre pas**&nbsp;: vérifiez que `uvx --version` fonctionne dans un terminal&#8239;; si `uv` vient d’être installé, ouvrez un nouveau terminal. Au tout premier lancement, la préparation (4 à 5&nbsp;secondes) peut, sur une connexion lente, dépasser le délai d’attente du client&nbsp;: relancez simplement le client, le cache est alors prêt (dans Claude Code, `/mcp` puis «&nbsp;Reconnect&nbsp;» suffit). Vérifiez aussi que GitHub est joignable (réseau, proxy, VPN)&nbsp;: `uvx` le contacte à chaque lancement.
 - **«&nbsp;Aucun jeton Lexis 360 trouvé… variable LEX_TOKEN absente&nbsp;» ou «&nbsp;non remplie&nbsp;»**&nbsp;: le serveur n’a pas reçu de jeton. Avec Claude Code, `LEX_TOKEN` n’était pas définie dans le terminal où vous avez lancé `claude`&nbsp;: définissez-la et relancez `claude`. Avec Vibe, la table `[mcp_servers.env]` manque ou contient `${LEX_TOKEN}` au lieu du jeton. Le message parle aussi des réglages de Claude Desktop&nbsp;: ignorez cette partie.
 - **Jeton expiré ou refusé**&nbsp;: renouvelez-le ([Claude Code](#renouveler-le-jeton-chaque-jour), [Vibe](#renouveler-le-jeton-chaque-jour-1)).
 - **L’agent n’utilise pas Lexis&nbsp;360**&nbsp;: demandez-le explicitement («&nbsp;utilise Lexis&nbsp;360&nbsp;», «&nbsp;appelle l’outil guide de lex360&nbsp;»).
@@ -257,23 +241,22 @@ Cette section s’adresse à l’agent (Claude Code, Mistral Vibe…) à qui l�
 **Règles sur le jeton, sans exception.** Le jeton Lexis&nbsp;360 est un secret qui donne accès au compte de l’utilisateur.
 
 - Ne demandez **jamais** à l’utilisateur de coller le jeton dans la conversation (elle est transmise au fournisseur du modèle). S’il le colle quand même, ne le répétez pas, ne l’utilisez pas, et conseillez-lui d’en générer un nouveau.
-- N’affichez jamais le jeton&nbsp;: pas de `echo $LEX_TOKEN`, pas de `env`/`printenv` complet, pas de lecture de `~/.lex360/token.json` ni de la table `env` de `~/.vibe/config.toml`. Pour savoir si la variable est définie&nbsp;: `test -n "$LEX_TOKEN" && echo "LEX_TOKEN définie" || echo "LEX_TOKEN absente"`.
+- N’affichez jamais le jeton&nbsp;: pas de `echo $LEX_TOKEN`, pas de `env`/`printenv` complet, pas de lecture de la table `env` de `~/.vibe/config.toml` ni du dossier `~/.lex360/`. Pour savoir si la variable est définie&nbsp;: `test -n "$LEX_TOKEN" && echo "LEX_TOKEN définie" || echo "LEX_TOKEN absente"`.
 - N’écrivez jamais le jeton dans un fichier, et en particulier dans un fichier du projet ou destiné à être commité (`.mcp.json`, `.vibe/config.toml` du projet, `.env`…). C’est l’utilisateur qui fournit le jeton, lui-même, hors de la conversation.
 
 **Étapes.**
 
 1. **Client.** Déterminez dans quel client vous tournez (Claude Code&nbsp;: commande `claude`&#8239;; Mistral Vibe&nbsp;: commande `vibe`). En cas de doute, demandez.
 2. **uv.** `uvx --version`. S’il manque, proposez à l’utilisateur la méthode d’installation officielle (https://docs.astral.sh/uv/getting-started/installation/) et attendez son accord avant de l’exécuter.
-3. **Préparer le cache.** `uvx --from git+https://github.com/pgchenu/Lex360 lex360 --help` doit afficher l’aide de Lex360 (premier lancement&nbsp;: quelques secondes). Cela évite un dépassement de délai au premier démarrage du serveur dans le client.
-4. **Déclarer le serveur, sans jeton.**
+3. **Déclarer le serveur, sans jeton.**
    - Claude Code&nbsp;: `claude mcp add -e 'LEX_TOKEN=${LEX_TOKEN}' --scope user --transport stdio lex360 -- uvx --from git+https://github.com/pgchenu/Lex360 lex360-mcp` (guillemets simples obligatoires&nbsp;: c’est la référence `${LEX_TOKEN}` qui est enregistrée, pas une valeur&#8239;; ne pas changer l’ordre des options). Si un serveur `lex360` existe déjà&nbsp;: `claude mcp remove lex360 --scope user` d’abord.
    - Mistral Vibe&nbsp;: `vibe mcp add lex360 --transport stdio --command uvx --arg=--from --arg git+https://github.com/pgchenu/Lex360 --arg lex360-mcp` (sans `--env`&#8239;; `--arg=--from` avec le signe `=`). Si un serveur `lex360` existe déjà&nbsp;: `vibe mcp remove lex360` d’abord.
    - Autre client&nbsp;: commande `uvx`, arguments `--from git+https://github.com/pgchenu/Lex360 lex360-mcp`, variable `LEX_TOKEN` (section [Autres clients MCP](#autres-clients-mcp)), dans la configuration **personnelle** de l’utilisateur.
-5. **Vérifier ce qui peut l’être sans jeton.** Claude Code&nbsp;: `claude mcp get lex360` doit afficher la commande `uvx`, les arguments `--from git+https://github.com/pgchenu/Lex360 lex360-mcp` et `LEX_TOKEN=${LEX_TOKEN}`. Vibe&nbsp;: la table `[[mcp_servers]]` nommée `lex360` est présente dans `~/.vibe/config.toml`. Les outils Lex360 n’apparaîtront qu’après le redémarrage du client.
-6. **Passer la main à l’utilisateur.** Terminez par ces consignes, adaptées à son client (renvoyez vers les sections de ce guide)&nbsp;:
+4. **Vérifier ce qui peut l’être sans jeton.** Claude Code&nbsp;: `claude mcp get lex360` doit afficher la commande `uvx`, les arguments `--from git+https://github.com/pgchenu/Lex360 lex360-mcp` et `LEX_TOKEN=${LEX_TOKEN}`. Vibe&nbsp;: la table `[[mcp_servers]]` nommée `lex360` est présente dans `~/.vibe/config.toml`. Les outils Lex360 n’apparaîtront qu’après le redémarrage du client.
+5. **Passer la main à l’utilisateur.** Terminez par ces consignes, adaptées à son client (renvoyez vers les sections de ce guide)&nbsp;:
    - récupérer le jeton avec le favori «&nbsp;Lex360 token&nbsp;» ([INSTALL.md, étape 4](../INSTALL.md#étape-4-récupérer-le-jeton-lexis-360))&#8239;;
    - Claude Code&nbsp;: quitter, définir `LEX_TOKEN` dans le terminal ([section](#mettre-le-jeton-dans-lex_token)), relancer `claude --continue`, puis `/mcp`&#8239;;
-   - Vibe&nbsp;: ajouter lui-même `[mcp_servers.env]` avec `LEX_TOKEN = "…"` sous le serveur `lex360` de `~/.vibe/config.toml`, ou lancer `uvx --from git+https://github.com/pgchenu/Lex360 lex360 login` dans son propre terminal ([section](#mistral-vibe)), puis relancer `vibe --continue` et `/mcp lex360`&#8239;;
+   - Vibe&nbsp;: ajouter lui-même, dans `~/.vibe/config.toml` et sous le serveur `lex360`, une table `[mcp_servers.env]` contenant `LEX_TOKEN = "…"` (ou, dans son propre terminal après avoir défini `LEX_TOKEN`&nbsp;: `vibe mcp remove lex360` puis la commande avec `--env` de la [section Mistral Vibe](#ajouter-lex360-1)), puis relancer `vibe --continue` et `/mcp lex360`&#8239;;
    - le jeton expire au bout d’environ 24&nbsp;h&nbsp;: le renouveler chaque jour de la même façon&#8239;;
    - les mises à jour de Lex360 sont automatiques au lancement suivant du client ([Mises à jour](#mises-à-jour)).
-7. **Après le redémarrage**, si l’utilisateur vous le demande&nbsp;: appelez l’outil `rechercher` de Lex360 (par exemple `requete="responsabilité contractuelle"`, `limite=3`&#8239;; l’outil `guide`, lui, ne contacte pas Lexis&nbsp;360 et ne prouve rien sur le jeton). Des résultats confirment que tout fonctionne&#8239;; un message «&nbsp;Aucun jeton&nbsp;», «&nbsp;expiré&nbsp;» ou «&nbsp;refusé&nbsp;» renvoie à la [section Dépannage](#dépannage).
+6. **Après le redémarrage**, si l’utilisateur vous le demande&nbsp;: appelez l’outil `rechercher` de Lex360 (dans Vibe&nbsp;: `mcp_lex360.rechercher`&#8239;; par exemple `requete="responsabilité contractuelle"`, `limite=3`&#8239;; l’outil `guide`, lui, ne contacte pas Lexis&nbsp;360 et ne prouve rien sur le jeton). Des résultats confirment que tout fonctionne&#8239;; un message «&nbsp;Aucun jeton&nbsp;», «&nbsp;expiré&nbsp;» ou «&nbsp;refusé&nbsp;» renvoie à la [section Dépannage](#dépannage).

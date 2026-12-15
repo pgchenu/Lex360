@@ -143,8 +143,9 @@ Pour les autres clients, le guide utilisateur est [agents-cli.md](agents-cli.md)
 Points vérifiés en décembre 2026 :
 
 - **Claude Code** (2.1.347) : les serveurs stdio héritent de l’environnement de `claude`, et `-e 'LEX_TOKEN=${LEX_TOKEN}'` est stocké tel quel dans `~/.claude.json` puis résolu à chaque lancement. Une variable absente laisse `${LEX_TOKEN}` brut, que `TokenManager` traite comme un gabarit non substitué (`is_placeholder`).
-- **Mistral Vibe** (3.2.3) : le serveur ne reçoit que `PATH`, `HOME`, `USER`, `SHELL`, `LOGNAME` et la table `env` de `[[mcp_servers]]`, sans substitution de `${…}`. Le jeton doit y figurer en clair (configuration utilisateur `~/.vibe/config.toml`), ou passer par `~/.lex360/token.json` (`lex360 login`).
-- Le serveur reçoit `LEX_TOKEN` au démarrage : un nouveau jeton suppose de relancer le client (le fichier `token.json`, lui, est relu à chaque appel).
+- **Mistral Vibe** (3.2.3) : le serveur ne reçoit que `PATH`, `HOME`, `USER`, `SHELL`, `LOGNAME` et la table `env` de `[[mcp_servers]]`, sans substitution de `${…}`. Le jeton doit y figurer en clair (configuration utilisateur `~/.vibe/config.toml`). Vérifié de bout en bout le 15 décembre 2026 : serveur ajouté par la commande du guide, 16 outils découverts, regroupés dans un connecteur `mcp_lex360` (appel `mcp_lex360.rechercher` via l’outil `run_typescript` de Vibe) ; le réglage `[tools.lex360_rechercher] permission = "always"` est bien appliqué ; le jeton reçu provient de `LEX_TOKEN` (le message d’erreur de jeton indique « source : LEX_TOKEN »).
+- Le serveur reçoit `LEX_TOKEN` au démarrage : un nouveau jeton suppose de relancer le client.
+- La ligne de commande `lex360` (et son `lex360 login`) est un outil de débogage pour les développeurs ; le guide utilisateur ne la présente pas.
 
 Pour travailler sur le code, pointez le client vers un clone : commande `uv`, arguments `run --directory /chemin/vers/lex360 lex360-mcp`, même variable `LEX_TOKEN`.
 
@@ -194,7 +195,7 @@ tm.is_expired
 
 ## Ligne de commande
 
-Installée avec le paquet (`lex360 = lex360.cli:main`) :
+**Outil de débogage pour les développeurs**, pas une méthode d’utilisation : les utilisateurs passent par un client MCP (Claude Desktop, ou un agent en ligne de commande, voir [agents-cli.md](agents-cli.md)). Installée avec le paquet (`lex360 = lex360.cli:main`) :
 
 ```bash
 lex360 login                                   # sauvegarde un jeton dans ~/.lex360/token.json (ou --token)

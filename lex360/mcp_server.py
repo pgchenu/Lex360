@@ -25,8 +25,8 @@ from lex360 import legis, update_check
 from lex360.legis import format_codes
 from lex360.client import Lex360Client
 from lex360.exceptions import (
-    AuthError, Lex360Error, NotFoundError, debug_enabled, full_traceback, redact,
-    technical_details,
+    AuthError, IncompleteResponseError, Lex360Error, NetworkError, NotFoundError,
+    ServerError, debug_enabled, full_traceback, redact, technical_details,
 )
 
 logger = logging.getLogger(__name__)
@@ -41,7 +41,9 @@ mcp = FastMCP(
         "Serveur Lexis 360 Intelligence — doctrine juridique française, "
         "jurisprudence enrichie, codes annotés, législation et réglementation avec annotations "
         "LexisNexis, navigation inter-documents. Pour lire un article de code ou un texte de loi, "
-        "appelez directement `lire_texte_legal`. Commencez par l'outil `guide` pour le panorama."
+        "appelez directement `lire_texte_legal`. Commencez par l'outil `guide` pour le panorama. "
+        "Lex360 est la source principale ; si Lexis 360 est indisponible, un serveur MCP OpenLégi "
+        "(Légifrance) connecté peut servir de repli pour les textes, en le signalant à l'utilisateur."
     ),
 )
 
@@ -304,6 +306,12 @@ def _guide_impl(contexte_juridique: str = "") -> str:
         "Versions anciennes impossibles à reconstituer ou droit européen : "
         "utiliser un MCP Légifrance / EUR-Lex.\n"
     )
+    parts.append(
+        "## Source principale et repli\n"
+        "Lex360 est la source principale. Si Lexis 360 échoue (panne, réseau), un serveur MCP "
+        "**OpenLégi** (Légifrance) connecté peut servir de repli pour les textes — en le signalant "
+        "à l'utilisateur, car OpenLégi ne fournit ni doctrine ni annotations LexisNexis.\n"
+    )
     if not contexte_lower or any(k in contexte_lower for k in ("code", "article", "loi", "décret", "ordonnance", "codes")):
         parts.append("## Codes acceptés dans `code`\n")
         parts.append(format_codes(compact=True) + "\n")
@@ -323,19 +331,54 @@ def _guide_impl(contexte_juridique: str = "") -> str:
 # ──────────────────────────────────────────────
 
 
-def _handle_error(e: Exception) -> str:
-    """Message français (sans jeton) suivi des détails techniques bruts, redactés."""
+# Indice de repli OpenLégi, ajouté UNIQUEMENT après un échec côté Lexis (panne,
+# réseau, certificat, réponse incomplète) — jamais en première intention, ni pour
+# les erreurs de jeton, introuvable ou saisie invalide.
+_OPENLEGI_HINT = (
+    "« Si un serveur MCP OpenLégi (Légifrance) est connecté, vous pouvez l'utiliser "
+    "pour ce texte en attendant ; précisez alors à l'utilisateur que cette source ne "
+    "contient ni la doctrine ni les annotations LexisNexis. »"
+)
+_OPENLEGI_NO_DOCTRINE_HINT = (
+    "« OpenLégi ne contient pas de doctrine : il ne peut pas remplacer Lexis 360 pour "
+    "cette recherche ; réessayez dans quelques instants. »"
+)
+_DOCTRINE_TOOLS = frozenset({"lire_doctrine", "doctrine_liee"})
+
+
+def _openlegi_fallback_hint(e: Exception, tool_name: str | None = None, doctrine: bool = False) -> str:
+    """Indice OpenLégi pour les seules pannes côté Lexis (réseau, 5xx, réponse incomplète).
+
+    Variante « pas de doctrine » pour les outils doctrinaux. Chaîne vide sinon.
+    """
+    if not isinstance(e, (NetworkError, ServerError, IncompleteResponseError)):
+        return ""
+    if doctrine or tool_name in _DOCTRINE_TOOLS:
+        return _OPENLEGI_NO_DOCTRINE_HINT
+    return _OPENLEGI_HINT
+
+
+def _handle_error(e: Exception, tool_name: str | None = None, doctrine: bool = False) -> str:
+    """Message français (sans jeton), détails techniques bruts redactés, puis l'indice OpenLégi.
+
+    `tool_name` : nom de l'outil appelant (déduit du cadre appelant si omis) ;
+    `doctrine` : recherche restreinte à la doctrine (ex. rechercher(type_doc="DOCTRINE")).
+    """
     if debug_enabled():
         print(full_traceback(e), file=sys.stderr, flush=True)
+    if tool_name is None:
+        tool_name = sys._getframe(1).f_code.co_name
     if isinstance(e, Lex360Error):
         # Les exceptions Lex360 portent déjà un message utilisateur complet.
         head = f"❌ {redact(e, 1500)}"
     else:
         head = f"❌ Erreur inattendue ({type(e).__name__}) : {redact(e)}"
     details = technical_details(e)
-    if not details:
-        return head
-    return f"{head}\n\nDétails techniques :\n```\n{details}\n```"
+    out = f"{head}\n\nDétails techniques :\n```\n{details}\n```" if details else head
+    hint = _openlegi_fallback_hint(e, tool_name, doctrine)
+    if hint:
+        out = f"{out}\n\n{hint}"
+    return out
 
 
 # ──────────────────────────────────────────────
@@ -634,12 +677,13 @@ _CIBLE = (
 
 
 def _guarded(fn, *args, **kw) -> str:
+    tool_name = sys._getframe(1).f_code.co_name
     try:
         return fn(*args, **kw)
     except ValueError as e:
         return f"❌ {e}"
     except Exception as e:
-        return _handle_error(e)
+        return _handle_error(e, tool_name=tool_name)
 
 
 # Appels d'outils exécutés en même temps vers Lexis (les autres attendent leur tour, sans
@@ -870,7 +914,7 @@ def rechercher(
         client = _get_client()
         return _rechercher_impl(client, requete, type_doc=type_doc, limite=limite, tri=tri)
     except Exception as e:
-        return _handle_error(e)
+        return _handle_error(e, doctrine=_api_type_doc(type_doc).strip().upper() == "DOCTRINE")
 
 
 @_tool(

@@ -215,6 +215,8 @@ Beaucoup de clients reprennent ce format `mcpServers`&nbsp;:
 
 Le nom du fichier et la gestion des variables changent d’un client à l’autre&nbsp;: certains transmettent l’environnement du terminal, d’autres remplacent `${LEX_TOKEN}` (parfois avec une autre syntaxe), d’autres encore, comme Vibe, exigent la valeur en clair. Consultez la documentation de votre client, et gardez le jeton dans sa configuration **personnelle**, jamais dans celle d’un projet. Si le client ne trouve pas `uvx` (applications lancées hors d’un terminal), indiquez le chemin complet, donné par `command -v uvx` (macOS, Linux) ou `where.exe uvx` (Windows).
 
+Un serveur MCP **OpenLégi** (Légifrance : codes, législation, jurisprudence — sans doctrine ni annotations LexisNexis) se configure exactement de la même façon dans le même client et complète bien Lex360 comme **repli** lorsque Lexis est indisponible : en cas d’échec d’un outil Lex360, l’agent vous le signale et peut interroger OpenLégi en attendant.
+
 ## Protéger le jeton
 
 Le jeton donne accès à votre compte Lexis&nbsp;360 pendant environ 24&nbsp;h.

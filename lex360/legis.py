@@ -25,7 +25,7 @@ from typing import Any
 
 from bs4 import BeautifulSoup
 
-from lex360.exceptions import GRAPH_UNCOMPUTABLE_THRESHOLD, APIError, Lex360Error, NotFoundError
+from lex360.exceptions import GRAPH_UNCOMPUTABLE_THRESHOLD, APIError, IncompleteResponseError, Lex360Error, NotFoundError
 from lex360.models import LegisTarget, LegisVersion
 
 try:  # nouvelles classes du transport (peuvent arriver après ce module)
@@ -648,7 +648,7 @@ def fetch_html(client, docid: str) -> str:
     end = data.find("</html>")
     html = data[: end + 7] if end >= 0 else data
     if "<body" not in html:
-        raise APIError(
+        raise IncompleteResponseError(
             f"Lexis 360 a renvoyé le document « {docid} » sans son contenu (réponse "
             "incomplète). Réessayez dans quelques secondes.",
             status_code=200, body=raw[:300],

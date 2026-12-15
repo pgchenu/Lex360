@@ -22,7 +22,7 @@ import anyio.to_thread
 from mcp.server.fastmcp import FastMCP
 from pydantic import Field
 
-from lex360 import legis, update_check
+from lex360 import disk_cache, legis, update_check
 from lex360.legis import format_codes
 from lex360.client import Lex360Client
 from lex360.exceptions import (
@@ -311,7 +311,9 @@ def _guide_impl(contexte_juridique: str = "") -> str:
         "## Source principale et repli\n"
         "Lex360 est la source principale. Si Lexis 360 échoue (panne, réseau), un serveur MCP "
         "**OpenLégi** (Légifrance) connecté peut servir de repli pour les textes — en le signalant "
-        "à l'utilisateur, car OpenLégi ne fournit ni doctrine ni annotations LexisNexis.\n"
+        "à l'utilisateur, car OpenLégi ne fournit ni doctrine ni annotations LexisNexis. "
+        "Une réponse commençant par « ⚠️ Lexis 360 ne répond pas : version en cache du … » vient "
+        "d'une copie locale déjà consultée : utilisable, mais signalez sa date à l'utilisateur.\n"
     )
     if not contexte_lower or any(k in contexte_lower for k in ("code", "article", "loi", "décret", "ordonnance", "codes")):
         parts.append("## Codes acceptés dans `code`\n")
@@ -712,6 +714,20 @@ def _limiter() -> anyio.CapacityLimiter:
     return _limiter_state[1]
 
 
+def _with_stale_note(result, stale: list[float]):
+    """Note « version en cache » EN TÊTE quand une copie périmée a été servie.
+
+    En tête, contrairement à l'avis de mise à jour (en fin) : elle qualifie le contenu
+    juridique lui-même et ne doit pas se perdre après une longue page ou une troncature.
+    Pas de note sur un message d'erreur (une autre requête de l'outil a échoué sans copie :
+    l'erreur et son indice OpenLégi suffisent).
+    """
+    note = disk_cache.stale_note(stale)
+    if not note or not isinstance(result, str) or result.startswith("❌"):
+        return result
+    return f"{note}\n\n{result}"
+
+
 def _tool(*, always_notice: bool = False, network: bool = True, **kw):
     """`@mcp.tool(...)` exécuté dans un thread, avec l'avis de mise à jour en fin de texte.
 
@@ -740,10 +756,12 @@ def _tool(*, always_notice: bool = False, network: bool = True, **kw):
             # Posé ici, côté thread de travail : vaut aussi pour l'appel direct (tests, CLI).
             token = _current_tool.set(fn.__name__)
             try:
-                result = fn(*args, **kwargs)
+                with disk_cache.track_stale() as stale:
+                    result = fn(*args, **kwargs)
             finally:
                 _current_tool.reset(token)
-            return update_check.with_notice(result, always=always_notice)
+            return update_check.with_notice(_with_stale_note(result, stale),
+                                            always=always_notice)
 
         @functools.wraps(fn)
         async def run_in_thread(**kwargs):

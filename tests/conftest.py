@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from lex360 import auth, request_log, update_check
+from lex360 import auth, disk_cache, request_log, update_check
 from lex360 import client as client_mod
 from lex360.auth import (
     EXPIRY_BUFFER_SECONDS,
@@ -180,6 +180,23 @@ def _no_request_log(tmp_path_factory):
     mp.setattr(request_log, "LOG_PATH", tmp_path_factory.mktemp("request-log") / "requests.jsonl")
     yield
     mp.undo()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _no_disk_cache(tmp_path_factory):
+    """Aucun cache disque dans le vrai ~/.lex360 pendant la session de tests.
+
+    Cache désactivé (LEX360_NO_CACHE=1) : les tests d'intégration interrogent vraiment Lexis,
+    jamais une copie locale. Chemin redirigé vers un répertoire temporaire ; les tests du
+    cache retirent la variable et choisissent eux-mêmes `CACHE_PATH`.
+    """
+    mp = pytest.MonkeyPatch()
+    mp.setenv(disk_cache.ENV_DISABLE, "1")
+    mp.setattr(disk_cache, "CACHE_PATH", tmp_path_factory.mktemp("disk-cache") / "cache.sqlite3")
+    disk_cache.reset_state()
+    yield
+    mp.undo()
+    disk_cache.reset_state()
 
 
 @pytest.fixture(scope="session")

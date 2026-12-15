@@ -35,10 +35,15 @@ from lex360.exceptions import (
     safe_path,
     useful_headers,
 )
-from lex360 import request_log
+from lex360 import disk_cache, request_log
+from lex360.exceptions import IncompleteResponseError
 from lex360.transport import BASE_URL, build_url
 
 logger = logging.getLogger(__name__)
+
+# Pannes côté Lexis pour lesquelles une copie périmée du cache est servie : les mêmes que
+# celles qui valent l'indice OpenLégi (blocage, réseau, certificat, 5xx, réponse incomplète).
+LEXIS_FAILURES = (NetworkError, ServerError, IncompleteResponseError)
 
 # Empreinte TLS/HTTP2 imitée. Épinglée explicitement : l'alias "chrome" de curl_cffi
 # change à chaque version (0.17 → chrome152) et le filtre d'empreinte de Lexis (Envoy)
@@ -341,6 +346,7 @@ class CurlCffiTransport:
         self._impersonate = impersonate
         self._session: Session | None = None
         self._token: str | None = None
+        self._account_cache: tuple[str | None, str] | None = None  # (jeton, compte du cache)
         self._lock = threading.Lock()
         self._ca_bundle = ca_bundle()
         self._session_factory = lambda: Session(impersonate=self._impersonate,
@@ -552,29 +558,88 @@ class CurlCffiTransport:
             headers["Content-Type"] = content_type
         return headers
 
+    # ── cache disque (voir lex360/disk_cache.py) ──
+
+    def _account(self) -> str:
+        """Condensat de l'identité du compte, recalculé si le jeton change."""
+        token = self._token
+        cached = self._account_cache
+        if cached is None or cached[0] is not token:
+            cached = (token, disk_cache.account_id(token))
+            self._account_cache = cached
+        return cached[1]
+
+    def _cached(self, method: str, path: str, params, body, fetch, *, as_json: bool):
+        """Réponse en cache si fraîche ; sinon requête, mise en cache si valide, et copie
+        périmée si Lexis est en panne (LEXIS_FAILURES ou contenu de document incomplet).
+
+        `fetch()` renvoie (texte brut, valeur) d'une réponse valide (statut vérifié, JSON
+        décodé) ou lève.
+        """
+        kind = None if disk_cache.disabled() else disk_cache.kind_for(method, path)
+        if kind is None:
+            return fetch()[1]
+        key = disk_cache.make_key(self._account(), method, path, params, body)
+        entry = disk_cache.lookup(key)
+        if entry is not None and entry.fresh:
+            try:
+                value = json.loads(entry.text) if as_json else entry.text
+                logger.debug("cache disque : copie fraîche (%s)", entry.kind)
+                return value
+            except ValueError:
+                entry = None  # copie illisible : on la remplace
+        stale = entry if entry is not None and entry.stale_ok else None
+        try:
+            text, value = fetch()
+        except LEXIS_FAILURES:
+            if stale is None:
+                raise
+            disk_cache.note_stale(stale)
+            return json.loads(stale.text) if as_json else stale.text
+        if not as_json and path.startswith("/api/document/records/") \
+                and not disk_cache.records_complete(text):
+            # Réponse sans contenu (IncompleteResponseError plus haut) : jamais stockée.
+            if stale is not None:
+                disk_cache.note_stale(stale)
+                return stale.text
+            return text
+        disk_cache.store(key, kind, text)
+        return value
+
+    def _fetch_json(self, method: str, url: str, path: str, **kwargs) -> tuple[str, Any]:
+        result = self._call(method, url, path, **kwargs)
+        return result["body"], handle_json_response(result, url)
+
     def get(self, path: str, params: dict[str, str] | None = None) -> dict[str, Any]:
         """Requête GET JSON vers l'API."""
         url = build_url(path, params)
         logger.debug("GET %s", url)
-        result = self._call("get", url, path, headers=self._headers())
-        return handle_json_response(result, url)
+        return self._cached(
+            "GET", path, params, None,
+            lambda: self._fetch_json("get", url, path, headers=self._headers()),
+            as_json=True)
 
     def post(self, path: str, body: dict[str, Any] | list | None = None) -> dict[str, Any] | list:
         """Requête POST JSON vers l'API (lectures : recherche, frise...)."""
         url = build_url(path)
         logger.debug("POST %s", url)
-        result = self._call(
-            "post", url, path, headers=self._headers(),
-            data=json.dumps(body) if body is not None else None)
-        return handle_json_response(result, url)
+        return self._cached(
+            "POST", path, None, body,
+            lambda: self._fetch_json(
+                "post", url, path, headers=self._headers(),
+                data=json.dumps(body) if body is not None else None),
+            as_json=True)
 
     def get_text(self, path: str) -> str:
         """Requête GET retournant du texte brut (pour SSE/event-stream)."""
         url = build_url(path)
         logger.debug("GET (text) %s", url)
-        result = self._call("get", url, path, headers=self._headers(content_type=None))
-        check_status(result, url)
-        return result["body"]
+
+        def fetch() -> tuple[str, str]:
+            result = self._call("get", url, path, headers=self._headers(content_type=None))
+            check_status(result, url)
+            return result["body"], result["body"]
+        return self._cached("GET", path, None, None, fetch, as_json=False)
 
     def post_binary(self, path: str, body: dict[str, Any] | None = None) -> bytes:
         """Requête POST retournant du binaire (pour PDF/DOCX)."""

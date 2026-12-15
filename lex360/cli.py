@@ -271,3 +271,46 @@ def _print_tree(nodes: list, indent: int = 0) -> None:
         click.echo(f"{prefix}- {node.title}")
         if node.children:
             _print_tree(node.children, indent + 1)
+
+
+# ──────────────────────────────────────────────
+# Diagnostic
+# ──────────────────────────────────────────────
+
+@main.command()
+@click.option("--effacer", is_flag=True, help="Supprime le journal des requêtes")
+def diagnostic(effacer):
+    """Diagnostic hors ligne du journal des requêtes Lexis 360 (~/.lex360/requests.jsonl)."""
+    from lex360 import __version__, request_log
+    from lex360.transport_curl import ca_bundle
+
+    if effacer:
+        n = request_log.clear()
+        click.echo(f"Journal effacé : {n} entrée(s) supprimée(s) ({request_log.LOG_PATH})")
+        return
+
+    entries = request_log.read_entries()
+    s = request_log.summarize(entries)
+    click.echo(f"Journal des requêtes : {request_log.LOG_PATH}")
+    if s["count"] == 0:
+        click.echo("Aucune entrée" + (" (journal désactivé : LEX360_NO_REQUEST_LOG est défini)."
+                                      if request_log.disabled() else "."))
+    else:
+        span = f" de {s['first']} à {s['last']} (UTC)" if s["first"] else ""
+        click.echo(f"{s['count']} entrée(s){span} "
+                   f"(plafond : {request_log.MAX_ENTRIES} entrées, ~{request_log.MAX_BYTES // 1024} Ko)")
+        for name, p in s["policies"].items():
+            click.echo(
+                f"  {name} : {p['count']} requête(s), {p['success_rate']:.0%} de succès, "
+                f"durée p50 {p['p50']:.2f} s / p95 {p['p95']:.2f} s / max {p['max']:.2f} s, "
+                f"{p['retry_share']:.0%} avec nouvelle tentative"
+            )
+            for kind, n in sorted(p["failures"].items()):
+                click.echo(f"    échec {kind} : {n}")
+        if s["versions"]:
+            click.echo(f"  versions lex360 : {', '.join(s['versions'])}")
+        if s["platforms"]:
+            click.echo(f"  plateformes : {', '.join(s['platforms'])}")
+    click.echo(f"lex360 {__version__} — plateforme {sys.platform} — certificats : {ca_bundle()}")
+    if request_log.disabled():
+        click.echo("Journal désactivé (LEX360_NO_REQUEST_LOG est défini).")

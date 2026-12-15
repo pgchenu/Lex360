@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from lex360 import auth, update_check
+from lex360 import auth, request_log, update_check
 from lex360 import client as client_mod
 from lex360.auth import (
     EXPIRY_BUFFER_SECONDS,
@@ -163,6 +163,21 @@ def _no_update_check(tmp_path_factory):
     mp = pytest.MonkeyPatch()
     mp.setenv(update_check.ENV_DISABLE, "1")
     mp.setattr(update_check, "CACHE_PATH", tmp_path_factory.mktemp("update") / "update_check.json")
+    yield
+    mp.undo()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _no_request_log(tmp_path_factory):
+    """Aucun journal de requêtes dans le vrai ~/.lex360 pendant la session de tests.
+
+    Le journal est désactivé (LEX360_NO_REQUEST_LOG=1) et son chemin redirigé vers un
+    répertoire temporaire ; les tests de `request_log` retirent la variable et remplacent
+    eux-mêmes `LOG_PATH`.
+    """
+    mp = pytest.MonkeyPatch()
+    mp.setenv(request_log.ENV_DISABLE, "1")
+    mp.setattr(request_log, "LOG_PATH", tmp_path_factory.mktemp("request-log") / "requests.jsonl")
     yield
     mp.undo()
 

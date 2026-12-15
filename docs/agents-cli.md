@@ -233,6 +233,7 @@ Voir aussi l’[avertissement](../README.md#avertissement) du README (secret pro
 - **Jeton expiré ou refusé**&nbsp;: renouvelez-le ([Claude Code](#renouveler-le-jeton-chaque-jour), [Vibe](#renouveler-le-jeton-chaque-jour-1)).
 - **L’agent n’utilise pas Lexis&nbsp;360**&nbsp;: demandez-le explicitement («&nbsp;utilise Lexis&nbsp;360&nbsp;», «&nbsp;appelle l’outil guide de lex360&nbsp;»).
 - **Besoin des détails techniques d’une erreur**&nbsp;: ajoutez la variable `LEX360_DEBUG=1` à côté de `LEX_TOKEN` (option `-e` de `claude mcp add`, ou table `[mcp_servers.env]` de Vibe). Voir [Débogage des erreurs](technique.md#débogage-des-erreurs).
+- **Signaler un problème de comportement de Lexis 360**&nbsp;: exécutez `uvx --from git+https://github.com/pgchenu/Lex360 lex360 diagnostic` dans un terminal (hors ligne, aucune donnée personnelle) et joignez sa sortie à votre [issue](https://github.com/pgchenu/Lex360/issues). Voir [Journal des requêtes](technique.md#journal-des-requêtes).
 
 Pour les autres cas, voir le [dépannage d’INSTALL.md](../INSTALL.md#dépannage) ou ouvrez une [issue](https://github.com/pgchenu/Lex360/issues) en joignant le message d’erreur.
 

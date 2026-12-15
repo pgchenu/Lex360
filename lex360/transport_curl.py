@@ -35,6 +35,7 @@ from lex360.exceptions import (
     safe_path,
     useful_headers,
 )
+from lex360 import request_log
 from lex360.transport import BASE_URL, build_url
 
 logger = logging.getLogger(__name__)
@@ -407,6 +408,7 @@ class CurlCffiTransport:
         t_start = time.monotonic()
         log: list[str] = []
         kinds: list[str] = []  # nature de chaque expiration (TIMEOUT_LABELS)
+        attempts: list[list] = []  # [durée, code curl ou None, nature ou None] par tentative
         last_exc: BaseException | None = None
         last_result: dict | None = None
         attempt = pol.attempt * scale
@@ -429,12 +431,14 @@ class CurlCffiTransport:
                 last_exc = e
                 code = _curl_code(e)
                 dt = time.monotonic() - t0
+                kind = None
                 if _is_timeout(e):
                     kind, nbytes = _timeout_kind(e, clipped=timeout < attempt - 1e-6)
                     kinds.append(kind)
                     outcome = f"{_timeout_label(kind, nbytes)} (curl 28)"
                 else:
                     outcome = f"curl {code if code is not None else '?'} {type(e).__name__}"
+                attempts.append([round(dt, 2), code, kind])
                 log.append(f"#{n} {dt:.2f} s : {outcome}")
                 _debug(f"{method.upper()} {safe_path(url)} tentative {n}/{limit} : "
                        f"{outcome} après {dt:.2f} s (plafond {timeout:.2f} s)")
@@ -446,6 +450,7 @@ class CurlCffiTransport:
             else:
                 status, body = result["status"], result["body"]
                 dt = time.monotonic() - t0
+                attempts.append([round(dt, 2), None, None])
                 log.append(f"#{n} {dt:.2f} s : HTTP {status}")
                 if (status in RETRYABLE_STATUS or _is_gateway_500(status, body)) or status == 429:
                     last_result = result
@@ -464,13 +469,47 @@ class CurlCffiTransport:
                     _debug(f"{method.upper()} {safe_path(url)} tentative {n}/{limit} : "
                            f"HTTP {status} après {dt:.2f} s")
                 else:
+                    self._log_request(method, pol, result, None, attempts, kinds,
+                                      time.monotonic() - t_start)
                     return result
             remaining = budget - (time.monotonic() - t_start)
             if n < limit and remaining > MIN_USEFUL_ATTEMPT * scale:
                 _debug(f"nouvelle tentative dans {min(wait, remaining / 2):.2f} s")
                 _sleep(min(wait, remaining / 2))
+        self._log_request(method, pol, last_result, last_exc, attempts, kinds,
+                          time.monotonic() - t_start)
         self._raise_final(method, url, log, last_exc, last_result, time.monotonic() - t_start,
                           kinds)
+
+    def _log_request(self, method: str, pol: Policy, result: dict | None,
+                     exc: BaseException | None, attempts: list, kinds: list,
+                     elapsed: float) -> None:
+        """Une entrée de journal par requête logique (après reprises).
+
+        Aucune donnée personnelle : jamais d'URL, de chemin, d'identifiant, de corps.
+        Ne lève jamais d'exception.
+        """
+        try:
+            if exc is not None:
+                outcome = kinds[-1] if kinds else "error"
+                status = None
+            elif result is not None:
+                status = result["status"]
+                outcome = "ok" if status < 400 else ("http_4xx" if status < 500 else "http_5xx")
+            else:
+                outcome, status = "error", None
+            content = (result or {}).get("content")
+            if isinstance(content, (bytes, bytearray)):
+                nbytes = len(content)
+            else:
+                body = (result or {}).get("body") or ""
+                nbytes = len(body.encode("utf-8", errors="replace")) if isinstance(body, str) else 0
+            record = request_log.build_record(
+                policy=pol.name, method=method, outcome=outcome, status=status,
+                duration=elapsed, attempt_list=attempts, nbytes=nbytes)
+            request_log.append(record)
+        except Exception as e:
+            logger.debug("journal des requêtes non écrit (%s)", type(e).__name__)
 
     def _raise_final(self, method, url, log, exc, result, elapsed, kinds=()):
         ctx = dict(method=method.upper(), path=safe_path(url), attempts=log)

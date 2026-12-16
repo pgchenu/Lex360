@@ -174,7 +174,7 @@ Gardez cette configuration dans `~/.vibe/config.toml`&nbsp;: **ne la mettez pas 
 
 ### Vérifier
 
-Lancez `vibe`, puis tapez `/mcp`&nbsp;: Lex360 doit figurer dans la liste des serveurs, et `/mcp lex360` affiche ses 16 outils. Posez ensuite une première question en mentionnant Lexis&nbsp;360, par exemple «&nbsp;Cherche “responsabilité du fait des choses” avec l’outil rechercher de Lex360, 3 résultats&nbsp;».
+Lancez `vibe`, puis tapez `/mcp`&nbsp;: Lex360 doit figurer dans la liste des serveurs, et `/mcp lex360` affiche ses 18 outils. Posez ensuite une première question en mentionnant Lexis&nbsp;360, par exemple «&nbsp;Cherche “responsabilité du fait des choses” avec l’outil rechercher de Lex360, 3 résultats&nbsp;».
 
 Bon à savoir&nbsp;: Vibe 3.2.3 regroupe les outils de Lex360 dans un connecteur `mcp_lex360` (l’agent les trouve, puis appelle par exemple `mcp_lex360.rechercher`)&#8239;; dans la configuration, les réglages par outil gardent la forme `lex360_<outil>`. Pour que Vibe ne demande pas d’autorisation à chaque recherche, vous pouvez ajouter à `~/.vibe/config.toml`&nbsp;:
 
@@ -233,7 +233,7 @@ Voir aussi l’[avertissement](../README.md#avertissement) du README (secret pro
 - **Jeton expiré ou refusé**&nbsp;: renouvelez-le ([Claude Code](#renouveler-le-jeton-chaque-jour), [Vibe](#renouveler-le-jeton-chaque-jour-1)).
 - **L’agent n’utilise pas Lexis&nbsp;360**&nbsp;: demandez-le explicitement («&nbsp;utilise Lexis&nbsp;360&nbsp;», «&nbsp;appelle l’outil guide de lex360&nbsp;»).
 - **Besoin des détails techniques d’une erreur**&nbsp;: ajoutez la variable `LEX360_DEBUG=1` à côté de `LEX_TOKEN` (option `-e` de `claude mcp add`, ou table `[mcp_servers.env]` de Vibe). Voir [Débogage des erreurs](technique.md#débogage-des-erreurs).
-- **Signaler un problème de comportement de Lexis 360**&nbsp;: exécutez `uvx --from git+https://github.com/pgchenu/Lex360 lex360 diagnostic` dans un terminal (hors ligne, aucune donnée personnelle) et joignez sa sortie à votre [issue](https://github.com/pgchenu/Lex360/issues). Voir [Journal des requêtes](technique.md#journal-des-requêtes).
+- **Erreurs répétées, lenteurs, signaler un problème**&nbsp;: demandez à l’agent «&nbsp;lance le diagnostic Lex360&nbsp;» (outil `diagnostic`&nbsp;: jeton, connexion à Lexis&nbsp;360, certificats, statistiques des dernières requêtes, avec l’action à faire), puis, si le problème persiste, «&nbsp;signale le problème&nbsp;» (outil `signaler_probleme`&nbsp;: lien vers une [issue](https://github.com/pgchenu/Lex360/issues) GitHub pré-remplie, que vous relisez et soumettez vous-même). Ni jeton ni identifiant de document dans le rapport. Hors agent, le même rapport s’obtient avec `uvx --from git+https://github.com/pgchenu/Lex360 lex360 diagnostic`. Voir [Diagnostic et signalement](technique.md#diagnostic-et-signalement).
 
 Pour les autres cas, voir le [dépannage d’INSTALL.md](../INSTALL.md#dépannage) ou ouvrez une [issue](https://github.com/pgchenu/Lex360/issues) en joignant le message d’erreur.
 

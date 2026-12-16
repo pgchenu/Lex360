@@ -501,15 +501,15 @@ class TestCli:
         t.get_text(DECISION)
         t.get(LINKS)
         runner = CliRunner()
-        out = runner.invoke(cli.main, ["diagnostic"]).output
-        assert "Cache disque :" in out
-        assert "2 entrée(s)" in out
-        assert "décisions : 1" in out and "liens et citations : 1" in out
-        assert "1 depuis le cache" in out
+        out = runner.invoke(cli.main, ["diagnostic", "--hors-ligne"]).output
+        assert "## Cache disque" in out
+        assert ": 2 entrée(s)" in out
+        assert "décisions 1 (1 à jour)" in out and "liens et citations 1 (1 à jour)" in out
+        assert "des lectures servies par le cache (1/" in out
         out = runner.invoke(cli.main, ["diagnostic", "--vider-cache"]).output
         assert "Cache vidé : 2 entrée(s)" in out
         assert disk_cache.stats()["entries"] == 0
 
     def test_diagnostic_without_cache_file(self, cache):
-        out = CliRunner().invoke(cli.main, ["diagnostic"]).output
+        out = CliRunner().invoke(cli.main, ["diagnostic", "--hors-ligne"]).output
         assert "vide (aucun fichier)" in out

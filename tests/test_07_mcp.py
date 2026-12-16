@@ -19,7 +19,7 @@ EXPECTED_TOOLS = {
     "guide", "rechercher", "rechercher_decision", "lire_doctrine", "lire_decision",
     "metadata_document", "liens_document", "frise_chronologique", "table_des_matieres",
     "lire_article_code", "lire_texte", "lire_texte_legal", "plan_texte",
-    "jurisprudence_citant", "doctrine_liee", "lister_codes",
+    "jurisprudence_citant", "doctrine_liee", "lister_codes", "diagnostic", "signaler_probleme",
 }
 
 

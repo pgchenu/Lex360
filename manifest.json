@@ -93,6 +93,14 @@
     {
       "name": "lire_texte",
       "description": "Lecture d'un document brut (publication officielle, JORF)"
+    },
+    {
+      "name": "diagnostic",
+      "description": "Diagnostic de Lex360 : jeton, connexion à Lexis 360, certificats, lenteurs, mise à jour"
+    },
+    {
+      "name": "signaler_probleme",
+      "description": "Prépare un ticket GitHub pré-rempli (avec le diagnostic) pour signaler un problème"
     }
   ],
   "user_config": {

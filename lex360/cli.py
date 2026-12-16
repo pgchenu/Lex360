@@ -277,81 +277,21 @@ def _print_tree(nodes: list, indent: int = 0) -> None:
 # Diagnostic
 # ──────────────────────────────────────────────
 
-def _size(n: int) -> str:
-    if n >= 1024 * 1024:
-        return f"{n / 1024 / 1024:.1f} Mo"
-    return f"{n / 1024:.1f} Ko" if n < 10 * 1024 else f"{n / 1024:.0f} Ko"
-
-
-def _echo_cache_stats() -> None:
-    from lex360 import disk_cache
-
-    s = disk_cache.stats()
-    click.echo(f"Cache disque : {s['path']}")
-    if s["disabled"]:
-        click.echo("  désactivé (LEX360_NO_CACHE est défini).")
-    if not s["exists"]:
-        click.echo("  vide (aucun fichier).")
-        return
-    click.echo(f"  {s['entries']} entrée(s), {_size(s['bytes'])} compressés "
-               f"(fichier {_size(s['file_bytes'])}, plafond {_size(s['max_bytes'])})")
-    labels = {"decision": "décisions", "doctrine": "doctrine", "legis": "codes et textes",
-              "graph": "liens et citations", "search": "recherches"}
-    for kind, k in sorted(s["by_kind"].items()):
-        click.echo(f"    {labels.get(kind, kind)} : {k['entries']} ({k['fresh']} à jour), "
-                   f"{_size(k['bytes'])}")
-    c = s["counters"]
-    hits, misses = c.get("hit", 0), c.get("miss", 0) + c.get("expired", 0)
-    if hits + misses:
-        click.echo(f"  lectures : {hits} depuis le cache, {misses} depuis Lexis "
-                   f"({hits / (hits + misses):.0%} de réussite du cache)")
-    if c.get("stale"):
-        click.echo(f"  copies périmées servies pendant une panne de Lexis : {c['stale']}")
-    if c.get("evicted"):
-        click.echo(f"  entrées évincées (plafond atteint) : {c['evicted']}")
-
-
 @main.command()
+@click.option("--hors-ligne", "offline", is_flag=True,
+              help="Sans le test de connexion à Lexis 360 (aucune requête réseau)")
 @click.option("--effacer", is_flag=True, help="Supprime le journal des requêtes")
 @click.option("--vider-cache", "vider_cache", is_flag=True,
               help="Vide le cache disque des documents (~/.lex360/cache.sqlite3)")
-def diagnostic(effacer, vider_cache):
-    """Diagnostic hors ligne du journal des requêtes et du cache disque (~/.lex360)."""
-    from lex360 import __version__, disk_cache, request_log
-    from lex360.transport_curl import ca_bundle
+def diagnostic(offline, effacer, vider_cache):
+    """Diagnostic : version, certificats, jeton, test de connexion, journal, cache.
+
+    Même rapport que l'outil MCP `diagnostic`, sans secret ni identifiant de document :
+    il peut être joint tel quel à une issue GitHub.
+    """
+    from lex360 import diagnostic as diag
 
     if effacer or vider_cache:
-        if effacer:
-            n = request_log.clear()
-            click.echo(f"Journal effacé : {n} entrée(s) supprimée(s) ({request_log.LOG_PATH})")
-        if vider_cache:
-            n = disk_cache.clear()
-            click.echo(f"Cache vidé : {n} entrée(s) supprimée(s) ({disk_cache.CACHE_PATH})")
+        click.echo(diag.maintenance(vider_cache=vider_cache, effacer_journal=effacer))
         return
-
-    entries = request_log.read_entries()
-    s = request_log.summarize(entries)
-    click.echo(f"Journal des requêtes : {request_log.LOG_PATH}")
-    if s["count"] == 0:
-        click.echo("Aucune entrée" + (" (journal désactivé : LEX360_NO_REQUEST_LOG est défini)."
-                                      if request_log.disabled() else "."))
-    else:
-        span = f" de {s['first']} à {s['last']} (UTC)" if s["first"] else ""
-        click.echo(f"{s['count']} entrée(s){span} "
-                   f"(plafond : {request_log.MAX_ENTRIES} entrées, ~{request_log.MAX_BYTES // 1024} Ko)")
-        for name, p in s["policies"].items():
-            click.echo(
-                f"  {name} : {p['count']} requête(s), {p['success_rate']:.0%} de succès, "
-                f"durée p50 {p['p50']:.2f} s / p95 {p['p95']:.2f} s / max {p['max']:.2f} s, "
-                f"{p['retry_share']:.0%} avec nouvelle tentative"
-            )
-            for kind, n in sorted(p["failures"].items()):
-                click.echo(f"    échec {kind} : {n}")
-        if s["versions"]:
-            click.echo(f"  versions lex360 : {', '.join(s['versions'])}")
-        if s["platforms"]:
-            click.echo(f"  plateformes : {', '.join(s['platforms'])}")
-    _echo_cache_stats()
-    click.echo(f"lex360 {__version__} — plateforme {sys.platform} — certificats : {ca_bundle()}")
-    if request_log.disabled():
-        click.echo("Journal désactivé (LEX360_NO_REQUEST_LOG est défini).")
+    click.echo(diag.run(network=not offline))

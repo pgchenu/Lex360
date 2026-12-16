@@ -199,6 +199,38 @@ def _no_disk_cache(tmp_path_factory):
     disk_cache.reset_state()
 
 
+class _NoNetworkCurl:
+    """Remplace curl dans le test de connexion de `diagnostic` : aucune requête réelle."""
+
+    def setopt(self, *a):
+        pass
+
+    def impersonate(self, *a, **kw):
+        pass
+
+    def perform(self):
+        from curl_cffi import CurlError
+        raise CurlError("réseau interdit pendant les tests", 7)
+
+    def getinfo(self, *a):
+        return 0
+
+    def close(self):
+        pass
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _no_diagnostic_network():
+    """Le test de connexion de `diagnostic` ne contacte jamais Lexis pendant les tests ;
+    les tests du diagnostic remplacent eux-mêmes `_curl_factory`."""
+    from lex360 import diagnostic
+
+    mp = pytest.MonkeyPatch()
+    mp.setattr(diagnostic, "_curl_factory", _NoNetworkCurl)
+    yield
+    mp.undo()
+
+
 @pytest.fixture(scope="session")
 def token():
     """Jeton JWT valide lu dans LEX_TOKEN. Skip le test si absent, mal formé ou expiré."""

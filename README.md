@@ -79,7 +79,7 @@ Le guide complet est dans [docs/agents-cli.md](docs/agents-cli.md)&nbsp;: Claude
 
 ## Dépannage
 
-Les cas courants&nbsp;: «&nbsp;Extensions&nbsp;» introuvable, fichier `.mcpb` refusé, extension qui ne démarre pas, erreur de jeton, favori qui ne copie rien, Claude qui n’utilise pas Lexis&nbsp;360, «&nbsp;ça marchait hier&nbsp;». Premier réflexe&nbsp;: quitter complètement Claude Desktop (menu «&nbsp;Quitter&nbsp;», pas seulement la fenêtre) et le relancer&#8239;; si le problème est un jeton, [renouvelez-le](#renouveler-le-jeton). La liste complète est dans le [dépannage d’INSTALL.md](INSTALL.md#dépannage). Sinon, ouvrez une [issue](https://github.com/pgchenu/Lex360/issues) en joignant le message d’erreur.
+Les cas courants&nbsp;: «&nbsp;Extensions&nbsp;» introuvable, fichier `.mcpb` refusé, extension qui ne démarre pas, erreur de jeton, favori qui ne copie rien, Claude qui n’utilise pas Lexis&nbsp;360, «&nbsp;ça marchait hier&nbsp;». Premier réflexe&nbsp;: quitter complètement Claude Desktop (menu «&nbsp;Quitter&nbsp;», pas seulement la fenêtre) et le relancer&#8239;; si le problème est un jeton, [renouvelez-le](#renouveler-le-jeton). Ensuite, demandez à Claude «&nbsp;lance le diagnostic Lex360&nbsp;»&nbsp;: il vérifie le jeton, la connexion à Lexis&nbsp;360 et les certificats, et dit quoi faire. La liste complète est dans le [dépannage d’INSTALL.md](INSTALL.md#dépannage). Si le problème persiste, demandez à Claude de «&nbsp;signaler le problème&nbsp;»&nbsp;: il prépare une [issue](https://github.com/pgchenu/Lex360/issues) GitHub pré-remplie, que vous relisez puis soumettez.
 
 ## Avertissement
 
@@ -94,7 +94,7 @@ Les cas courants&nbsp;: «&nbsp;Extensions&nbsp;» introuvable, fichier `.mcpb` 
 
 ## Documentation technique
 
-Pour utiliser Lex360 dans Claude Code, Mistral Vibe ou un autre client MCP&nbsp;: [docs/agents-cli.md](docs/agents-cli.md). Pour les développeurs&nbsp;: [docs/technique.md](docs/technique.md) (architecture, authentification, liste des 16 outils MCP et de leurs paramètres, client Python, ligne de commande, tests, publication d’une version) et [docs/api-lexis360.md](docs/api-lexis360.md) (notes de rétro-ingénierie sur l’API de Lexis&nbsp;360).
+Pour utiliser Lex360 dans Claude Code, Mistral Vibe ou un autre client MCP&nbsp;: [docs/agents-cli.md](docs/agents-cli.md). Pour les développeurs&nbsp;: [docs/technique.md](docs/technique.md) (architecture, authentification, liste des 18 outils MCP et de leurs paramètres, client Python, ligne de commande, tests, publication d’une version) et [docs/api-lexis360.md](docs/api-lexis360.md) (notes de rétro-ingénierie sur l’API de Lexis&nbsp;360).
 
 ## Licence
 

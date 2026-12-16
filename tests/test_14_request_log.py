@@ -287,21 +287,17 @@ def test_summarize_aggregates(synthetic_log):
 
 
 def test_diagnostic_command_output(synthetic_log):
-    out = CliRunner().invoke(cli_main, ["diagnostic"]).output
-    assert f"{rl.LOG_PATH}" in out
-    assert "4 entrée(s)" in out
-    assert "search : 2 requête(s), 100% de succès" in out
-    assert "p50 0.20 s / p95 0.40 s / max 0.40 s" in out
-    assert "document : 2 requête(s), 0% de succès" in out
-    assert "50% avec nouvelle tentative" in out
-    assert "échec http_5xx (500) : 1" in out
-    assert "échec no_byte : 1" in out
-    assert f"lex360 {__version__}" in out and "certificats :" in out
+    out = CliRunner().invoke(cli_main, ["diagnostic", "--hors-ligne"]).output
+    assert "## Journal des requêtes" in out
+    assert "- 4 requête(s)" in out
+    assert "| recherche | 2 | 100% | 0.20 s | 0.40 s | 0.40 s | 0% | — |" in out
+    assert "| contenu | 2 | 0% | 3.00 s | 6.00 s | 6.00 s | 50% | HTTP 500 ×1, aucun octet reçu" in out
+    assert f"Lex360 {__version__}" in out and "Certificats : certifi" in out
 
 
 def test_diagnostic_empty_log(log_path):
-    out = CliRunner().invoke(cli_main, ["diagnostic"]).output
-    assert "Aucune entrée" in out
+    out = CliRunner().invoke(cli_main, ["diagnostic", "--hors-ligne"]).output
+    assert "Aucune requête enregistrée" in out
 
 
 def test_diagnostic_effacer(synthetic_log):

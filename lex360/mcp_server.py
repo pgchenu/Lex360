@@ -13,6 +13,7 @@ import json
 import logging
 import sys
 import threading
+import time
 from datetime import datetime
 from typing import Annotated, Literal
 
@@ -26,8 +27,9 @@ from lex360 import disk_cache, legis, update_check
 from lex360.legis import format_codes
 from lex360.client import Lex360Client
 from lex360.exceptions import (
-    AuthError, IncompleteResponseError, Lex360Error, NetworkError, NotFoundError,
-    ServerError, debug_enabled, full_traceback, redact, technical_details,
+    APIError, AuthError, CertificateError, FingerprintBlockedError, GraphTimeoutError,
+    IncompleteResponseError, Lex360Error, NetworkError, NotFoundError, ServerError,
+    debug_enabled, full_traceback, redact, technical_details,
 )
 
 logger = logging.getLogger(__name__)
@@ -44,9 +46,13 @@ mcp = FastMCP(
         "LexisNexis, navigation inter-documents. Pour lire un article de code ou un texte de loi, "
         "appelez directement `lire_texte_legal`. Commencez par l'outil `guide` pour le panorama. "
         "Lex360 est la source principale ; si Lexis 360 est indisponible, un serveur MCP OpenLégi "
-        "(Légifrance) connecté peut servir de repli pour les textes, en le signalant à l'utilisateur."
+        "(Légifrance) connecté peut servir de repli pour les textes, en le signalant à l'utilisateur. "
+        "En cas d'erreurs répétées (jeton, réseau, lenteurs), appelez `diagnostic` ; pour un "
+        "problème persistant, proposez `signaler_probleme` (ticket GitHub pré-rempli)."
     ),
 )
+
+_SERVER_STARTED = time.time()  # affiché par `diagnostic` (redémarrage après un nouveau jeton ?)
 
 # ──────────────────────────────────────────────
 # Client singleton lazy
@@ -261,6 +267,12 @@ L'accès nécessite un token JWT Lexis 360, valide 24 heures, fourni à
 l'environnement via `LEX_TOKEN` (ou la configuration `user_config.lex_token`
 du bundle `.mcpb`). Si tu reçois une erreur d'authentification, le token doit
 être renouvelé côté utilisateur.
+
+## En cas de problème
+
+Erreurs répétées ou lenteurs : appelle `diagnostic` (cause et action à faire).
+Problème persistant ou bug : propose `signaler_probleme` (ticket GitHub pré-rempli,
+que l'utilisateur relit et soumet lui-même).
 """
 
 
@@ -314,6 +326,12 @@ def _guide_impl(contexte_juridique: str = "") -> str:
         "à l'utilisateur, car OpenLégi ne fournit ni doctrine ni annotations LexisNexis. "
         "Une réponse commençant par « ⚠️ Lexis 360 ne répond pas : version en cache du … » vient "
         "d'une copie locale déjà consultée : utilisable, mais signalez sa date à l'utilisateur.\n"
+    )
+    parts.append(
+        "## En cas de problème\n"
+        "Erreurs répétées, lenteurs, jeton refusé : `diagnostic` en donne la cause et l'action à "
+        "faire. Problème persistant ou bug : proposez `signaler_probleme` (ticket GitHub "
+        "pré-rempli que l'utilisateur relit et soumet).\n"
     )
     if not contexte_lower or any(k in contexte_lower for k in ("code", "article", "loi", "décret", "ordonnance", "codes")):
         parts.append("## Codes acceptés dans `code`\n")
@@ -386,7 +404,39 @@ def _handle_error(e: Exception, tool_name: str | None = None, doctrine: bool = F
     hint = _openlegi_fallback_hint(e, tool_name, doctrine)
     if hint:
         out = f"{out}\n\n{hint}"
+    if _wants_report_hint(e):
+        out = f"{out}\n\n{_REPORT_HINT}"
     return out
+
+
+# Ligne unique (diagnostic + signalement) en fin de message d'erreur, après l'indice
+# OpenLégi et avant l'avis de mise à jour. Jamais pour les erreurs que l'utilisateur corrige
+# lui-même (jeton absent/expiré/refusé, document introuvable, saisie invalide), ni pour la
+# limite connue du graphe de liens (GraphTimeoutError, message dédié).
+_REPORT_HINT = (
+    "Si le problème persiste : l'outil `diagnostic` en cherche la cause, et "
+    "`signaler_probleme` prépare un ticket GitHub pré-rempli (proposez-le à l'utilisateur)."
+)
+_lexis_failures = 0  # pannes passagères de Lexis vues par ce processus
+_lexis_failures_lock = threading.Lock()
+
+
+def _wants_report_hint(e: Exception) -> bool:
+    """Bug probable ou panne persistante : immédiatement pour les erreurs déterministes
+    (certificat, client bloqué, réponse ou exception inattendue), à partir de la deuxième
+    pour les pannes passagères de Lexis (blocage, réseau, 5xx, réponse incomplète)."""
+    global _lexis_failures
+    if not isinstance(e, Lex360Error):
+        return True  # exception inattendue : bug de Lex360
+    if isinstance(e, (CertificateError, FingerprintBlockedError)) or type(e) is APIError:
+        return True
+    if isinstance(e, GraphTimeoutError):
+        return False
+    if isinstance(e, (NetworkError, ServerError, IncompleteResponseError)):
+        with _lexis_failures_lock:
+            _lexis_failures += 1
+            return _lexis_failures >= 2
+    return False
 
 
 # ──────────────────────────────────────────────
@@ -728,7 +778,7 @@ def _with_stale_note(result, stale: list[float]):
     return f"{note}\n\n{result}"
 
 
-def _tool(*, always_notice: bool = False, network: bool = True, **kw):
+def _tool(*, always_notice: bool = False, network: bool = True, notice: bool = True, **kw):
     """`@mcp.tool(...)` exécuté dans un thread, avec l'avis de mise à jour en fin de texte.
 
     Le corps des outils est synchrone (curl_cffi bloquant, jusqu'à ~25 s). FastMCP appelle
@@ -736,8 +786,9 @@ def _tool(*, always_notice: bool = False, network: bool = True, **kw):
     tout le serveur (appels parallèles sérialisés, annulations et pings en attente). On
     enregistre donc une coroutine qui délègue le corps à un thread de travail
     (`anyio.to_thread.run_sync`), au plus MAX_CONCURRENT_CALLS à la fois pour les outils
-    réseau. `network=False` (guide, lister_codes : purement locaux) : pas de file d'attente
-    derrière Lexis.
+    réseau. `network=False` (guide, lister_codes, diagnostic, signaler_probleme) : pas de file
+    d'attente derrière Lexis. `notice=False` : pas d'avis de mise à jour (diagnostic et
+    signaler_probleme donnent déjà la version).
 
     Annulation par le client : le thread va jusqu'au bout (une requête curl ne s'interrompt
     pas) et garde sa place dans le limiteur ; son résultat est ensuite écarté.
@@ -760,8 +811,10 @@ def _tool(*, always_notice: bool = False, network: bool = True, **kw):
                     result = fn(*args, **kwargs)
             finally:
                 _current_tool.reset(token)
-            return update_check.with_notice(_with_stale_note(result, stale),
-                                            always=always_notice)
+            result = _with_stale_note(result, stale)
+            if not notice:  # diagnostic, signaler_probleme : la version y figure déjà
+                return result
+            return update_check.with_notice(result, always=always_notice)
 
         @functools.wraps(fn)
         async def run_in_thread(**kwargs):
@@ -1092,6 +1145,74 @@ def lire_texte(doc_id: str) -> str:
         return _lire_texte_impl(client, doc_id)
     except Exception as e:
         return _handle_error(e)
+
+
+def _in_flight() -> tuple[int, int] | None:
+    """Appels réseau en cours / plafond (lecture d'un compteur, depuis n'importe quel thread)."""
+    state = _limiter_state
+    if state is None:
+        return (0, MAX_CONCURRENT_CALLS)
+    return (int(state[1].borrowed_tokens), MAX_CONCURRENT_CALLS)
+
+
+@_tool(
+    network=False,  # hors du limiteur : le diagnostic doit répondre même si 4 appels sont bloqués
+    notice=False,
+    description=(
+        "Diagnostic de Lex360, à appeler quand les outils échouent de façon répétée, sont lents ou "
+        "quand l'utilisateur le demande (« lance le diagnostic Lex360 »). Rapport Markdown : version "
+        "et mise à jour disponible, certificats, état du jeton (présence, source, expiration — jamais "
+        "le jeton), test de connexion en direct à Lexis 360 (durées DNS/TLS/premier octet, ≤ 6 s), "
+        "statistiques des dernières requêtes (succès, durées, blocages), cache disque, réglages, et "
+        "une interprétation avec les actions à faire. Sans secret ni identifiant de document : "
+        "l'utilisateur peut le transmettre au développeur. `test_reseau=False` : sans requête. "
+        "`vider_cache` et `effacer_journal` suppriment des données locales : ne les mettre à True "
+        "QUE si l'utilisateur le demande explicitement."
+    ),
+)
+def diagnostic(
+    test_reseau: Annotated[bool, Field(description="Tester la connexion à Lexis 360 (une requête légère, ≤ 6 s).")] = True,
+    vider_cache: Annotated[bool, Field(description="Vider le cache disque des documents. Uniquement sur demande explicite de l'utilisateur.")] = False,
+    effacer_journal: Annotated[bool, Field(description="Effacer le journal des requêtes. Uniquement sur demande explicite de l'utilisateur.")] = False,
+) -> str:
+    """Diagnostic (jeton, réseau, certificats, journal, cache) ou maintenance explicite."""
+    from lex360 import diagnostic as diag
+
+    try:
+        if vider_cache or effacer_journal:
+            done = diag.maintenance(vider_cache=vider_cache, effacer_journal=effacer_journal)
+            return f"{done}\n\nRelancez `diagnostic` pour un nouvel état."
+        return diag.run(network=test_reseau, in_flight=_in_flight(), started=_SERVER_STARTED)
+    except Exception as e:  # pragma: no cover - garde-fou
+        return f"❌ Diagnostic impossible ({type(e).__name__}) : {redact(e)}"
+
+
+@_tool(
+    network=False,
+    notice=False,
+    description=(
+        "Prépare un ticket GitHub pré-rempli pour signaler un problème de Lex360 au développeur : "
+        "renvoie un lien à donner à l'utilisateur (rien n'est envoyé ; il relit et soumet lui-même, "
+        "compte GitHub requis) et un aperçu. Le ticket contient le diagnostic (sans secret) et le "
+        "message d'erreur (jeton et identifiants de documents masqués). À proposer quand une erreur "
+        "persiste ou semble être un bug, ou sur demande. `description` : résumé TECHNIQUE de ce "
+        "qui s'est passé (outil, symptôme, fréquence) ; n'y mettez JAMAIS d'élément confidentiel "
+        "(noms de parties, faits d'une affaire, termes de recherche, identifiants de documents) "
+        "sauf si l'utilisateur l'a lui-même écrit pour le ticket."
+    ),
+)
+def signaler_probleme(
+    description: Annotated[str, Field(description="Résumé technique du problème, sans élément confidentiel.")] = "",
+    outil_concerne: Annotated[str, Field(description="Nom de l'outil Lex360 en échec, ex. « lire_decision ».")] = "",
+    message_erreur: Annotated[str, Field(description="Message d'erreur reçu (copié tel quel ; il sera nettoyé).")] = "",
+) -> str:
+    """Lien GitHub « nouvelle issue » pré-rempli, avec le diagnostic."""
+    from lex360 import issue_report
+
+    try:
+        return issue_report.run(description, outil_concerne, message_erreur)
+    except Exception as e:  # pragma: no cover - garde-fou
+        return f"❌ Signalement impossible ({type(e).__name__}) : {redact(e)}"
 
 
 # ──────────────────────────────────────────────

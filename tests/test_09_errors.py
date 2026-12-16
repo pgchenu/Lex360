@@ -17,6 +17,12 @@ from lex360.exceptions import (
 from lex360.transport_curl import CurlCffiTransport, check_status
 
 
+@pytest.fixture(autouse=True)
+def _fresh_failure_count(monkeypatch):
+    """Compteur de pannes Lexis du processus remis à zéro (ligne diagnostic/signalement)."""
+    monkeypatch.setattr(mcp_server, "_lexis_failures", 0)
+
+
 @pytest.fixture
 def mgr(tmp_path, monkeypatch):
     monkeypatch.delenv("LEX_TOKEN", raising=False)

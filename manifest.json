@@ -2,7 +2,7 @@
   "manifest_version": "0.4",
   "name": "lex360",
   "display_name": "Lex360",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Doctrine juridique française, jurisprudence enrichie, codes annotés, législation et réglementation (avec annotations LexisNexis) et navigation inter-documents via Lexis 360 Intelligence.",
   "long_description": "Lex360 branche votre abonnement **Lexis 360 Intelligence** sur Claude : fascicules JurisClasseur, revues, jurisprudence, codes annotés (version à une date), lois, décrets, conventions collectives et liens entre documents. Un abonnement personnel actif est nécessaire ; le jeton de connexion (valable environ 24 h) se colle dans les réglages de l'extension. Extension non officielle, sans lien avec LexisNexis.\n\nEn cas de problème, demandez à Claude de lancer l'outil `diagnostic` (jeton, connexion, certificats, lenteurs) ; `signaler_probleme` prépare un ticket GitHub pré-rempli que vous relisez et envoyez vous-même.\n\n**Données locales et réseau.** L'extension contacte Lexis 360 avec votre jeton et, une fois par jour, l'API publique de GitHub pour vérifier si une nouvelle version existe (seul le numéro de version de l'extension est transmis). Elle conserve dans le dossier `.lex360` de votre dossier personnel un cache des réponses de Lexis 360 (100 Mo au plus, servi en secours si Lexis est indisponible) et un journal des 500 dernières requêtes (durées et résultats, sans contenu, identifiant ni jeton). Chacun se désactive dans les réglages de l'extension.",
   "icon": "logo.png",

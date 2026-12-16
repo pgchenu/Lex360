@@ -193,6 +193,7 @@ class Lex360Client:
             extract_sections,
             extract_paragraphs,
             fascicule_info,
+            fascicule_title,
         )
 
         html = get_content(self.transport, doc_id)
@@ -212,7 +213,9 @@ class Lex360Client:
         if not roots or len(markdown) < _TOC_FALLBACK_THRESHOLD:
             return markdown
 
-        toc = toc_to_dict(roots, markdown, doc_id=doc_id)
+        # Titre du fascicule (méta `hierlev`) plutôt que le premier titre (« Points-clés ») ;
+        # pour un article de revue, le premier titre est bien celui de l'article.
+        toc = toc_to_dict(roots, markdown, doc_id=doc_id, title=fascicule_title(html))
         info = fascicule_info(markdown)
         if info:
             # Après l'en-tête, avant la liste des sections (plus lisible dans le JSON).

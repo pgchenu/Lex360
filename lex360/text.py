@@ -653,6 +653,25 @@ def extract_paragraphs(full_markdown: str, numbers: list[int]) -> str:
     return "\n\n---\n\n".join(parts)
 
 
+_HIERLEV_RE = re.compile(r'<meta\s+name="hierlev"\s+content="([^"]*)"')
+_FASC_TITLE_RE = re.compile(r"(Fasc\.\s*[^\s:]+\s*:\s*\S.*)$", re.S)
+
+
+def fascicule_title(html: str) -> str:
+    """Titre d'un fascicule JurisClasseur (« Fasc. 18-40 : Droit disciplinaire »), lu dans la
+    méta `hierlev` (« JurisClasseur Travail TraitéFasc. 18-40 : Droit disciplinaire ») ; "" sinon.
+
+    Le premier titre du corps est souvent « Points-clés » : il ne nomme pas le document.
+    """
+    import html as html_mod
+
+    m = _HIERLEV_RE.search(html)
+    if not m:
+        return ""
+    t = _FASC_TITLE_RE.search(html_mod.unescape(m.group(1)))
+    return _WS_RE.sub(" ", t.group(1)).strip() if t else ""
+
+
 _DATE_FR = r"(\d{1,2}(?:er)?\s+[^\W\d_]+\s+\d{4})"
 
 

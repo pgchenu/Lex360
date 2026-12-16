@@ -322,6 +322,20 @@ class TestFascicule:
         # défaut 8000 : sections courtes non paginées
         assert "_[page" not in _lire_doctrine_impl(c, "EN_TEST", sections=["s1"])
 
+    def test_toc_title_is_the_fascicle_title(self):
+        """Méta `hierlev` (collection soudée au n° de fascicule) plutôt que « Points-clés »."""
+        from lex360.mcp_server import _lire_doctrine_impl
+        from tests.conftest import sse_stream, stub_client
+        html = FASCICULE_HTML.replace(
+            "<body>", '<body><div id="Fascicule"><meta name="hierlev" content="JurisClasseur '
+            'ExempleFasc. 18-40 : Droit d&#x2019;exemple&#xA;   "/><h2>Points-clés</h2>', 1)
+        data = json.loads(_lire_doctrine_impl(stub_client(get_text=sse_stream(html)), "EN_TEST"))
+        assert data["title"] == "Fasc. 18-40 : Droit d’exemple"
+        assert data["sections"][0]["title"] == "Points-clés"
+        # sans méta (article de revue) : premier titre, comme avant
+        data = json.loads(_lire_doctrine_impl(_fascicule_client(), "EN_TEST"))
+        assert data["title"] == "Introduction"
+
     def test_page_beyond_last_is_explicit(self):
         from lex360.mcp_server import _lire_doctrine_impl
         c = _fascicule_client()

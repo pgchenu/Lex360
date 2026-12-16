@@ -132,17 +132,19 @@ def _collect_inline_text(tag: Tag) -> str:
     parts: list[str] = []
     for child in tag.children:
         if isinstance(child, NavigableString):
-            parts.append(str(child))
+            if _is_text(child):
+                parts.append(str(child))
             continue
         if not isinstance(child, Tag):
             continue
         if child.name == "br":
             parts.append("\n")
-        elif child.name in _INLINE_TAGS or _is_inline_container(child):
+        elif child.name in _INLINE_TAGS:
             parts.append(_collect_inline_text(child))
         else:
-            # Bloc inattendu dans un contexte inline : saut de ligne
-            parts.append("\n" + child.get_text() + "\n")
+            # Bloc dans un contexte inline : séparé de ses voisins (« Cour de cassation »
+            # puis « Chambre sociale », jamais « cassationChambre »)
+            parts.append("\n" + flat_text(child) + "\n")
     result = "".join(parts)
     # Normaliser les sauts de ligne internes au paragraphe en espaces
     result = result.replace("\n", " ")
@@ -154,7 +156,7 @@ def _walk_text(element: Tag, parts: list[str]) -> None:
     """Parcourt le DOM et extrait du texte brut avec sauts de ligne aux blocs."""
     for child in element.children:
         if isinstance(child, NavigableString):
-            text = str(child).strip()
+            text = str(child).strip() if _is_text(child) else ""
             if text:
                 # Texte orphelin au niveau bloc — l'ajouter au dernier paragraphe
                 if parts and not parts[-1].endswith("\n"):
@@ -168,7 +170,7 @@ def _walk_text(element: Tag, parts: list[str]) -> None:
         name = child.name
 
         if name in ("h1", "h2", "h3", "h4", "h5", "h6"):
-            text = child.get_text(strip=True)
+            text = flat_text(child)
             if text:
                 parts.append("")
                 parts.append(text)
@@ -244,7 +246,7 @@ def _walk(element: Tag, parts: list[str]) -> None:
     """Parcourt récursivement l'arbre DOM et génère du Markdown."""
     for child in element.children:
         if isinstance(child, NavigableString):
-            text = str(child).strip()
+            text = str(child).strip() if _is_text(child) else ""
             if text:
                 # Texte orphelin au niveau bloc — rattacher au dernier paragraphe
                 if parts and parts[-1] and not parts[-1].startswith("#") and parts[-1] != "---":
@@ -260,7 +262,7 @@ def _walk(element: Tag, parts: list[str]) -> None:
 
         # Headings
         if name in _HEADING_LEVELS:
-            text = child.get_text(strip=True)
+            text = flat_text(child)
             if text:
                 parts.append("")
                 parts.append(f"{_HEADING_LEVELS[name]} {text}")
@@ -318,10 +320,25 @@ def _inline_text(tag: Tag) -> str:
     Gère récursivement les tags inline imbriqués (span, a, etc.)
     courants dans le HTML Lexis 360.
     """
+    result = _inline_raw(tag)
+    # Normaliser les sauts de ligne HTML (et <br>) en espaces
+    result = result.replace("\n", " ")
+    result = re.sub(r"[ \t]+", " ", result)
+    return result.strip()
+
+
+def _inline_raw(tag: Tag) -> str:
+    """Texte inline sans retrait des blancs aux bords des éléments imbriqués.
+
+    Les blancs entre éléments (`<span class="pnum">§ 2 </span> </a><span>Enjeu`) et les
+    <br> d'un élément imbriqué (`<span>Isabelle Beyneix</span><span><br/>Professeure`)
+    séparent des mots : les retirer à chaque niveau les soudait (« § 2Enjeu »).
+    """
     parts: list[str] = []
     for child in tag.children:
         if isinstance(child, NavigableString):
-            parts.append(str(child))
+            if _is_text(child):
+                parts.append(str(child))
             continue
         if not isinstance(child, Tag):
             continue
@@ -331,25 +348,59 @@ def _inline_text(tag: Tag) -> str:
             continue
 
         # Récurser dans les tags inline pour préserver le flux
-        inner = _inline_text(child)
+        inner = _inline_raw(child)
         if not inner.strip():
+            if inner:  # élément vide d'un blanc (`<a> </a>`) : garde la séparation
+                parts.append(" ")
             continue
+        if child.name in _BLOCK_TAGS:
+            inner = f" {inner} "  # bloc dans un contexte inline : jamais collé au voisin
 
-        if child.name in ("b", "strong"):
-            parts.append(f"**{inner.strip()}**")
-        elif child.name in ("i", "em"):
-            parts.append(f"*{inner.strip()}*")
-        elif child.name == "sup":
-            parts.append(f"^{inner.strip()}")
+        if child.name in ("b", "strong", "i", "em", "sup"):
+            core = inner.strip()
+            lead = " " if inner[:1].isspace() else ""
+            trail = " " if inner[-1:].isspace() else ""
+            mark = {"b": "**{}**", "strong": "**{}**", "i": "*{}*", "em": "*{}*", "sup": "^{}"}[child.name]
+            parts.append(lead + mark.format(core) + trail)
         else:
             # span, a, cite, abbr, etc. → texte inline direct
             parts.append(inner)
 
-    result = "".join(parts)
-    # Normaliser les sauts de ligne HTML en espaces (sauf <br> explicites, déjà gérés)
-    result = result.replace("\n", " ")
-    result = re.sub(r"[ \t]+", " ", result)
-    return result.strip()
+    return "".join(parts)
+
+
+def _is_text(node: NavigableString) -> bool:
+    """Texte du document (exclut commentaires, CDATA de script, déclarations)."""
+    return type(node) is NavigableString
+
+
+def flat_text(tag: Tag) -> str:
+    """Texte d'un élément sur une ligne, blancs normalisés, sans souder les mots.
+
+    Contrairement à `get_text(strip=True)`, garde les blancs entre éléments (« I. <a> </a>
+    <span>Introduction » → « I. Introduction ») et sépare les blocs imbriqués
+    (`<h2><div>Cour de cassation</div><h2>Chambre sociale</h2></h2>`).
+    """
+    out: list[str] = []
+
+    def walk(el: Tag) -> None:
+        for child in el.children:
+            if isinstance(child, NavigableString):
+                if _is_text(child):
+                    out.append(str(child))
+            elif isinstance(child, Tag):
+                sep = child.name in _BLOCK_TAGS or child.name == "br"
+                if sep:
+                    out.append(" ")
+                walk(child)
+                if sep:
+                    out.append(" ")
+
+    walk(tag)
+    return _WS_RE.sub(" ", "".join(out)).strip()
+
+
+_WS_RE = re.compile(r"[ \t\r\n\f\v]+")  # pas l'espace insécable, gardé tel quel
 
 
 def _block_text(tag: Tag) -> str:
@@ -418,7 +469,7 @@ def build_toc(html: str) -> tuple[list[HeadingNode], dict[str, HeadingNode]]:
     stack: list[HeadingNode] = []
 
     for tag in headings:
-        title = tag.get_text(strip=True)
+        title = flat_text(tag)
         if not title:
             continue
         level = int(tag.name[1])
@@ -634,7 +685,7 @@ def _table_to_markdown(table: Tag) -> str:
     """Convertit un tableau HTML en tableau Markdown."""
     rows: list[list[str]] = []
     for tr in table.find_all("tr"):
-        cells = [cell.get_text(strip=True) for cell in tr.find_all(["th", "td"])]
+        cells = [flat_text(cell) for cell in tr.find_all(["th", "td"])]
         if cells:
             rows.append(cells)
 

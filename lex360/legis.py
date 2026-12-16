@@ -28,7 +28,7 @@ from lex360 import disk_cache
 from lex360.exceptions import GRAPH_UNCOMPUTABLE_THRESHOLD, Lex360Error, NotFoundError
 from lex360.models import LegisTarget, LegisVersion
 from lex360.private_files import write_private
-from lex360.text import document_html
+from lex360.text import document_html, flat_text
 
 try:  # nouvelles classes du transport (peuvent arriver après ce module)
     from lex360.exceptions import GraphTimeoutError
@@ -695,7 +695,7 @@ def parse_article_html(html: str) -> dict:
     auth = soup.select_one("div.codeAnnote")
     return {
         "meta": meta, "banner": banner_lines, "corps": corps, "related": liens,
-        "annotations": sections, "ann_updated": upd.get_text(strip=True) if upd else None,
+        "annotations": sections, "ann_updated": flat_text(upd) if upd else None,
         "ann_author": _para_text(auth) if auth else None,
     }
 

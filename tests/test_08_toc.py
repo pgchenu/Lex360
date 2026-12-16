@@ -320,3 +320,64 @@ class TestFascicule:
         assert "_[page 2/" in p2 and p2 != p1
         # défaut 8000 : sections courtes non paginées
         assert "_[page" not in _lire_doctrine_impl(c, "EN_TEST", sections=["s1"])
+
+
+# ──────────────────────────────────────────────
+# Espaces entre éléments : jamais de mots soudés (formes réelles du HTML Lexis, contenu fictif)
+# ──────────────────────────────────────────────
+
+_WELDED_HTML = (
+    '<html><body>'
+    '<div class="contributeurs"><div class="contributeur">'
+    '<span class="bold fontSize16">Jeanne  Exemple</span>'
+    '<span class="bio"><br/>Professeure à l\'université</span></div></div>'
+    '<h2 class="titleLvl1">I. <a class="noColor paraNum"> </a><span class="editable">'
+    '<a class="noColor paraNum"> </a>Introduction</span><br/><a class="paraNum"> </a></h2>'
+    '<h2 class="titleLvl3">1° <a class="paraNum"> </a><span><a class="paraNum"> </a>'
+    'Obligation de loyauté</span></h2>'
+    '<h2 class="titleLvl4"><a class="noColor paraNum"><span class="pnum">§ 2 </span> </a>'
+    '<span class="editable"> Enjeu. Mise à jour</span><br/></h2>'
+    '<div><a class="noColor paraNum"><span class="pnum">§ 3 </span></a>'
+    '<span>Texte <b>gras</b> et <i> italique </i>suivi.</span></div>'
+    '<!--line-->'
+    '<table><tr><td><span>Cour</span> <span>d\'appel</span></td></tr></table>'
+    '</body></html>'
+)
+
+_DECISION_HTML = (
+    '<html><body><div id="jurisprudence">'
+    '<div class="marginTop14"><h2><div>Cour de cassation</div><h2>Assemblée plénière</h2></h2>'
+    '<h2>28 Juin 2024</h2><div class="headLine"><!--line--></div>'
+    '<p>Attendu <span>que</span><span> le</span> moyen.</p></div></body></html>'
+)
+
+
+class TestNoWeldedWords:
+
+    def test_markdown_headings_and_inline(self):
+        md = html_to_markdown(_WELDED_HTML)
+        assert "Jeanne Exemple Professeure à l'université" in md
+        assert "## I. Introduction" in md
+        assert "## 1° Obligation de loyauté" in md
+        assert "## § 2 Enjeu. Mise à jour" in md
+        assert "§ 3 Texte **gras** et *italique* suivi." in md
+        assert "Cour d'appel" in md
+        assert "line" not in md  # commentaire HTML
+
+    def test_toc_titles(self):
+        roots, _ = build_toc(_WELDED_HTML)
+        assert [r.title for r in roots] == ["I. Introduction", "1° Obligation de loyauté",
+                                            "§ 2 Enjeu. Mise à jour"]
+
+    def test_paragraph_regex_still_matches(self):
+        from lex360.text import extract_paragraphs
+        md = html_to_markdown(_WELDED_HTML)
+        out = extract_paragraphs(md, [2, 3])
+        assert "## § 2 Enjeu" in out and "§ 3 Texte" in out
+
+    def test_decision_text(self):
+        from lex360.text import html_to_text
+        txt = html_to_text(_DECISION_HTML)
+        assert "Cour de cassation Assemblée plénière" in txt
+        assert "Attendu que le moyen." in txt
+        assert "line" not in txt

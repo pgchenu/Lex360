@@ -553,6 +553,64 @@ class TestPlan:
         assert "Précisez" in legis.plan(fc)
 
 
+class TestTreeCache:
+    """Arbres de codes : LEX360_NO_CACHE respecté, fichiers privés et plafonnés, vidage."""
+
+    TOC = "SLD-LEGITEXT000006069565"
+
+    def _fetches(self, fc):
+        return sum(1 for _, p in fc.transport.calls if "/navigation/codes/" in p)
+
+    def test_no_file_when_cache_disabled(self, fc, tmp_path, monkeypatch):
+        monkeypatch.setenv(legis.disk_cache.ENV_DISABLE, "1")
+        assert legis.code_tree(fc, self.TOC).get("root")
+        assert not (tmp_path / "cache").exists()
+        legis._tree_mem.clear()
+        (tmp_path / "cache").mkdir()
+        (tmp_path / "cache" / f"tree_{self.TOC}.json").write_text('{"root": "ancien"}')
+        assert legis.code_tree(fc, self.TOC)["root"] != "ancien"  # fichier existant ignoré
+        assert self._fetches(fc) == 2
+
+    @pytest.mark.skipif(legis.os.name == "nt", reason="droits POSIX")
+    def test_private_file_reused(self, fc, tmp_path, monkeypatch):
+        import stat
+        monkeypatch.delenv(legis.disk_cache.ENV_DISABLE, raising=False)
+        legis.code_tree(fc, self.TOC)
+        f = tmp_path / "cache" / f"tree_{self.TOC}.json"
+        assert stat.S_IMODE(f.stat().st_mode) == 0o600
+        assert stat.S_IMODE(f.parent.stat().st_mode) == 0o700
+        legis._tree_mem.clear()
+        legis.code_tree(fc, self.TOC)
+        assert self._fetches(fc) == 1
+
+    def test_caps_and_clear(self, fc, tmp_path, monkeypatch):
+        monkeypatch.delenv(legis.disk_cache.ENV_DISABLE, raising=False)
+        monkeypatch.setattr(legis, "_TREE_FILES_MAX", 3)
+        monkeypatch.setattr(legis, "_TREE_MEM_MAX", 2)
+        for i in range(5):
+            legis.code_tree(fc, f"T{i}")
+        assert len(list((tmp_path / "cache").glob("tree_*.json"))) == 3
+        assert list(legis._tree_mem) == ["T3", "T4"]
+        legis.code_tree(fc, "T3")  # LRU : T3 remis en tête
+        assert list(legis._tree_mem) == ["T4", "T3"]
+        assert legis.clear_tree_cache() == 3
+        assert not legis._tree_mem and not list((tmp_path / "cache").glob("tree_*.json"))
+
+
+class TestHtmlCache:
+    def test_lru_and_stale_not_kept(self, fc, monkeypatch):
+        monkeypatch.setattr(legis, "_HTML_CACHE_MAX", 2)
+        legis.fetch_html(fc, ID_1240)
+        legis.fetch_html(fc, ID_700)
+        legis.fetch_html(fc, ID_1240)  # relu : remis en tête
+        legis.fetch_html(fc, ID_ORD)
+        assert list(legis._html_cache) == [ID_1240, ID_ORD]
+        legis._html_cache.clear()
+        monkeypatch.setattr(legis.disk_cache, "stale_count", iter([0, 1]).__next__)
+        legis.fetch_html(fc, ID_700)  # copie périmée : pas gardée en mémoire
+        assert ID_700 not in legis._html_cache
+
+
 # ──────────────────────────────────────────────
 # Jurisprudence et doctrine citantes
 # ──────────────────────────────────────────────

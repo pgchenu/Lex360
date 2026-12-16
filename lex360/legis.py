@@ -19,6 +19,7 @@ import re
 import threading
 import time
 import unicodedata
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -28,6 +29,7 @@ from bs4 import BeautifulSoup
 from lex360 import disk_cache
 from lex360.exceptions import GRAPH_UNCOMPUTABLE_THRESHOLD, APIError, IncompleteResponseError, Lex360Error, NotFoundError
 from lex360.models import LegisTarget, LegisVersion
+from lex360.private_files import write_private
 from lex360.text import document_html
 
 try:  # nouvelles classes du transport (peuvent arriver après ce module)
@@ -633,7 +635,7 @@ def format_candidates(res: Resolution) -> str:
 # Contenu : récupération et nettoyage
 # ──────────────────────────────────────────────
 
-_html_cache: dict[str, str] = {}
+_html_cache: OrderedDict[str, str] = OrderedDict()  # LRU : une lecture remet en tête
 _HTML_CACHE_MAX = 13
 # Outils exécutés en parallèle (threads) : lecture, insertion et éviction sous verrou (sinon
 # KeyError ou « dictionary changed size during iteration »). La requête reste hors verrou.
@@ -641,20 +643,26 @@ _html_lock = threading.Lock()
 
 
 def fetch_html(client, docid: str) -> str:
-    """HTML d'un document (SSE `records`), sans l'énorme JSON de liens en queue (~90 % du poids)."""
+    """HTML d'un document (SSE `records`), sans le JSON de liens qui suit (événements suivants)."""
     with _html_lock:
         cached = _html_cache.get(docid)
-    if cached is not None:
-        return cached
+        if cached is not None:
+            _html_cache.move_to_end(docid)
+            return cached
+    # Copie périmée servie par le cache disque (Lexis indisponible) : pas gardée en mémoire,
+    # sinon elle serait resservie ensuite sans la note « version en cache ».
+    stale_before = disk_cache.stale_count()
     # Pas de boucle ici : le transport rejoue déjà les requêtes ignorées par Lexis
     # (4 tentatives sous un budget de 25 s) ; rejouer encore doublait l'attente.
     raw = client.transport.get_text(f"/api/document/records/{docid}")
     html = document_html(raw, docid)  # IncompleteResponseError sans contenu
+    if disk_cache.stale_count() > stale_before:
+        return html
     with _html_lock:
-        _html_cache.pop(docid, None)  # deux threads ont pu charger le même document
-        while len(_html_cache) >= _HTML_CACHE_MAX:
-            _html_cache.pop(next(iter(_html_cache)))
-        _html_cache[docid] = html
+        _html_cache[docid] = html  # deux threads ont pu charger le même document
+        _html_cache.move_to_end(docid)
+        while len(_html_cache) > _HTML_CACHE_MAX:
+            _html_cache.popitem(last=False)
     return html
 
 
@@ -1165,37 +1173,92 @@ def _read_text(client, t: LegisTarget, article: str, max_car: int, page: int, da
 # ──────────────────────────────────────────────
 
 _TREE_TTL = 7 * 86400
-_tree_mem: dict[str, dict] = {}
+_TREE_MEM_MAX = 8  # arbres gardés en mémoire (~2 à 4 Mo chacun une fois chargés)
+_TREE_FILES_MAX = 20  # fichiers tree_*.json gardés sur disque (~0,4 Mo chacun)
+_tree_mem: OrderedDict[str, dict] = OrderedDict()
+_tree_lock = threading.Lock()
+
+
+def _tree_dir() -> Path:
+    return USER_DIR / "cache"
+
+
+def _tree_remember(toc: str, tree: dict) -> None:
+    with _tree_lock:
+        _tree_mem[toc] = tree
+        _tree_mem.move_to_end(toc)
+        while len(_tree_mem) > _TREE_MEM_MAX:
+            _tree_mem.popitem(last=False)
+
+
+def _tree_files() -> list[Path]:
+    try:
+        return list(_tree_dir().glob("tree_*.json"))
+    except OSError:
+        return []
+
+
+def clear_tree_cache() -> int:
+    """Supprime les arbres de codes (mémoire et fichiers) ; nombre de fichiers supprimés."""
+    with _tree_lock:
+        _tree_mem.clear()
+    n = 0
+    for p in _tree_files():
+        try:
+            p.unlink()
+            n += 1
+        except OSError:
+            pass
+    return n
+
+
+def _tree_prune() -> None:
+    """Ne garde que les _TREE_FILES_MAX fichiers les plus récents."""
+    dated = []
+    for p in _tree_files():
+        try:
+            dated.append((p.stat().st_mtime, p))
+        except OSError:
+            pass
+    dated.sort(reverse=True)
+    for _, p in dated[_TREE_FILES_MAX:]:
+        try:
+            p.unlink()
+        except OSError:
+            pass
 
 
 def code_tree(client, toc: str) -> dict:
-    """Arbre complet d'un code (1 appel, ~0,4 Mo ; cache mémoire + disque 7 j). Jamais envoyé tel quel au LLM."""
-    cached = _tree_mem.get(toc)  # jamais vidé : lecture et affectation atomiques sous le GIL
-    if cached is not None:
-        return cached
-    f = USER_DIR / "cache" / f"tree_{toc}.json"
-    try:
-        if f.exists() and time.time() - f.stat().st_mtime < _TREE_TTL:
-            tree = json.loads(f.read_text(encoding="utf-8"))
-            _tree_mem[toc] = tree
-            return tree
-    except (OSError, ValueError):
-        pass
+    """Arbre complet d'un code (1 appel, ~0,4 Mo ; cache mémoire LRU + disque 7 j). Jamais envoyé tel quel au LLM.
+
+    Avec LEX360_NO_CACHE, aucun fichier n'est lu ni écrit (seule la mémoire du processus).
+    """
+    with _tree_lock:
+        cached = _tree_mem.get(toc)
+        if cached is not None:
+            _tree_mem.move_to_end(toc)
+            return cached
+    use_disk = not disk_cache.disabled()
+    f = _tree_dir() / f"tree_{toc}.json"
+    if use_disk:
+        try:
+            if f.exists() and time.time() - f.stat().st_mtime < _TREE_TTL:
+                tree = json.loads(f.read_text(encoding="utf-8"))
+                _tree_remember(toc, tree)
+                return tree
+        except (OSError, ValueError):
+            pass
     tree = client.transport.get(f"/api/navigation/codes/{toc}")
     if isinstance(tree, dict) and tree.get("root"):
-        _tree_mem[toc] = tree
-        # Fichier temporaire propre au thread puis remplacement atomique : un appel
-        # parallèle ne lit jamais un JSON à moitié écrit.
-        tmp = f.with_name(f"{f.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-        try:
-            f.parent.mkdir(parents=True, exist_ok=True)
-            tmp.write_text(json.dumps(tree, ensure_ascii=False), encoding="utf-8")
-            os.replace(tmp, f)
-        except OSError:
+        _tree_remember(toc, tree)
+        if use_disk:
+            # Dossier 0700, fichier 0600, remplacement atomique : un appel parallèle ne
+            # lit jamais un JSON à moitié écrit.
             try:
-                tmp.unlink(missing_ok=True)
+                write_private(f, json.dumps(tree, ensure_ascii=False))
             except OSError:
                 pass
+            _tree_prune()
     return tree if isinstance(tree, dict) else {}
 
 

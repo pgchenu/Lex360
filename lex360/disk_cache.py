@@ -420,6 +420,12 @@ def note_stale(entry: Entry) -> None:
                    datetime.fromtimestamp(entry.stored).strftime("%d/%m/%Y %H:%M"))
 
 
+def stale_count() -> int:
+    """Nombre de copies périmées servies jusqu'ici dans l'appel d'outil en cours."""
+    served = _stale_served.get()
+    return len(served) if served is not None else 0
+
+
 @contextlib.contextmanager
 def track_stale():
     """Bloc d'un appel d'outil : produit la liste des dates des copies périmées servies."""

@@ -396,12 +396,18 @@ class TestToolAndCli:
         assert "# Diagnostic Lex360" in out
         assert rl.LOG_PATH.exists() and disk_cache.stats()["entries"] == 1
 
-    def test_maintenance_when_asked(self, iso):
+    def test_maintenance_when_asked(self, iso, monkeypatch):
         _log()
         _log()
         disk_cache.store("k", "decision", "<body>x</body>")
+        from lex360 import legis
+        tree = iso / "lex360" / "cache" / "tree_X.json"
+        tree.parent.mkdir(parents=True)
+        tree.write_text("{}")
+        monkeypatch.setattr(legis, "USER_DIR", iso / "lex360")
         out = asyncio.run(_call("diagnostic", {"vider_cache": True, "effacer_journal": True}))
         assert "Journal effacé : 2 entrée(s)" in out and "Cache vidé : 1 entrée(s)" in out
+        assert "Arbres de codes supprimés : 1 fichier(s)" in out and not tree.exists()
         assert not rl.LOG_PATH.exists() and disk_cache.stats()["entries"] == 0
         assert_safe(out)
 

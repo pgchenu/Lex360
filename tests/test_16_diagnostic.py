@@ -360,12 +360,20 @@ class TestReport:
         tok = jwt(exp=time.time() + 3600 * 3)
         monkeypatch.setenv("LEX_TOKEN", tok)
         monkeypatch.setattr(diagnostic, "_curl_factory", fake_curl())
+        # Bundle de certificats sous un faux dossier personnel : le test ne dépend pas de
+        # l'emplacement du venv (certifi hors de $HOME en CI ou avec UV_PROJECT_ENVIRONMENT).
+        fake_home = iso / "home"
+        bundle = fake_home / "certs" / "ca.pem"
+        bundle.parent.mkdir(parents=True)
+        bundle.write_text("")
+        monkeypatch.setattr(Path, "home", classmethod(lambda cls: fake_home))
+        monkeypatch.setenv("SSL_CERT_FILE", str(bundle))
         _log()
         disk_cache.store(disk_cache.make_key("a", "GET", f"/api/document/records/{DOC_ID}"),
                          "decision", "<body>contenu</body>")
         out = diagnostic.run(network=True)
         assert_safe(out, tok)
-        assert "~" in out  # chemin du bundle de certificats abrégé
+        assert "~/certs/ca.pem" in out and str(fake_home) not in out  # chemin abrégé
 
     def test_never_writes_real_home(self, iso):
         before = sorted(p.name for p in (Path.home() / ".lex360").glob("*")) \

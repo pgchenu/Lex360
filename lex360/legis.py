@@ -771,30 +771,69 @@ def format_annotations(sections: list[dict], mode: str, updated: str | None = No
     return "\n".join(out)
 
 
-def paginate(text: str, cap: int, page: int, hint: str = "") -> str:
-    """Découpe en pages de ~cap caractères (coupure sur saut de ligne) avec pied de page."""
-    cap = max(1000, min(int(cap), 60000))
-    if len(text) <= cap:
-        return text
+# Lignes qui annoncent la suite (titre, en-tête de § ou de section, séparateur, ligne vide) :
+# jamais en fin de page, reportées en tête de la page suivante avec ce qu'elles annoncent.
+_LEADING_LINE_RE = re.compile(r"^(?:#{1,6}\s|<!--.*-->\s*$|---\s*$|\s*$)")
+
+
+def _split_pages(text: str, cap: int) -> list[str]:
     pages: list[str] = []
-    cur = ""
+    cur: list[str] = []
+    size = 0
+
+    def flush() -> None:
+        nonlocal cur, size
+        carry: list[str] = []
+        while len(cur) > 1 and _LEADING_LINE_RE.match(cur[-1]):
+            carry.insert(0, cur.pop())
+        if any(not _LEADING_LINE_RE.match(x) for x in cur):
+            pages.append("\n".join(cur).rstrip("\n"))
+        else:  # page faite seulement d'en-têtes : gardée telle quelle
+            pages.append("\n".join(cur + carry).rstrip("\n"))
+            carry = []
+        while carry and not carry[0].strip():  # pas de ligne vide en tête de page
+            carry.pop(0)
+        cur, size = carry, sum(len(x) + 1 for x in carry)
+
     for line in text.split("\n"):
-        while len(line) > cap:
+        if len(line) > cap:  # ligne géante : coupée net, après les en-têtes reportés
             if cur:
-                pages.append(cur)
-                cur = ""
-            pages.append(line[:cap])
-            line = line[cap:]
-        if len(cur) + len(line) + 1 > cap and cur:
-            pages.append(cur)
-            cur = ""
-        cur += ("\n" if cur else "") + line
+                flush()
+            head = "\n".join(cur)
+            room = max(cap - len(head) - 1, cap // 2) if cur else cap
+            pages.append((head + "\n" if cur else "") + line[:room])
+            line, cur, size = line[room:], [], 0
+            while len(line) > cap:
+                pages.append(line[:cap])
+                line = line[cap:]
+        if size + len(line) + 1 > cap and cur:
+            flush()
+        cur.append(line)
+        size += len(line) + 1
     if cur:
-        pages.append(cur)
-    page = max(1, min(page, len(pages)))
-    out = pages[page - 1]
-    foot = f"\n\n_[page {page}/{len(pages)}" + (f" — `page={page + 1}` pour la suite" if page < len(pages) else "") + "]_"
-    return out + foot + (f" {hint}" if hint and page < len(pages) else "")
+        pages.append("\n".join(cur).rstrip("\n"))
+    return [p for p in pages if p.strip()] or [text[:cap]]
+
+
+def paginate(text: str, cap: int, page: int) -> str:
+    """Découpe en pages de ~cap caractères (coupure sur saut de ligne) avec pied de page.
+
+    Une page ne se termine jamais par un titre ou un en-tête (`<!-- § 6 — … -->`) dont le
+    texte serait sur la page suivante. Une page inexistante donne un message explicite.
+    """
+    cap = max(1000, min(int(cap), 60000))
+    page = max(1, int(page))
+    pages = [text] if len(text) <= cap else _split_pages(text, cap)
+    if page > len(pages):
+        total = "1 page" if len(pages) == 1 else f"{len(pages)} pages"
+        return (f"_Page {page} inexistante : {total} au total"
+                + (f" (`page=1` à `page={len(pages)}`)." if len(pages) > 1 else " (`page=1`).") + "_")
+    if len(pages) == 1:
+        return text
+    foot = f"\n\n_[page {page}/{len(pages)}"
+    if page < len(pages):
+        foot += f" — suite : même appel avec `page={page + 1}`"
+    return pages[page - 1] + foot + "]_"
 
 
 # ──────────────────────────────────────────────
@@ -1132,7 +1171,7 @@ def _read_code_article(client, t: LegisTarget, date, annotations, historique, ma
             extra = " _(historique partiel : versions retrouvées par ids consécutifs ; des versions intermédiaires peuvent manquer)_"
         out += ["", f"### Versions connues ({len(vl.versions)}){extra}", format_versions(vl, use_id)]
     out += ["", f"_Suite : `jurisprudence_citant(id=\"{t.id}\")`, `doctrine_liee(id=\"{t.id}\")`._"]
-    return paginate("\n".join(out), max_car, page, hint=f"(même appel avec `page={page + 1}`)")
+    return paginate("\n".join(out), max_car, page)
 
 
 def _read_text(client, t: LegisTarget, article: str, max_car: int, page: int, date: str) -> str:
@@ -1163,7 +1202,7 @@ def _read_text(client, t: LegisTarget, article: str, max_car: int, page: int, da
         out += ["", f"{len(arts)} article(s). Plan (précisez `article=\"…\"` pour lire un article) :", *outline[:80]]
         if not outline and arts:
             out.append("Articles : " + ", ".join(list(arts)[:60]))
-    return paginate("\n".join(x for x in out if x is not None), max_car, page, hint=f"(même appel avec `page={page + 1}`)")
+    return paginate("\n".join(x for x in out if x is not None), max_car, page)
 
 
 # ──────────────────────────────────────────────

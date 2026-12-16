@@ -315,11 +315,40 @@ class TestFascicule:
         from lex360.mcp_server import _lire_doctrine_impl
         c = _fascicule_client()
         p1 = _lire_doctrine_impl(c, "EN_TEST", sections=["*"], max_car=1000)
-        assert "_[page 1/" in p1 and "`page=2` pour la suite" in p1
+        assert "_[page 1/" in p1 and p1.endswith("— suite : même appel avec `page=2`]_")
+        assert p1.count("page=2") == 1  # une seule indication de suite
         p2 = _lire_doctrine_impl(c, "EN_TEST", sections=["*"], max_car=1000, page=2)
         assert "_[page 2/" in p2 and p2 != p1
         # défaut 8000 : sections courtes non paginées
         assert "_[page" not in _lire_doctrine_impl(c, "EN_TEST", sections=["s1"])
+
+    def test_page_beyond_last_is_explicit(self):
+        from lex360.mcp_server import _lire_doctrine_impl
+        c = _fascicule_client()
+        p1 = _lire_doctrine_impl(c, "EN_TEST", sections=["*"], max_car=1000)
+        total = int(p1.rsplit("_[page 1/", 1)[1].split(" ")[0])
+        out = _lire_doctrine_impl(c, "EN_TEST", sections=["*"], max_car=1000, page=total + 5)
+        assert out == f"_Page {total + 5} inexistante : {total} pages au total (`page=1` à `page={total}`)._"
+        short = _lire_doctrine_impl(c, "EN_TEST", sections=["s1"], page=3)
+        assert short == "_Page 3 inexistante : 1 page au total (`page=1`)._"
+
+    def test_paragraph_header_never_ends_a_page(self):
+        """`<!-- § n — … -->` reporté avec son texte sur la page suivante."""
+        from lex360.legis import paginate
+        blocks = [f"<!-- § {n} — Section -->\n§ {n} " + "Texte. " * 60 for n in range(1, 8)]
+        text = "\n\n---\n\n".join(blocks)
+        page, pages = 1, []
+        while True:
+            out = paginate(text, 1000, page)
+            body = out.rsplit("\n\n_[page", 1)[0]
+            pages.append(body)
+            last = [x for x in body.split("\n") if x.strip()][-1]
+            assert not last.startswith(("<!--", "---", "#")), (page, last)
+            if "suite : même appel" not in out:
+                break
+            page += 1
+        for n in range(1, 8):  # rien de perdu
+            assert sum(p.count(f"<!-- § {n} — Section -->") for p in pages) == 1
 
 
 # ──────────────────────────────────────────────

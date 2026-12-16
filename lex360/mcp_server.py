@@ -820,7 +820,7 @@ def _lire_doctrine_impl(
         result = client.get_doctrine(doc_id, sections=sections)
     if isinstance(result, dict):
         return json.dumps(result, ensure_ascii=False, indent=2)
-    return legis.paginate(result, max_car, page, hint=f"(même appel avec `page={page + 1}`)")
+    return legis.paginate(result, max_car, page)
 
 
 def _lire_decision_impl(client: Lex360Client, doc_id: str) -> str:

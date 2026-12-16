@@ -23,7 +23,7 @@ Ce document décrit ce qui a été construit (`lex360/legis.py`, outils MCP, tes
 * **Codes** : `code` est une chaîne libre, non une énumération JSON (77 libellés × 4 outils gonfleraient le schéma de ~10 ko). Les libellés sont publiés par `lister_codes` et `guide`, les abréviations usuelles (`C. civ.`, `CPC`, `CSP`…) sont des alias, et une saisie approchée renvoie les libellés les plus proches. `nature` est en revanche une vraie énumération.
 * **Table des codes** : issue de Lexis (agrégat `CODE` de `typeDoc=CODES`), instantané `lex360/data/codes.json` (77 codes avec leur id d’arbre `SLD-LEGITEXT…`), régénérable par `legis.refresh_codes` (cache `~/.lex360/codes.json`). Un test live détecte toute dérive.
 * **Résolution** : article de code = `search` filtré sur le libellé du code (`{"name":"code","values":[libellé]}`) puis vérification de `nomCode` + `numeroArticle` ; texte = `search` `LEGISLATION_FRANCAISE` + reclassement sur le titre (écarte les lois de ratification d’une ordonnance) ; NOR = `search` ; id Légifrance (`LEGIARTI`, `LEGISCTA`, `JORFTEXT`, `LEGITEXT`) = mapping calculé vers l’id Lexis (`LG_SLD-…_0WJN`, `LG_FULLTNC-SLD-…_0Y6X`, `SLD-…`) ; convention collective = `search` `CONVENTION_COLLECTIVE`, IDCC lu dans `document.signatures` (`7#TT_LCCOLNAT|1486`).
-* **Annotations** (la valeur propre de Lexis) : le HTML de `/api/document/records/{id}` embarque les annotations ; le JSON de liens en queue (~90 % du poids, 70 à 105 ko) est supprimé. Les annotations sont découpées en sections numérotées `s1…` (titres imbriqués) : le plan d’un article comme l’art. 700 CPC (29 700 car. d’annotations) tient en ~2,5 ko.
+* **Annotations** (apport propre de Lexis, au second rang derrière la doctrine JurisClasseur) : le HTML de `/api/document/records/{id}` embarque les annotations ; le JSON de liens en queue (~90 % du poids, 70 à 105 ko) est supprimé. Les annotations sont découpées en sections numérotées `s1…` (titres imbriqués) : le plan d’un article comme l’art. 700 CPC (29 700 car. d’annotations) tient en ~2,5 ko.
 * **Sorties** : ~8 000 caractères par défaut, paginées (`page=`), ids réutilisables dans chaque ligne.
 
 ## 2. Articles très cités : ce qui a été trouvé
@@ -85,7 +85,11 @@ Algorithme retenu (`collect_versions`) : version courante + sondage des ids cons
 
 ## 6. Quand renvoyer vers un MCP Légifrance
 
-Version ancienne non récupérable (id Légifrance courant fourni dans la sortie), versions d’un texte non codifié, droit européen, travaux préparatoires, textes du JORF volumineux ou non consolidés. Lex360 apporte les annotations, la jurisprudence citante et le JurisClasseur ; Légifrance le texte officiel daté.
+Version ancienne non récupérable (id Légifrance courant fourni dans la sortie), versions d’un texte non codifié, droit européen, travaux préparatoires, textes du JORF volumineux ou non consolidés. Lex360 apporte le JurisClasseur, les annotations et la jurisprudence citante ; Légifrance le texte officiel daté.
+
+## 6 bis. Place des outils de législation dans la méthode de l’agent
+
+Le guide (`guide`, prompt `guide_lexis360`, instructions du serveur) enseigne « JurisClasseur d’abord » pour une question de fond : fascicule (`rechercher(type_doc="DOCTRINE")` ou `doctrine_liee`), puis vérification de chaque texte cité dans sa version en vigueur avec `lire_texte_legal` (un fascicule peut précéder une réforme : comparer sa date de mise à jour à `historique=True`), puis jurisprudence (`jurisprudence_citant` avec `depuis` = date du fascicule), puis revues. Pour une question ciblée sur un article, `lire_texte_legal` reste le raccourci, suivi de `doctrine_liee` avant `jurisprudence_citant`.
 
 ## 7. Tests
 

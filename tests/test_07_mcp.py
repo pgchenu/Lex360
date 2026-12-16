@@ -110,6 +110,22 @@ class TestGuide:
         for needle in ("lire_doctrine", "EN_", "JurisClasseur", "LEX_TOKEN", "halluciner"):
             assert needle in mcp_server._GUIDE_PROMPT_FR
 
+    def test_method_starts_with_jurisclasseur(self):
+        """Question de fond : JurisClasseur, puis textes en vigueur, jurisprudence, revues (prompt, guide, instructions)."""
+        prompt = mcp_server._GUIDE_PROMPT_FR
+        assert "JurisClasseur d'abord" in prompt
+        method = prompt[prompt.index("## Méthode de recherche"):prompt.index("## Outils disponibles")]
+        steps = [method.index(s) for s in ("**JurisClasseur.**", "**Droit positif.**", "**Jurisprudence.**", "**Reste de la doctrine.**")]
+        assert steps == sorted(steps)
+        # article précis : doctrine_liee avant jurisprudence_citant
+        ciblee = method[method.index("article précis"):]
+        assert ciblee.index("doctrine_liee") < ciblee.index("jurisprudence_citant")
+        guide = mcp_server._guide_impl()
+        assert "JurisClasseur d'abord" in guide and guide.index("### Doctrine") < guide.index("### Législation")
+        assert "JurisClasseur" in mcp.instructions and "question de fond" in mcp.instructions
+        assert list(mcp_server._TOOL_CATALOG)[0] == "doctrine"
+        assert any(o.startswith("doctrine_liee") for o in mcp_server._TOOL_CATALOG["doctrine"]["outils"])
+
 
 # ──────────────────────────────────────────────
 # Outils : formatage des réponses (client rejoué, hors réseau)

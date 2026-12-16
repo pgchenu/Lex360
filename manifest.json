@@ -4,11 +4,20 @@
   "display_name": "Lex360",
   "version": "0.4.0",
   "description": "Doctrine juridique française, jurisprudence enrichie, codes annotés, législation et réglementation (avec annotations LexisNexis) et navigation inter-documents via Lexis 360 Intelligence.",
+  "long_description": "Lex360 branche votre abonnement **Lexis 360 Intelligence** sur Claude : fascicules JurisClasseur, revues, jurisprudence, codes annotés (version à une date), lois, décrets, conventions collectives et liens entre documents. Un abonnement personnel actif est nécessaire ; le jeton de connexion (valable environ 24 h) se colle dans les réglages de l'extension. Extension non officielle, sans lien avec LexisNexis.\n\nEn cas de problème, demandez à Claude de lancer l'outil `diagnostic` (jeton, connexion, certificats, lenteurs) ; `signaler_probleme` prépare un ticket GitHub pré-rempli que vous relisez et envoyez vous-même.\n\n**Données locales et réseau.** L'extension contacte Lexis 360 avec votre jeton et, une fois par jour, l'API publique de GitHub pour vérifier si une nouvelle version existe (seul le numéro de version de l'extension est transmis). Elle conserve dans le dossier `.lex360` de votre dossier personnel un cache des réponses de Lexis 360 (100 Mo au plus, servi en secours si Lexis est indisponible) et un journal des 500 dernières requêtes (durées et résultats, sans contenu, identifiant ni jeton). Chacun se désactive dans les réglages de l'extension.",
   "icon": "logo.png",
   "license": "MIT",
   "author": {
-    "name": "Pierre-Gilles Chenu"
+    "name": "Pierre-Gilles Chenu",
+    "url": "https://github.com/pgchenu"
   },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/pgchenu/Lex360"
+  },
+  "homepage": "https://github.com/pgchenu/Lex360",
+  "documentation": "https://github.com/pgchenu/Lex360/blob/main/INSTALL.md",
+  "support": "https://github.com/pgchenu/Lex360/issues",
   "keywords": [
     "droit",
     "juridique",
@@ -25,7 +34,10 @@
       "command": "uv",
       "args": ["run", "--directory", "${__dirname}", "lex360-mcp"],
       "env": {
-        "LEX_TOKEN": "${user_config.lex_token}"
+        "LEX_TOKEN": "${user_config.lex_token}",
+        "LEX360_NO_CACHE": "${user_config.no_cache}",
+        "LEX360_NO_REQUEST_LOG": "${user_config.no_request_log}",
+        "LEX360_NO_UPDATE_CHECK": "${user_config.no_update_check}"
       }
     }
   },
@@ -76,7 +88,7 @@
     },
     {
       "name": "liens_document",
-      "description": "Liens croisés entre documents"
+      "description": "Liens croisés d'une décision ou d'une doctrine : doctrine citante, décisions liées, textes visés"
     },
     {
       "name": "frise_chronologique",
@@ -92,7 +104,7 @@
     },
     {
       "name": "lire_texte",
-      "description": "Lecture d'un document brut (publication officielle, JORF)"
+      "description": "Lecture d'un document brut (publication officielle, JORF, annexe)"
     },
     {
       "name": "diagnostic",
@@ -100,7 +112,7 @@
     },
     {
       "name": "signaler_probleme",
-      "description": "Prépare un ticket GitHub pré-rempli (avec le diagnostic) pour signaler un problème"
+      "description": "Prépare un lien de ticket GitHub pré-rempli (avec le diagnostic) pour signaler un problème ; rien n'est envoyé"
     }
   ],
   "user_config": {
@@ -110,6 +122,27 @@
       "description": "Jeton de connexion à Lexis 360 (valable environ 24 h). Connectez-vous à lexis360intelligence.fr, cliquez sur le favori « Lex360 token » pour le copier (voir INSTALL.md), puis collez-le ici. Ne le collez jamais ailleurs (conversation, e-mail, fichier).",
       "required": true,
       "sensitive": true
+    },
+    "no_cache": {
+      "type": "boolean",
+      "title": "Désactiver le cache local",
+      "description": "Ne conserve aucune copie des réponses de Lexis 360 sur cet ordinateur ; aucune copie de secours ne pourra alors être servie si Lexis est indisponible.",
+      "default": false,
+      "required": false
+    },
+    "no_request_log": {
+      "type": "boolean",
+      "title": "Désactiver le journal des requêtes",
+      "description": "N'enregistre plus la durée et le résultat des requêtes (utile au diagnostic ; aucun contenu, identifiant ni jeton n'y figure).",
+      "default": false,
+      "required": false
+    },
+    "no_update_check": {
+      "type": "boolean",
+      "title": "Désactiver la vérification des mises à jour",
+      "description": "Ne contacte plus GitHub une fois par jour pour signaler une nouvelle version.",
+      "default": false,
+      "required": false
     }
   },
   "compatibility": {

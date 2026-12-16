@@ -39,6 +39,7 @@ RECENT = 24 * 3600  # fenêtre « récente » du journal (secondes)
 # Réglages affichés avec leur valeur (aucun n'est secret).
 KNOBS = ("LEX360_NO_CACHE", "LEX360_NO_REQUEST_LOG", "LEX360_NO_UPDATE_CHECK",
          "LEX360_TIMEOUT_SCALE", "LEX360_MAX_ATTEMPTS", "LEX360_CACHE_MAX_MB", "LEX360_DEBUG")
+FLAG_KNOBS = ("LEX360_NO_CACHE", "LEX360_NO_REQUEST_LOG", "LEX360_NO_UPDATE_CHECK")
 # Variables affichées par leur seule présence (un proxy peut contenir un mot de passe).
 PROXY_VARS = ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY",
               "all_proxy", "NO_PROXY", "no_proxy")
@@ -386,7 +387,11 @@ def log_info(now: float | None = None) -> dict:
 
 
 def settings_info() -> dict:
-    knobs = {k: os.environ[k].strip()[:20] for k in KNOBS if os.environ.get(k, "").strip()}
+    from lex360.update_check import env_flag
+    # Claude Desktop passe toujours les interrupteurs de user_config (« false » par défaut) :
+    # un LEX360_NO_* à false n'est pas un réglage particulier.
+    knobs = {k: os.environ[k].strip()[:20] for k in KNOBS
+             if os.environ.get(k, "").strip() and (k not in FLAG_KNOBS or env_flag(k))}
     proxies = sorted({v.upper() for v in PROXY_VARS if os.environ.get(v, "").strip()})
     return {"knobs": knobs, "proxies": proxies}
 

@@ -37,6 +37,25 @@ class TestToolDeclarations:
         assert {t["name"] for t in manifest["tools"]} == set(TOOLS)
         assert all(t["description"] for t in manifest["tools"])
 
+    def test_manifest_switches_map_to_opt_outs(self, monkeypatch):
+        """Interrupteurs booléens de user_config → variables LEX360_NO_*, actifs par défaut.
+
+        Claude Desktop remplace un booléen par la chaîne « true » / « false » : « false »
+        (valeur par défaut) doit laisser la fonction active.
+        """
+        from lex360 import disk_cache, request_log, update_check
+        manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
+        env, config = manifest["server"]["mcp_config"]["env"], manifest["user_config"]
+        switches = {"no_cache": disk_cache, "no_request_log": request_log,
+                    "no_update_check": update_check}
+        for key, module in switches.items():
+            assert config[key]["type"] == "boolean" and config[key]["default"] is False
+            assert env[module.ENV_DISABLE] == f"${{user_config.{key}}}"
+            monkeypatch.setenv(module.ENV_DISABLE, "false")
+            assert not module.disabled(), key
+            monkeypatch.setenv(module.ENV_DISABLE, "true")
+            assert module.disabled(), key
+
     def test_descriptions_and_examples(self):
         for name, tool in TOOLS.items():
             assert len(tool.description) > 40, name

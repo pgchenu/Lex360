@@ -348,6 +348,14 @@ class TestReport:
         out = diagnostic.run(network=False)
         assert "LEX360_TIMEOUT_SCALE=0.5" in out and "délais raccourcis" in out
 
+    def test_desktop_switches_off_are_not_settings(self, iso, monkeypatch):
+        """Claude Desktop passe LEX360_NO_*=false (user_config par défaut) : rien à signaler."""
+        for var in diagnostic.FLAG_KNOBS:
+            monkeypatch.setenv(var, "false")
+        assert diagnostic.settings_info()["knobs"] == {}
+        monkeypatch.setenv("LEX360_NO_CACHE", "true")
+        assert diagnostic.settings_info()["knobs"] == {"LEX360_NO_CACHE": "true"}
+
     def test_report_is_safe(self, iso, monkeypatch):
         tok = jwt(exp=time.time() + 3600 * 3)
         monkeypatch.setenv("LEX_TOKEN", tok)

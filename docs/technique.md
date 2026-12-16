@@ -95,6 +95,19 @@ localStorage.getItem('access_token')
 
 Le mécanisme complet (OIDC, WAM par IP, `refresh_token`…) est décrit dans [api-lexis360.md](api-lexis360.md#mécanisme-dauthentification).
 
+### Réglages de l’extension (Claude Desktop)
+
+`manifest.json` déclare quatre réglages (`user_config`), transmis au serveur par des variables d’environnement (`server.mcp_config.env`) :
+
+| Réglage | Type, défaut | Variable |
+|---|---|---|
+| Jeton Lexis 360 | texte masqué, obligatoire | `LEX_TOKEN` |
+| Désactiver le cache local | case à cocher, non | `LEX360_NO_CACHE` |
+| Désactiver le journal des requêtes | case à cocher, non | `LEX360_NO_REQUEST_LOG` |
+| Désactiver la vérification des mises à jour | case à cocher, non | `LEX360_NO_UPDATE_CHECK` |
+
+Claude Desktop remplace un booléen par la chaîne `true` ou `false` et applique la valeur par défaut aux réglages jamais modifiés (y compris après la mise à jour d’une ancienne installation) : les variables `LEX360_NO_*` valent donc toujours `false` par défaut. `update_check.env_flag` traite `false` (comme `0`, `no`, `off` et la chaîne vide) comme « non défini », et le diagnostic n’affiche un `LEX360_NO_*` dans ses réglages que s’il est actif. Vérifié par `tests/test_07_mcp.py` (correspondance manifeste ↔ variables ↔ `disabled()`).
+
 ## Outils MCP (18)
 
 Le serveur (`lex360-mcp`, transport stdio) expose 18 outils (déclarés dans `lex360/mcp_server.py` et `manifest.json`, dont la liste est vérifiée par `tests/test_07_mcp.py`) et un prompt `guide_lexis360` qui injecte un guide d’orientation en français : pourquoi mobiliser Lexis 360, conventions de `doc_id`, workflows recommandés, économie de jetons.
@@ -152,7 +165,7 @@ Champs communs de ciblage (tous optionnels, aucun obligatoire individuellement) 
 
 ## Utilisation avec Claude Code et autres clients MCP
 
-Le bundle `.mcpb` lance le serveur avec `uv run --directory ${__dirname} lex360-mcp` en passant `LEX_TOKEN` (voir `manifest.json`). Dans Claude Desktop, c’est le runtime `uv` fourni par l’application elle-même qui lance le serveur : les utilisateurs n’ont rien à installer (vérifié avec uv 0.9.7). `uv` n’est à installer que pour le développement et pour les autres clients.
+Le bundle `.mcpb` lance le serveur avec `uv run --directory ${__dirname} lex360-mcp` en passant `LEX_TOKEN` et les [réglages de l’extension](#réglages-de-lextension-claude-desktop) (voir `manifest.json`). Claude Desktop utilise le `uv` du `PATH` s’il y en a un, sinon le `uv` qu’il embarque (0.9.7 ; toujours lui sous Windows), installe l’environnement avec `--frozen` à partir de `uv.lock` et insère lui-même `--frozen` après `run` : les utilisateurs n’ont rien à installer. `uv` n’est à installer que pour le développement et pour les autres clients.
 
 Pour les autres clients, le guide utilisateur est [agents-cli.md](agents-cli.md) (Claude Code, Mistral Vibe, autres clients, mises à jour, renouvellement du jeton, et une section «&nbsp;Instructions pour les agents&nbsp;» qu’un agent peut suivre pour s’installer Lex360 lui-même). Le client y lance Lex360 sans clone par `uvx --from git+https://github.com/pgchenu/Lex360 lex360-mcp`, avec le jeton dans `LEX_TOKEN`.
 
@@ -350,7 +363,7 @@ Pour mesurer le comportement réel de Lexis 360 (latences, nouvelles tentatives,
 - **Écrit** : horodatage UTC (seconde), politique (`light`, `search`, `toc`, `links`, `document`, `export`), méthode HTTP, résultat (`ok`, `http_4xx`/`http_5xx` avec le statut, ou l’issue de la dernière tentative en échec : nature d’expiration `connect`, `no_byte`, `stall`, `budget`, sinon `curl_<code>` ou `error`), durée totale, nombre de tentatives et liste `[durée, code curl, nature]` par tentative, octets reçus, version de lex360, plateforme.
 - **Jamais écrit** : URL, chemin, identifiants de documents, paramètres de requête, termes de recherche, corps de requête, en-têtes, jetons, noms d’utilisateur, chemins personnels (les utilisateurs sont des avocats : une requête ou un `doc_id` peut révéler une affaire client).
 - **Taille** : au plus 500 entrées et ~256 Ko ; au-delà, le fichier est réécrit en ne gardant que les 400 dernières entrées (remplacement atomique, verrou interne, aucune donnée synchronisée sur disque). Le journal ne lève jamais d’exception dans le chemin des requêtes. Il est écrit depuis les threads de travail des outils (voir [Appels d’outils concurrents](#appels-doutils-concurrents)) : son verrou ne couvre que l’écriture du fichier, sans autre verrou pris pendant ce temps.
-- **Désactivation** : `LEX360_NO_REQUEST_LOG=1`. Les tests la définissent pour toute la session (`tests/conftest.py`) et pointent le journal vers un dossier temporaire ; `tests/test_14_request_log.py` la retire pour ses propres tests.
+- **Désactivation** : `LEX360_NO_REQUEST_LOG=1` (dans Claude Desktop : interrupteur « Désactiver le journal des requêtes » des réglages de l’extension, voir [Réglages de l’extension](#réglages-de-lextension-claude-desktop)). Les tests la définissent pour toute la session (`tests/conftest.py`) et pointent le journal vers un dossier temporaire ; `tests/test_14_request_log.py` la retire pour ses propres tests.
 - **Lecture** : la section « Journal des requêtes » du [diagnostic](#diagnostic-et-signalement) (outil `diagnostic` ou `lex360 diagnostic`) donne le nombre d’entrées, la période, les dernières 24 h, et par politique le taux de succès, les durées p50/p95/max, la part de requêtes relancées et les échecs, puis le dernier échec ; `effacer_journal=True` (outil) ou `--effacer` (CLI) supprime le journal.
 
 ## Cache disque
@@ -387,7 +400,7 @@ En tête, alors que l’avis de mise à jour est en fin : la note qualifie le co
 - **Droits** : fichier créé en 0600 avant ouverture par SQLite (les fichiers `-wal` et `-shm` en héritent), répertoire `~/.lex360` créé ou ramené en 0700.
 - **Défaillances** : toute erreur (disque plein, emplacement inutilisable, verrou) fait retomber silencieusement sur « pas de cache » (log debug ; 60 s de pause après une erreur inattendue, une simple base occupée n’ignore que la requête en cours). Une base corrompue (« not a database », « malformed ») est supprimée et recréée.
 - **Confidentialité** : le contenu reste sur la machine de l’utilisateur, pour son propre usage, comme une page consultée dans le navigateur ; aucune clé, aucun chemin ni identifiant n’est écrit dans les logs ou le [journal des requêtes](#journal-des-requêtes), qui ne compte que les vraies requêtes réseau (un succès du cache n’y figure pas).
-- **Désactivation** : `LEX360_NO_CACHE=1`. Les tests la définissent pour toute la session et pointent le cache vers un dossier temporaire (`tests/conftest.py`) : les tests d’intégration interrogent toujours vraiment Lexis. `tests/test_15_disk_cache.py` la retire pour ses propres tests.
+- **Désactivation** : `LEX360_NO_CACHE=1` (dans Claude Desktop : interrupteur « Désactiver le cache local »). Les tests la définissent pour toute la session et pointent le cache vers un dossier temporaire (`tests/conftest.py`) : les tests d’intégration interrogent toujours vraiment Lexis. `tests/test_15_disk_cache.py` la retire pour ses propres tests.
 - **Diagnostic et purge** : le [diagnostic](#diagnostic-et-signalement) affiche les entrées par type (dont à jour), la taille, le plafond, la part de lectures servies par le cache et le nombre de copies périmées servies ; `diagnostic(vider_cache=True)` ou `lex360 diagnostic --vider-cache` le vide (DELETE puis VACUUM, sans supprimer le fichier qu’un autre processus peut tenir ouvert). Sans la CLI : quitter Claude Desktop et supprimer `~/.lex360/cache.sqlite3*`.
 
 Mesure (2026-12-16, jeton réel, cache temporaire) : `lire_decision` sur 5 décisions, 1<sup>re</sup> lecture 0,08 à 0,16 s, 2<sup>e</sup> 2,3 à 3,2 ms (conversion en texte comprise) ; `lire_texte_legal` (C. civ. 1240) 0,32 s puis 3 ms. Panne simulée (`LexisHangError` sur toutes les requêtes) : `lire_decision` et `lire_texte_legal` renvoient la copie avec la note, `rechercher` renvoie l’erreur et l’indice OpenLégi.
@@ -420,16 +433,19 @@ Les utilisateurs de Claude Desktop n’ont pas accès à la ligne de commande : 
 
 ## Politique de dépendances
 
-`uv.lock` est versionné : les installations sont reproductibles. Pas de mise à jour automatique : les tests d’intégration exigent un jeton valide, donc une mise à jour se vérifie à la main. Tous les un ou deux mois : `uv lock --upgrade --exclude-newer <date d’il y a 7 jours>` (écarte les versions trop récentes, garde-fou contre les paquets compromis), puis la suite complète avec un jeton (`uv run pytest`), puis commit. Les alertes de sécurité GitHub restent actives. `mcp` est borné à `<2` (la 2.x renomme `FastMCP`) ; la migration est à faire séparément. `uv.lock` reste au format `revision = 3`, lisible par le `uv` plus ancien qui installe l’extension Claude Desktop : si un `uv` récent le réécrit (`revision = 5`, marqueurs réordonnés) en ajoutant une dépendance, reprendre le fichier précédent et y ajouter à la main les seules lignes de la dépendance (comme pour `certifi` et `anyio`), puis vérifier par `uv lock --check`.
+`uv.lock` est versionné : les installations sont reproductibles. Pas de mise à jour automatique : les tests d’intégration exigent un jeton valide, donc une mise à jour se vérifie à la main. Tous les un ou deux mois : `uv lock --upgrade --exclude-newer <date d’il y a 7 jours>` (écarte les versions trop récentes, garde-fou contre les paquets compromis), puis la suite complète avec un jeton (`uv run pytest`), puis commit. Les alertes de sécurité GitHub restent actives. `mcp` est borné à `<2` (la 2.x renomme `FastMCP`) ; la migration est à faire séparément. `uv.lock` se régénère normalement avec `uv lock` (format `revision = 5` avec un `uv` récent) : tous les `uv` de 0.4.30 à 0.13.x lisent indifféremment les révisions 3 et 5 et ne réécrivent pas le fichier en `--frozen` (testé le 2026-12-16), y compris le uv 0.9.7 embarqué par Claude Desktop. L’ancienne règle (garder la révision 3 et ajouter les dépendances à la main) est abandonnée ; vérifier seulement, avant une publication, que `uvx uv@0.9.7 lock --check` passe.
 
 ## Publier une version
 
 ```bash
 python scripts/bump_version.py X.Y.Z && uv lock   # met à jour pyproject.toml, manifest.json et uv.lock
+uvx uv@0.9.7 lock --check                         # le uv embarqué par Claude Desktop lit le verrou
 git commit -am "version X.Y.Z"
 git tag vX.Y.Z
-git push --follow-tags                            # seulement quand vous décidez de publier
+git push --follow-tags                            # seulement quand vous décidez de publier : le tag déclenche release.yml
 ```
+
+Claude Desktop installe l’extension avec le `uv` du `PATH` s’il y en a un, sinon avec le uv 0.9.7 qu’il embarque (toujours lui sous Windows), et toujours en `--frozen` : `uv.lock` doit être à jour et complet. Les `uv` de 0.4.30 à 0.13.x lisent les révisions 3 et 5 du verrou (testé le 2026-12-16) : aucun format à préserver.
 
 Le push du tag déclenche le workflow `.github/workflows/release.yml`, qui :
 
@@ -439,11 +455,11 @@ Le push du tag déclenche le workflow `.github/workflows/release.yml`, qui :
 4. contrôle le contenu du bundle (ni tests, ni scripts, ni fichier de jeton&#8239;; présence de `manifest.json`, `pyproject.toml`, `uv.lock`, `lex360/data/codes.json`)&#8239;;
 5. crée la release GitHub avec le `.mcpb`, son empreinte `.sha256` et des notes générées à partir des commits.
 
-Pour refaire une release existante : onglet *Actions* → *release* → *Run workflow*, avec le tag (les fichiers sont remplacés). Les tags avec tiret (`v0.5.0-rc1`) seraient publiés en préversion, mais `bump_version.py` n’accepte pour l’instant que `X.Y.Z`. Pour tester le bundle avant de taguer : `npx -y @anthropic-ai/mcpb pack . dist/lex360-X.Y.Z.mcpb`.
+Pour refaire une release existante : onglet *Actions* → *release* → *Run workflow*, avec le tag (les fichiers sont remplacés). Les tags avec tiret (`v0.5.0-rc1`) seraient publiés en préversion, mais `bump_version.py` n’accepte pour l’instant que `X.Y.Z`. Pour tester le bundle avant de taguer, depuis une copie propre (`git archive HEAD | tar -x -C <dossier>`, pour ne pas embarquer de fichier local non suivi) : `npx -y @anthropic-ai/mcpb@2.1.2 validate manifest.json` puis `npx -y @anthropic-ai/mcpb@2.1.2 pack . lex360-X.Y.Z.mcpb`.
 
 Le README et INSTALL.md renvoient vers la dernière release publiée&#8239;: rien à y modifier à chaque version.
 
-Le fichier `.mcpbignore` exclut du bundle les tests, `scripts/`, `docs/`, `screenshots/`, les environnements virtuels et tout fichier de jeton.
+Le fichier `.mcpbignore` (syntaxe `.gitignore`) exclut du bundle les tests, `scripts/`, `docs/`, `screenshots/`, `bookmarklet.txt`, `logo.svg`, les environnements virtuels et caches d’outils, `.python-version`, tout fichier de jeton et les données locales (`*.sqlite3*`, `*.jsonl`). Le bundle ne garde que `manifest.json`, `logo.png`, `pyproject.toml`, `uv.lock`, `LICENSE` (requis par hatchling, `license-files`), `README.md`, `INSTALL.md` et le paquet `lex360/` avec `lex360/data/codes.json` (~185 Ko compressés).
 
 ### Avis de mise à jour
 
@@ -453,7 +469,7 @@ Le fichier `.mcpbignore` exclut du bundle les tests, `scripts/`, `docs/`, `scree
 - **Comparaison**&nbsp;: tags `vX.Y.Z` ou `X.Y.Z` comparés numériquement (`0.10.0` > `0.9.0`)&#8239;; tout autre format (préversion, `0+unknown` d’une exécution hors paquet) ne produit aucun avis.
 - **Jamais bloquant**&nbsp;: un outil lit seulement le résultat déjà connu&#8239;; tant que la vérification n’a pas abouti, pas d’avis. Toute erreur (hors ligne, 403 de quota, délai, JSON invalide, cache illisible ou non inscriptible) est ignorée, avec une trace de débogage sur stderr sous `LEX360_DEBUG=1`.
 - **Injection**&nbsp;: les outils sont déclarés par `_tool(...)` (`mcp_server.py`), qui enveloppe `@mcp.tool` et ajoute l’avis à la **fin** de la chaîne renvoyée, réussite ou erreur. L’avis (français, Markdown, après un `---`, avec le lien `releases/latest`, le chemin Paramètres → Application de bureau → Extensions et «&nbsp;Signalez-le à l’utilisateur&nbsp;») n’apparaît qu’**une fois par processus serveur**, sauf dans `guide`, qui le répète tant qu’une version plus récente est connue. Le wrapper agit sur la valeur de retour, et non sur `FastMCP.call_tool` : le texte et le `structuredContent` restent identiques, sans dépendre d’une API interne de FastMCP.
-- **Désactivation**&nbsp;: `LEX360_NO_UPDATE_CHECK=1` supprime l’appel à GitHub et l’avis. Les tests la définissent pour toute la session (`tests/conftest.py`) et pointent le cache vers un dossier temporaire.
+- **Désactivation**&nbsp;: `LEX360_NO_UPDATE_CHECK=1` (dans Claude Desktop : interrupteur «&nbsp;Désactiver la vérification des mises à jour&nbsp;») supprime l’appel à GitHub et l’avis. Les tests la définissent pour toute la session (`tests/conftest.py`) et pointent le cache vers un dossier temporaire.
 
 ## Contribuer
 

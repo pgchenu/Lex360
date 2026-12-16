@@ -1,3 +1,8 @@
+# Le bundle ne contient que ce que Claude Desktop utilise : manifest.json, logo.png,
+# pyproject.toml, uv.lock, LICENSE (lu par hatchling : license-files), le paquet lex360/
+# (avec lex360/data/codes.json), README.md et INSTALL.md.
+# mcpb exclut déjà .git, .gitignore, .mcpbignore, .env*, *.log, .DS_Store et *.mcpb.
+
 # Python
 .venv/
 venv/
@@ -8,11 +13,20 @@ dist/
 build/
 .eggs/
 .pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+# Claude Desktop choisirait ce Python au lieu du sien
+.python-version
 
-# Tokens / secrets
+# Jetons, données locales (cache, journal, en-têtes de débogage)
 .lex360/
 token.json
 token.env
+*.sqlite3*
+*.jsonl
+*.headers
 
 # Projet — non nécessaire au runtime
 tests/
@@ -20,14 +34,13 @@ scripts/
 .github/
 docs/
 screenshots/
+bookmarklet.txt
+logo.svg
 CLAUDE.md
 .claude/
-bookmarklet.txt
+.mcp.json
+.worktrees/
 
-.env
-.env.*
-
-# OS / outils
-.DS_Store
-.git/
-*.mcpb
+# Éditeurs
+.idea/
+.vscode/

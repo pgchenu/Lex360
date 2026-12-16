@@ -29,9 +29,10 @@ def main() -> None:
     print(f"Version portée à {v} dans pyproject.toml et manifest.json.\n")
     print("Étapes suivantes :")
     print("  uv lock")
-    print(f"  git commit -am 'Version {v}'")
+    print("  uvx uv@0.9.7 lock --check   # uv embarqué par Claude Desktop")
+    print(f"  git commit -am 'version {v}'")
     print(f"  git tag v{v}")
-    print("  mcpb pack")
+    print("  git push --follow-tags      # le tag déclenche .github/workflows/release.yml")
 
 
 if __name__ == "__main__":

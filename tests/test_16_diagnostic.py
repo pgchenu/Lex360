@@ -22,10 +22,16 @@ from lex360 import update_check as uc
 from lex360.auth import TokenManager
 from lex360.cli import main as cli_main
 from lex360.exceptions import (
-    APIError, CertificateError, ExpiredTokenError, GraphTimeoutError, LexisHangError,
-    NotFoundError, ServerError, TokenRejectedError,
+    APIError,
+    CertificateError,
+    ExpiredTokenError,
+    GraphTimeoutError,
+    LexisHangError,
+    NotFoundError,
+    ServerError,
+    TokenRejectedError,
 )
-from tests.conftest import _b64, stub_client
+from tests.conftest import TIME_SLACK, _b64, stub_client
 
 TOOLS = mcp_server.mcp._tool_manager._tools
 HOME = str(Path.home())
@@ -186,12 +192,12 @@ class TestToken:
 
 def _pem_without_r46(tmp_path) -> Path:
     """Un seul certificat racine de certifi (pas GlobalSign Root R46)."""
-    pem = Path(certifi.where()).read_text()
+    pem = Path(certifi.where()).read_text(encoding="utf-8")  # contient des noms accentués
     blocks = re.findall(r"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----", pem, re.S)
     path = tmp_path / "old.pem"
     for b in blocks:
-        path.write_text(b + "\n")
-        n, has, err = diagnostic._bundle_roots(str(path), path.stat().st_mtime, path.stat().st_size)
+        path.write_text(b + "\n", encoding="utf-8")
+        n, has, _err = diagnostic._bundle_roots(str(path), path.stat().st_mtime, path.stat().st_size)
         if n == 1 and has is False:
             return path
     raise AssertionError("aucun certificat utilisable")  # pragma: no cover
@@ -365,7 +371,7 @@ class TestReport:
         fake_home = iso / "home"
         bundle = fake_home / "certs" / "ca.pem"
         bundle.parent.mkdir(parents=True)
-        bundle.write_text("")
+        bundle.write_text("", encoding="utf-8")
         monkeypatch.setattr(Path, "home", classmethod(lambda cls: fake_home))
         monkeypatch.setenv("SSL_CERT_FILE", str(bundle))
         _log()
@@ -373,7 +379,8 @@ class TestReport:
                          "decision", "<body>contenu</body>")
         out = diagnostic.run(network=True)
         assert_safe(out, tok)
-        assert "~/certs/ca.pem" in out and str(fake_home) not in out  # chemin abrégé
+        # Chemin abrégé (séparateur du système : « ~\certs\ca.pem » sous Windows).
+        assert str(Path("~", "certs", "ca.pem")) in out and str(fake_home) not in out
 
     def test_never_writes_real_home(self, iso):
         before = sorted(p.name for p in (Path.home() / ".lex360").glob("*")) \
@@ -411,7 +418,7 @@ class TestToolAndCli:
         from lex360 import legis
         tree = iso / "lex360" / "cache" / "tree_X.json"
         tree.parent.mkdir(parents=True)
-        tree.write_text("{}")
+        tree.write_text("{}", encoding="utf-8")
         monkeypatch.setattr(legis, "USER_DIR", iso / "lex360")
         out = asyncio.run(_call("diagnostic", {"vider_cache": True, "effacer_journal": True}))
         assert "Journal effacé : 2 entrée(s)" in out and "Cache vidé : 1 entrée(s)" in out
@@ -460,7 +467,7 @@ class TestToolAndCli:
             return diag, report, dt
 
         diag, report, dt = asyncio.run(main())
-        assert dt < 0.6, dt
+        assert dt < 0.6 * TIME_SLACK, dt
         assert f"appels Lexis en cours : 4/{mcp_server.MAX_CONCURRENT_CALLS}" in diag
         assert "Ouvrir le ticket pré-rempli" in report
 

@@ -6,15 +6,15 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from lex360.auth import TokenManager, DEFAULT_TOKEN_PATH
-from lex360.transport_curl import CurlCffiTransport
+from lex360.auth import DEFAULT_TOKEN_PATH, TokenManager
 from lex360.models import (
-    DocumentMetadata,
-    SearchResponse,
-    NavigationSection,
     CodeTree,
+    DocumentMetadata,
+    NavigationSection,
+    SearchResponse,
     TimelineEntry,
 )
+from lex360.transport_curl import CurlCffiTransport
 
 logger = logging.getLogger(__name__)
 
@@ -144,7 +144,7 @@ class Lex360Client:
         - "html" : retourne le HTML brut
         """
         from lex360.documents import get_content
-        from lex360.text import html_to_text, html_to_markdown
+        from lex360.text import html_to_markdown, html_to_text
 
         html = get_content(self.transport, doc_id)
 
@@ -187,13 +187,13 @@ class Lex360Client:
         """
         from lex360.documents import get_content
         from lex360.text import (
-            html_to_markdown,
             build_toc,
-            toc_to_dict,
-            extract_sections,
             extract_paragraphs,
+            extract_sections,
             fascicule_info,
             fascicule_title,
+            html_to_markdown,
+            toc_to_dict,
         )
 
         html = get_content(self.transport, doc_id)

@@ -10,13 +10,21 @@ import certifi
 import pytest
 from curl_cffi.requests.exceptions import CertificateVerifyError, Timeout
 
-from lex360 import mcp_server
+from lex360 import mcp_server, transport_curl
 from lex360.exceptions import (
-    CertificateError, FingerprintBlockedError, GraphTimeoutError, LexisHangError, NetworkError,
-    NotFoundError, RateLimitError, ServerError, TokenRejectedError, technical_details,
+    CertificateError,
+    FingerprintBlockedError,
+    GraphTimeoutError,
+    LexisHangError,
+    NetworkError,
+    NotFoundError,
+    RateLimitError,
+    ServerError,
+    TokenRejectedError,
+    technical_details,
 )
-from lex360 import transport_curl
-from lex360.transport_curl import CurlCffiTransport, IMPERSONATE
+from lex360.transport_curl import IMPERSONATE, CurlCffiTransport
+from tests.conftest import TIME_SLACK
 
 META = "/api/document/metadata/DOC_1"
 LINKS = "/api/navigation/links/DOC_1"
@@ -142,7 +150,7 @@ class TestRetry:
         assert "Tentatives :" in details and "#1" in details and "#3" in details and "curl 28" in details
         assert details.count("aucun octet reçu (curl 28)") == 3
         assert e.kinds == ["no_byte"] * 3
-        assert elapsed < 8.0 * 0.1 + 0.3
+        assert elapsed < 8.0 * 0.1 + 0.3 * TIME_SLACK
 
     def test_single_attempt_wording(self, make, monkeypatch):
         monkeypatch.setenv("LEX360_MAX_ATTEMPTS", "1")
@@ -245,7 +253,8 @@ class TestStatusClassification:
         assert t.get(LINKS, {"jp": "false"}) == []
         gap = t.calls[1][3] - t.calls[0][3]
         assert len(t.calls) == 2
-        assert 3.0 * 0.05 <= gap < 3.5 * 0.05 + 0.1  # marge pour une CI chargée
+        # 20 ms de tolérance basse (horloge monotone de Windows en Python 3.11 : ~15,6 ms)
+        assert 3.0 * 0.05 - 0.02 <= gap < 3.5 * 0.05 + 0.1 * TIME_SLACK
 
     def test_other_5xx_keep_short_backoff(self, make, monkeypatch):
         monkeypatch.setenv("LEX360_TIMEOUT_SCALE", "1")
@@ -278,7 +287,7 @@ class TestStatusClassification:
     def test_429_small_retry_after_honoured_once(self, make):
         t = make(Resp(429, "", {"retry-after": "0.05"}), ok())
         assert t.get(META) == {"a": 1}
-        assert t.calls[1][3] - t.calls[0][3] >= 0.05
+        assert t.calls[1][3] - t.calls[0][3] >= 0.05 - 0.02  # horloge de Windows (~15,6 ms)
         t = make(Resp(429, "", {"retry-after": "0.01"}))
         with pytest.raises(RateLimitError):
             t.get(META)
@@ -305,8 +314,10 @@ class TestDocumentDeadlines:
         connect, rest = t.calls[0][2]
         assert connect == pytest.approx(0.3) and connect + rest == pytest.approx(0.6)  # 3 s, 6 s x 0,1
         gap = t.calls[1][3] - t.calls[0][3]
-        assert 0.6 <= gap < 0.6 + 0.15 + 0.15  # plafond, puis ≤ 150 ms (pas d'attente croissante)
-        assert elapsed < 1.2
+        # plafond, puis ≤ 150 ms (pas d'attente croissante) ; 20 ms de tolérance basse pour
+        # l'horloge monotone de Windows (pas de ~15,6 ms)
+        assert 0.58 <= gap < 0.6 + 0.3 * TIME_SLACK
+        assert elapsed < 1.2 * TIME_SLACK
 
     def test_four_attempts_then_error_with_per_attempt_details(self, make, caplog):
         t = make(HANG)
@@ -371,14 +382,6 @@ class TestDocumentDeadlines:
         assert t.get_text(RECORDS) == "data: x"
         assert len(t.calls) == 2
 
-    def test_binary_returns_bytes_and_three_attempts(self, make):
-        t = make(Resp(200, "", content=b"%PDF-1.7 bytes"))
-        assert t.post_binary("/api/document/records/DOC_1/pdf", {"filename": "a.pdf"}) == b"%PDF-1.7 bytes"
-        t = make(HANG)
-        with pytest.raises(LexisHangError, match="3 tentatives"):
-            t.post_binary("/api/document/records/DOC_1/pdf", {})
-        assert total(t.calls[0][2]) == pytest.approx(0.8)  # 8 s x 0,1
-
 
 class TestPolicies:
     @pytest.mark.parametrize("method,path,name", [
@@ -387,7 +390,6 @@ class TestPolicies:
         ("GET", "/api/navigation/generate-toc/X", "toc"),
         ("GET", LINKS + "?jp=true", "links"),
         ("GET", "/api/document/records/X", "document"),
-        ("POST", "/api/document/records/X/pdf", "export"),
     ])
     def test_classes(self, method, path, name):
         assert transport_curl.policy_for(method, path).name == name
@@ -420,7 +422,7 @@ class TestCertificates:
     @pytest.mark.parametrize("var", ["SSL_CERT_FILE", "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE"])
     def test_env_var_with_existing_file_overrides(self, monkeypatch, tmp_path, var):
         pem = tmp_path / "entreprise.pem"
-        pem.write_text("-----BEGIN CERTIFICATE-----\n")
+        pem.write_text("-----BEGIN CERTIFICATE-----\n", encoding="utf-8")
         monkeypatch.setenv(var, str(pem))
         assert transport_curl.ca_bundle() == str(pem)
         assert CurlCffiTransport()._ca_bundle == str(pem)

@@ -18,6 +18,7 @@ est joignable).
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import io
 import os
@@ -25,8 +26,9 @@ import platform
 import re
 import ssl
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 ISSUES_URL = "https://github.com/pgchenu/Lex360/issues"
 PROBE_PATH = "/api/user/whoami"
@@ -44,7 +46,7 @@ PROXY_VARS = ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PRO
               "all_proxy", "NO_PROXY", "no_proxy")
 
 POLICY_LABELS = {"document": "contenu", "search": "recherche", "light": "métadonnées",
-                 "toc": "sommaires", "links": "liens", "export": "export"}
+                 "toc": "sommaires", "links": "liens"}
 
 OUTCOME_LABELS = {
     "no_byte": "aucun octet reçu (requête ignorée par Lexis)",
@@ -91,7 +93,7 @@ def local(ts: float) -> str:
 
 def _parse_utc(ts: str) -> float | None:
     try:
-        return datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+        return datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).timestamp()
     except (TypeError, ValueError):
         return None
 
@@ -130,7 +132,7 @@ def environment() -> dict:
     from lex360 import __version__
     from lex360.transport_curl import IMPERSONATE
 
-    out = {"version": __version__, "python": platform.python_version(),
+    out: dict[str, Any] = {"version": __version__, "python": platform.python_version(),
            "platform": platform.platform(terse=True), "install": install_kind(),
            "impersonate": IMPERSONATE}
     try:
@@ -149,9 +151,10 @@ def environment() -> dict:
 
 
 def update_info() -> dict:
-    from lex360 import __version__, update_check as uc
+    from lex360 import __version__
+    from lex360 import update_check as uc
 
-    out = {"disabled": uc.disabled(), "latest": uc._latest, "checked_at": None,
+    out: dict[str, Any] = {"disabled": uc.disabled(), "latest": uc._latest, "checked_at": None,
            "available": False}
     cached = uc._read_cache()
     if cached and cached.get("installed_version") == __version__:
@@ -172,7 +175,8 @@ def _bundle_roots(path: str, mtime: float, size: int) -> tuple[int, bool | None,
     try:
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         ctx.load_verify_locations(cafile=path)
-        certs = ctx.get_ca_certs()
+        # subject : tuple de RDN, chacun tuple de paires (clé, valeur)
+        certs: list[Any] = ctx.get_ca_certs()
     except Exception as e:
         return 0, None, type(e).__name__
     has = any(k == "commonName" and v == R46
@@ -218,7 +222,7 @@ def token_info(now: float | None = None) -> tuple[dict, str | None]:
     tm = TokenManager()
     tm._announced = str(tm._token_path)  # pas d'annonce sur stderr (elle contient le chemin)
     token = tm.load()
-    info = {"env": tm._env_state, "file": tm._file_state, "file_path": str(tm._token_path),
+    info: dict[str, Any] = {"env": tm._env_state, "file": tm._file_state, "file_path": str(tm._token_path),
             "source": None, "state": None, "exp": None, "iat": None, "account": None,
             "length": None}
     if token:
@@ -280,7 +284,12 @@ def classify_status(status: int, body: str, authenticated: bool) -> str:
 
 def classify_error(e: BaseException) -> tuple[str, str | None]:
     """(issue, nature d'expiration) d'une erreur curl du test."""
-    from lex360.transport_curl import _curl_code, _is_cert_error, _is_timeout, _timeout_kind
+    from lex360.transport_curl import (
+        _curl_code,
+        _is_cert_error,
+        _is_timeout,
+        _timeout_kind,
+    )
 
     code = _curl_code(e)
     if _is_cert_error(e):
@@ -309,7 +318,7 @@ def probe(token: str | None, *, connect: float = PROBE_CONNECT,
     from lex360.transport_curl import IMPERSONATE, ca_bundle
 
     authenticated = bool(token)
-    out = {"authenticated": authenticated, "outcome": "network", "status": None,
+    out: dict[str, Any] = {"authenticated": authenticated, "outcome": "network", "status": None,
            "curl_code": None, "timeout_kind": None, "timings": {}, "http_version": None,
            "bytes": 0, "error": None}
     buf = io.BytesIO()
@@ -348,10 +357,8 @@ def probe(token: str | None, *, connect: float = PROBE_CONNECT,
             except Exception:
                 timings[key] = None
         out["timings"] = timings
-        try:
+        with contextlib.suppress(Exception):
             out["http_version"] = _HTTP_VERSIONS.get(int(c.getinfo(CurlInfo.HTTP_VERSION)))
-        except Exception:
-            pass
     except Exception as e:  # garde-fou : le diagnostic ne doit jamais échouer
         out["error"] = redact(f"{type(e).__name__}: {e}", 200)
     finally:
@@ -686,10 +693,7 @@ _KIND_LABELS = {"decision": "décisions", "doctrine": "doctrine", "legis": "code
 
 
 def _render_cache(c: dict) -> list[str]:
-    if c["disabled"]:
-        head = "- Désactivé (LEX360_NO_CACHE)"
-    else:
-        head = "- Activé"
+    head = "- Désactivé (LEX360_NO_CACHE)" if c["disabled"] else "- Activé"
     if not c["exists"]:
         return [head + ", vide (aucun fichier)."]
     head += (f" : {c['entries']} entrée(s), {_size(c['bytes'])} sur {_size(c['max_bytes'])} "
@@ -747,10 +751,10 @@ def render(d: dict) -> str:
         line = " ; ".join(srv)
         out.append("- " + line[0].upper() + line[1:])
 
-    out += ["", "## Jeton", ""] + _render_token(d["token"], now)
-    out += ["", "## Connexion à Lexis 360 (test en direct)", ""] + _render_probe(d.get("probe"), now)
-    out += ["", "## Journal des requêtes", ""] + _render_log(d["log"], now)
-    out += ["", "## Cache disque", ""] + _render_cache(d["cache"])
+    out += ["", "## Jeton", "", *_render_token(d["token"], now)]
+    out += ["", "## Connexion à Lexis 360 (test en direct)", "", *_render_probe(d.get("probe"), now)]
+    out += ["", "## Journal des requêtes", "", *_render_log(d["log"], now)]
+    out += ["", "## Cache disque", "", *_render_cache(d["cache"])]
     st = d["settings"]
     out += ["", "## Réglages", ""]
     if st["knobs"]:

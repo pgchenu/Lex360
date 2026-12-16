@@ -27,6 +27,8 @@ token.env
 *.sqlite3*
 *.jsonl
 *.headers
+corpus/
+*.sse
 
 # Projet — non nécessaire au runtime
 tests/
@@ -40,6 +42,7 @@ CLAUDE.md
 .claude/
 .mcp.json
 .worktrees/
+.gitattributes
 
 # Éditeurs
 .idea/

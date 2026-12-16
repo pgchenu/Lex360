@@ -13,6 +13,13 @@ build/
 venv/
 .pytest_cache/
 
+.ruff_cache/
+.mypy_cache/
+
+# Corpus de conversion (contenu Lexis 360 : jamais dans le dépôt ; par défaut ~/.lex360/corpus)
+corpus/
+*.sse
+
 # Tokens / secrets
 .lex360/
 token.json

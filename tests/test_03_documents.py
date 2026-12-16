@@ -6,7 +6,11 @@ from lex360.exceptions import IncompleteResponseError
 from lex360.models import DocumentMetadata
 from lex360.text import document_html, parse_sse, sse_events
 from tests.conftest import (
-    DOC_ID_FASCICULE, DOC_ID_JP_CASS, FIXTURES, sse_stream, stub_client,
+    DOC_ID_FASCICULE,
+    DOC_ID_JP_CASS,
+    FIXTURES,
+    sse_stream,
+    stub_client,
 )
 
 ARTICLE_HTML = (FIXTURES / "article_1240.html").read_text(encoding="utf-8")

@@ -3,26 +3,22 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-
 # --- Utilitaires ---
 
 def ms_to_datetime(ms: int | None) -> datetime | None:
-    """Convertit un timestamp en millisecondes en datetime."""
+    """Convertit un timestamp en millisecondes en datetime UTC.
+
+    Les dates de Lexis (`date` d'un document, d'une décision) valent minuit UTC : lues en
+    heure locale, elles tomberaient la veille à l'ouest de Greenwich (Antilles, Guyane).
+    """
     if ms is None:
         return None
-    return datetime.fromtimestamp(ms / 1000)
-
-
-# --- Utilisateur ---
-
-class UserProfile(BaseModel):
-    """Profil utilisateur retourné par /api/user/whoami."""
-    model_config = ConfigDict(extra="allow")
+    return datetime.fromtimestamp(ms / 1000, UTC)
 
 
 # --- Documents : métadonnées ---
@@ -73,10 +69,6 @@ class JurisprudenceInfo(BaseModel):
     themes: list[str] = Field(default_factory=list)
     crit_selection: list[str] = Field(default_factory=list, alias="critSelection")
     legi_ref: dict[str, Any] | None = Field(default=None, alias="legiRef")
-
-    @property
-    def date_decision_dt(self) -> datetime | None:
-        return ms_to_datetime(self.date_de_decision)
 
 
 class EncycloInfo(BaseModel):
@@ -177,16 +169,6 @@ class CombiningInfo(BaseModel):
     nb_hits_collected: int = Field(default=0, alias="nbHitsCollected")
     combining_http_status: str = Field(default="", alias="combiningHttpStatus")
     has_combined: bool = Field(default=False, alias="hasCombined")
-
-
-class NerNgram(BaseModel):
-    """N-gram détecté par le service NER."""
-    model_config = ConfigDict(extra="allow")
-
-    score: float = 0
-    start: int = 0
-    end: int = 0
-    text: str = ""
 
 
 class SearchData(BaseModel):

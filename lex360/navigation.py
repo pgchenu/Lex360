@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from lex360.models import NavigationSection, TimelineEntry, CodeTree
+from lex360.models import CodeTree, NavigationSection, TimelineEntry
 from lex360.transport import Transport
 
 
@@ -41,15 +41,6 @@ def get_toc(transport: Transport, doc_id: str) -> dict[str, Any]:
     return transport.get(f"/api/navigation/generate-toc/{doc_id}")
 
 
-def get_jp_toc(transport: Transport, doc_id: str) -> dict[str, Any]:
-    """
-    Récupère la table des matières d'une décision de jurisprudence.
-
-    Endpoint : GET /api/navigation/jurisprudence/toc/{docId}
-    """
-    return transport.get(f"/api/navigation/jurisprudence/toc/{doc_id}")
-
-
 def get_timeline(
     transport: Transport,
     doc_ids: list[str],
@@ -80,12 +71,3 @@ def get_code_tree(transport: Transport, code_id: str) -> CodeTree:
     """
     data = transport.get(f"/api/navigation/codes/{code_id}")
     return CodeTree.model_validate(data)
-
-
-def get_encyclo_fascicule(transport: Transport, doc_id: str) -> dict[str, Any]:
-    """
-    Navigation spécifique encyclopédies (fascicule).
-
-    Endpoint : GET /api/navigation/encyclos/fascicule/{docId}
-    """
-    return transport.get(f"/api/navigation/encyclos/fascicule/{doc_id}")

@@ -15,7 +15,7 @@ proche de l'heure courante, sinon aucune recherche ne serait jamais retrouvée.
 Durées (fraîcheur, puis conservation pour le repli « copie périmée ») : voir `KINDS`.
 
 Ne sont JAMAIS stockés : erreurs, statuts ≥ 400, réponses non JSON, contenu de document
-sans `<body` (réponse incomplète), exports PDF/DOCX. Aucune trace (journal, log) ne
+sans `<body` (réponse incomplète), sous-ressources d'un document. Aucune trace (journal, log) ne
 contient de clé, de chemin ni d'identifiant de document.
 
 Stockage : un fichier SQLite (`~/.lex360/cache.sqlite3`, mode WAL, droits 0600, répertoire
@@ -44,6 +44,7 @@ import zlib
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from lex360.private_files import restrict, secure_dir
 from lex360.update_check import env_flag
@@ -149,7 +150,7 @@ def kind_for(method: str, path: str) -> str | None:
             if p.startswith(prefix):
                 rest = p[len(prefix):]
                 if "/" in rest or not rest:
-                    return None  # sous-ressource (export…) : pas de cache
+                    return None  # sous-ressource (export PDF/DOCX…) : pas de cache
                 return doc_kind(rest)
     return None
 
@@ -260,19 +261,15 @@ def _open(path: Path) -> sqlite3.Connection:
 
 def _remove_files(path: Path) -> None:
     for suffix in ("", "-wal", "-shm", "-journal"):
-        try:
+        with contextlib.suppress(OSError):
             Path(f"{path}{suffix}").unlink(missing_ok=True)
-        except OSError:
-            pass
 
 
 def _close_locked() -> None:
     global _conn, _conn_path
     if _conn is not None:
-        try:
+        with contextlib.suppress(Exception):
             _conn.close()
-        except Exception:
-            pass
     _conn = _conn_path = None
 
 
@@ -451,16 +448,14 @@ def stale_note(served: list[float]) -> str:
 def stats() -> dict:
     """Statistiques sans réseau : entrées par type, taille, compteurs. Ne lève jamais."""
     path = Path(CACHE_PATH)
-    out = {"path": str(path), "exists": path.exists(), "entries": 0, "bytes": 0,
+    out: dict[str, Any] = {"path": str(path), "exists": path.exists(), "entries": 0, "bytes": 0,
            "file_bytes": 0, "by_kind": {}, "counters": {}, "disabled": disabled(),
            "max_bytes": max_bytes()}
     if not path.exists():
         return out
     for suffix in ("", "-wal"):
-        try:
+        with contextlib.suppress(OSError):
             out["file_bytes"] += Path(f"{path}{suffix}").stat().st_size
-        except OSError:
-            pass
 
     def fn(conn):
         now = _now()

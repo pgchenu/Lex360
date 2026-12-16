@@ -1,0 +1,5 @@
+# Fins de ligne LF partout, y compris dans une copie Windows (core.autocrlf des runners
+# GitHub) : les fixtures HTML/JSON rejouées par les tests restent identiques à Lexis.
+* text=auto eol=lf
+*.png binary
+*.mcpb binary

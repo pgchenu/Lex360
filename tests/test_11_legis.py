@@ -30,7 +30,7 @@ def jload(name):
 def sse(html, tail=True):
     """Reproduit le flux SSE de /records : HTML + JSON de liens en queue (à supprimer)."""
     body = html + ('[][{"docId":"JP_X","title":"' + "x" * 5000 + '"}][]' if tail else "")
-    return "id: x\nevent: DOCVIEW\n" + "\n".join("data: " + l for l in body.split("\n")) + "\n"
+    return "id: x\nevent: DOCVIEW\n" + "\n".join("data: " + line for line in body.split("\n")) + "\n"
 
 
 class FakeTransport:
@@ -568,7 +568,7 @@ class TestTreeCache:
         assert not (tmp_path / "cache").exists()
         legis._tree_mem.clear()
         (tmp_path / "cache").mkdir()
-        (tmp_path / "cache" / f"tree_{self.TOC}.json").write_text('{"root": "ancien"}')
+        (tmp_path / "cache" / f"tree_{self.TOC}.json").write_text('{"root": "ancien"}', encoding="utf-8")
         assert legis.code_tree(fc, self.TOC)["root"] != "ancien"  # fichier existant ignoré
         assert self._fetches(fc) == 2
 
@@ -584,6 +584,21 @@ class TestTreeCache:
         legis.code_tree(fc, self.TOC)
         assert self._fetches(fc) == 1
 
+    @pytest.mark.skipif(os.name == "nt", reason="droits POSIX")
+    def test_old_world_readable_file_restricted_on_read(self, fc, tmp_path, monkeypatch):
+        import stat
+        monkeypatch.delenv(legis.disk_cache.ENV_DISABLE, raising=False)
+        d = tmp_path / "cache"
+        d.mkdir(mode=0o755)
+        os.chmod(d, 0o755)
+        f = d / f"tree_{self.TOC}.json"
+        f.write_text('{"root": "ancien"}', encoding="utf-8")
+        os.chmod(f, 0o644)  # écrit par une version antérieure
+        assert legis.code_tree(fc, self.TOC)["root"] == "ancien"
+        assert self._fetches(fc) == 0
+        assert stat.S_IMODE(f.stat().st_mode) == 0o600
+        assert stat.S_IMODE(d.stat().st_mode) == 0o700
+
     def test_caps_and_clear(self, fc, tmp_path, monkeypatch):
         monkeypatch.delenv(legis.disk_cache.ENV_DISABLE, raising=False)
         monkeypatch.setattr(legis, "_TREE_FILES_MAX", 3)
@@ -596,6 +611,16 @@ class TestTreeCache:
         assert list(legis._tree_mem) == ["T4", "T3"]
         assert legis.clear_tree_cache() == 3
         assert not legis._tree_mem and not list((tmp_path / "cache").glob("tree_*.json"))
+
+
+def test_links_memos_are_capped(monkeypatch):
+    monkeypatch.setattr(legis, "_LINKS_MEMO_MAX", 3)
+    memo: set[str] = set()
+    for i in range(3):
+        legis._memo_add(memo, f"A{i}")
+    assert len(memo) == 3
+    legis._memo_add(memo, "A3")  # plafond atteint : le mémo repart de zéro
+    assert memo == {"A3"}
 
 
 class TestHtmlCache:
@@ -668,7 +693,7 @@ class TestDoctrine:
                             "dateDebutValidite": 1787000000000, "dateFinValidite": 32472144000000}}
         out = legis.related_doctrine(fc, id="LEGIARTI000054716237")
         assert out.index("EN_A") < out.index("EN_B") and "✓ cite l'article" in out
-        assert '"L. 442-1" "code de commerce"' == fc.transport.last_search_body["q"]
+        assert fc.transport.last_search_body["q"] == '"L. 442-1" "code de commerce"'
         assert fc.transport.last_search_body["filters"] == [{"name": "typeDoc", "values": ["DOCTRINE"]}]
 
 

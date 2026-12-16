@@ -1,4 +1,4 @@
-# Outils de législation et de réglementation : référence « telle que construite » (v0.4.0)
+# Outils de législation et de réglementation : référence « telle que construite » (v0.5)
 
 Ce document décrit ce qui a été construit (`lex360/legis.py`, outils MCP, tests) et ce qui est connu comme impossible. Il remplace la proposition initiale. Sondes réalisées le 2026-12-06 sur un compte Lexis 360 réel. Pour le guide du développeur, voir [technique.md](technique.md) ; pour les endpoints, [api-lexis360.md](api-lexis360.md).
 
@@ -24,7 +24,9 @@ Ce document décrit ce qui a été construit (`lex360/legis.py`, outils MCP, tes
 * **Table des codes** : issue de Lexis (agrégat `CODE` de `typeDoc=CODES`), instantané `lex360/data/codes.json` (77 codes avec leur id d’arbre `SLD-LEGITEXT…`), régénérable par `legis.refresh_codes` (cache `~/.lex360/codes.json`). Un test live détecte toute dérive.
 * **Résolution** : article de code = `search` filtré sur le libellé du code (`{"name":"code","values":[libellé]}`) puis vérification de `nomCode` + `numeroArticle` ; texte = `search` `LEGISLATION_FRANCAISE` + reclassement sur le titre (écarte les lois de ratification d’une ordonnance) ; NOR = `search` ; id Légifrance (`LEGIARTI`, `LEGISCTA`, `JORFTEXT`, `LEGITEXT`) = mapping calculé vers l’id Lexis (`LG_SLD-…_0WJN`, `LG_FULLTNC-SLD-…_0Y6X`, `SLD-…`) ; convention collective = `search` `CONVENTION_COLLECTIVE`, IDCC lu dans `document.signatures` (`7#TT_LCCOLNAT|1486`).
 * **Annotations** (apport propre de Lexis, au second rang derrière la doctrine JurisClasseur) : le HTML de `/api/document/records/{id}` embarque les annotations ; le JSON de liens en queue (~90 % du poids, 70 à 105 ko) est supprimé. Les annotations sont découpées en sections numérotées `s1…` (titres imbriqués) : le plan d’un article comme l’art. 700 CPC (29 700 car. d’annotations) tient en ~2,5 ko.
-* **Sorties** : ~8 000 caractères par défaut, paginées (`page=`), ids réutilisables dans chaque ligne.
+* **Sorties** : ~8 000 caractères par défaut, paginées (`page=`), ids réutilisables dans chaque ligne. Une page au-delà de la dernière renvoie « Page N inexistante : M pages au total » ; une page ne se termine jamais par un titre ou un en-tête de section (reporté en tête de la page suivante).
+* **Caches** : HTML des 13 derniers documents en mémoire (LRU) ; arbre d’un code en mémoire (8 au plus, LRU) et sur disque dans `~/.lex360/cache/tree_*.json` (7 jours, 20 fichiers au plus, dossier 0700 et fichiers 0600, un ancien fichier 0644 étant ramené à 0600 à sa lecture ; ni lu ni écrit avec `LEX360_NO_CACHE` ; effacé par `diagnostic(vider_cache=True)`) ; mémos des échecs de `/links` (articles très cités) plafonnés à 1 000 articles. Le cache disque SQLite des réponses brutes ([technique.md](technique.md#cache-disque)) vient en dessous.
+* **Rendu des articles annotés** : texte de l’article et annotations extraits avec un espace entre éléments (jamais de mots soudés) ; la mention de copyright de la DILA est écartée. Vérifié sur le corpus local de conversion (voir [technique.md](technique.md#corpus-local-de-conversion)).
 
 ## 2. Articles très cités : ce qui a été trouvé
 
@@ -89,8 +91,8 @@ Version ancienne non récupérable (id Légifrance courant fourni dans la sortie
 
 ## 6 bis. Place des outils de législation dans la méthode de l’agent
 
-Le guide (`guide`, prompt `guide_lexis360`, instructions du serveur) enseigne « JurisClasseur d’abord » pour une question de fond : fascicule (`rechercher(type_doc="DOCTRINE")` ou `doctrine_liee`), puis vérification de chaque texte cité dans sa version en vigueur avec `lire_texte_legal` (un fascicule peut précéder une réforme : comparer sa date de mise à jour à `historique=True`), puis jurisprudence (`jurisprudence_citant` avec `depuis` = date du fascicule), puis revues. Pour une question ciblée sur un article, `lire_texte_legal` reste le raccourci, suivi de `doctrine_liee` avant `jurisprudence_citant`.
+Le guide (`guide`, prompt `guide_lexis360`, instructions du serveur) enseigne « JurisClasseur d’abord » pour une question de fond : fascicule (`rechercher(type_doc="DOCTRINE")` ou `doctrine_liee`), puis vérification de chaque texte cité dans sa version en vigueur avec `lire_texte_legal` (un fascicule peut précéder une réforme : comparer sa date, libellée « publié le » ou « mis à jour le » dans `rechercher` et « Date de publication » ou « Dernière mise à jour » dans `metadata_document`, à `historique=True`), puis jurisprudence (`jurisprudence_citant` avec `depuis` = date du fascicule), puis revues. Pour une question ciblée sur un article, `lire_texte_legal` reste le raccourci, suivi de `doctrine_liee` avant `jurisprudence_citant`.
 
 ## 7. Tests
 
-`tests/test_11_legis.py` (hors réseau, rejeu de fixtures anonymes `tests/fixtures/` : résolution, ids, alias, annotations, versions, plan, formatage) ; `tests/test_11_legis_live.py` (tâches du benchmark, jeton requis) ; `tests/test_07_mcp.py` (liste d’outils = `manifest.json`).
+`tests/test_11_legis.py` (hors réseau, rejeu de fixtures anonymes `tests/fixtures/` : résolution, ids, alias, annotations, versions, plan, formatage, caches et droits des fichiers) ; `tests/test_11_legis_live.py` (tâches du benchmark, jeton requis : voir [Lancer les tests live](technique.md#lancer-les-tests-live-sans-risque)) ; `tests/test_07_mcp.py` (liste d’outils = `manifest.json`) ; `tests/test_17_corpus.py` (articles annotés du corpus local, hors dépôt).

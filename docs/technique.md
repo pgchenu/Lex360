@@ -30,14 +30,14 @@ Package Python `lex360` (Python >= 3.11, dépendances : `curl_cffi`, `pydantic`,
 |--------|------|
 | `lex360/client.py` | `Lex360Client` : façade orchestrant transport, authentification et modules API |
 | `lex360/auth.py` | `TokenManager`, décodage et expiration du JWT |
-| `lex360/transport.py` | Protocole `Transport` (`start`, `close`, `update_token`, `get`, `post`, `get_text`, `post_binary`), `build_url`, contrôle générique des statuts |
+| `lex360/transport.py` | Protocole `Transport` (`start`, `close`, `update_token`, `get`, `post`, `get_text`) et `build_url` |
 | `lex360/transport_curl.py` | Implémentation `CurlCffiTransport` via `curl_cffi` : empreinte TLS de Chrome épinglée (`IMPERSONATE = "chrome152"`), délais et budgets par classe d’appel, nouvelles tentatives sur connexion neuve, traduction des statuts HTTP en exceptions |
 | `lex360/search.py` | Recherche full-text, recherche par numéro de décision, facettes, alias `typeDoc` (`resolve_typedoc`) |
 | `lex360/legis.py` | Législation et réglementation : résolution d’un texte à partir de champs structurés, versions datées d’un article, annotations LexisNexis, jurisprudence et doctrine citantes, `refresh_codes` ; arbre d’un code mis en cache 7 jours dans `~/.lex360/cache` (20 fichiers au plus, en 0600 ; rien avec `LEX360_NO_CACHE`) |
 | `lex360/data/codes.json` | Instantané livré des 77 codes (libellé Lexis, identifiant `NC_…`, identifiant d’arbre `SLD-LEGITEXT…`) ; surchargé par `~/.lex360/codes.json` s’il existe |
 | `lex360/documents.py` | Métadonnées et contenu des documents |
 | `lex360/navigation.py` | Liens croisés, frise chronologique, arborescence des codes |
-| `lex360/text.py`, `lex360/export.py` | Conversion HTML vers Markdown/texte, export |
+| `lex360/text.py` | Flux SSE vers HTML, conversion HTML vers Markdown/texte, table des matières, extraction de sections et de paragraphes `§ n` |
 | `lex360/models.py` | Modèles Pydantic |
 | `lex360/exceptions.py` | Hiérarchie d’exceptions et utilitaires de diagnostic (voir ci-dessous) |
 | `lex360/cli.py` | CLI `lex360` (Click) |
@@ -47,7 +47,9 @@ Package Python `lex360` (Python >= 3.11, dépendances : `curl_cffi`, `pydantic`,
 | `lex360/disk_cache.py` | Cache disque SQLite des réponses brutes de Lexis, durée de fraîcheur par type de contenu, copie périmée servie pendant une panne (voir [Cache disque](#cache-disque)) |
 | `lex360/diagnostic.py` | Rapport de diagnostic commun à l’outil MCP `diagnostic` et à `lex360 diagnostic` : version, certificats, jeton, test de connexion, journal, cache, réglages, interprétation (voir [Diagnostic et signalement](#diagnostic-et-signalement)) |
 | `lex360/issue_report.py` | Outil `signaler_probleme` : lien GitHub « nouvelle issue » pré-rempli avec le diagnostic |
+| `lex360/private_files.py` | Fichiers privés sous `~/.lex360` : dossier 0700, fichiers 0600 écrits atomiquement (fichier temporaire propre au processus et au thread, puis `os.replace`), droits trop ouverts resserrés à la lecture (`restrict`) ; sans effet sous Windows (ACL du profil) |
 | `scripts/bump_version.py` | Met à jour la version dans `pyproject.toml` et `manifest.json` (voir [Publier une version](#publier-une-version)) |
+| `scripts/corpus.py` | Constitue le corpus local de conversion, hors dépôt (voir [Corpus local de conversion](#corpus-local-de-conversion)) |
 
 Exceptions (`lex360/exceptions.py`), toutes dérivées de `Lex360Error` :
 
@@ -71,7 +73,7 @@ Le décorateur `_tool` (`lex360/mcp_server.py`) enregistre donc une coroutine qu
 
 - **Limiteur&nbsp;: 4 appels réseau simultanés** (`MAX_CONCURRENT_CALLS`, `anyio.CapacityLimiter`), les suivants attendent sans bloquer le serveur. Un agent lance rarement plus de 3 à 5 appels parallèles, et chacun enchaîne déjà plusieurs requêtes et jusqu’à 4 tentatives&#8239;; au-delà, on multiplierait les connexions simultanées sur un même jeton nominatif (429, soupçon d’automatisation) sans gain, le temps étant dominé par la latence de Lexis. `guide`, `lister_codes`, `diagnostic` et `signaler_probleme` ne passent pas par ce limiteur (le test de connexion de `diagnostic`, une requête plafonnée à 6 s, doit répondre même quand 4 appels sont bloqués chez Lexis).
 - **Annulation** (`notifications/cancelled`)&nbsp;: une requête curl ne s’interrompt pas&#8239;; le thread va au bout et garde sa place dans le limiteur, puis un point d’annulation (`anyio.lowlevel.checkpoint_if_cancelled`) écarte le résultat. Sans lui, le SDK MCP tentait une seconde réponse («&nbsp;Request already responded to&nbsp;») et le serveur s’arrêtait. À la fermeture du serveur, un appel en cours est de même attendu (≤&nbsp;25&nbsp;s).
-- **État partagé**&nbsp;: `curl_cffi.Session` utilise un handle curl par thread (`use_thread_local_curl=True` par défaut)&#8239;; une session remplacée après un échec réseau n’est pas fermée (un autre thread peut encore l’utiliser) et un seul thread la remplace. La relecture du jeton (`TokenManager`, verrou réentrant), la création du client, le cache HTML de `legis` (13 documents, LRU, lecture/insertion/éviction sous verrou) et l’arbre des codes en mémoire (8 au plus, LRU sous verrou) et l’avis de mise à jour («&nbsp;une seule fois&nbsp;» sous verrou) sont protégés&#8239;; l’arbre d’un code et le jeton s’écrivent sur disque en 0600 par fichier temporaire puis `os.replace` (`lex360/private_files.py`) ; le [cache disque](#cache-disque) partage une connexion SQLite sous verrou. Les ensembles `_links_failed`/`_links_permanent`, jamais vidés, n’ont besoin que des opérations atomiques du GIL.
+- **État partagé**&nbsp;: `curl_cffi.Session` utilise un handle curl par thread (`use_thread_local_curl=True` par défaut)&#8239;; une session remplacée après un échec réseau n’est pas fermée (un autre thread peut encore l’utiliser) et un seul thread la remplace. La relecture du jeton (`TokenManager`, verrou réentrant), la création du client, le cache HTML de `legis` (13 documents, LRU, lecture/insertion/éviction sous verrou) et l’arbre des codes en mémoire (8 au plus, LRU sous verrou) et l’avis de mise à jour («&nbsp;une seule fois&nbsp;» sous verrou) sont protégés&#8239;; l’arbre d’un code et le jeton s’écrivent sur disque en 0600 par fichier temporaire puis `os.replace` (`lex360/private_files.py`) ; le [cache disque](#cache-disque) partage une connexion SQLite sous verrou. Les ensembles `_links_failed`/`_links_permanent` (échecs de `/links` mémorisés) n’ont besoin que des opérations atomiques du GIL ; plafonnés à 1 000 articles, ils repartent de zéro au-delà. Tous les caches en mémoire sont bornés : HTML 13, arbres 8, bundles de certificats analysés 8 (`lru_cache`), mémos 1 000.
 
 Mesure (2026-12-15, jeton réel, 4 `lire_decision` par `FastMCP.call_tool`)&nbsp;: 0,54&nbsp;s en séquence, 0,14&nbsp;s en parallèle (×&nbsp;3,8)&#8239;; la boucle reste réactive (retard max 3&nbsp;ms sur des ticks de 10&nbsp;ms). Tests hors réseau&nbsp;: `tests/test_13_concurrency.py`.
 
@@ -82,7 +84,7 @@ Le jeton est le JWT `access_token` du `localStorage` d’une session Lexis 360 c
 Sources, par ordre de priorité (`TokenManager.load`) :
 
 1. variable d’environnement `LEX_TOKEN` (c’est ce que l’extension Claude Desktop renseigne à partir du champ de configuration) ;
-2. fichier `~/.lex360/token.json` (créé par `lex360 login`), de la forme `{"access_token": "...", "refresh_token": "...", "expires_at": 1234567890}` ;
+2. fichier `~/.lex360/token.json` (créé par `lex360 login`), de la forme `{"access_token": "...", "expires_at": 1234567890}`, en 0600 dans un dossier 0700 (un ancien fichier plus ouvert est ramené à 0600 à la lecture) ;
 3. jeton passé explicitement (`TokenManager.set_token`).
 
 Le JWT est décodé sans vérification de signature pour lire `exp` ; un jeton est considéré comme expiré 5 minutes avant son `exp` (`EXPIRY_BUFFER_SECONDS`). Le serveur MCP et le CLI expliquent la cause d’un échec d’authentification (jeton absent, mal formé, expiré ou refusé).
@@ -119,7 +121,7 @@ Les outils de législation (`lex360/legis.py`) sont conçus pour un agent : le t
 | Outil | Paramètres | Description |
 |-------|-----------|-------------|
 | `guide` | `contexte_juridique: str = ""` | Recommande les outils selon le contexte juridique (à appeler en premier) et rappelle la méthode « JurisClasseur d’abord » (fascicule, puis textes en vigueur, jurisprudence, revues). Sans argument : panorama général. |
-| `rechercher` | `requete: str`, `type_doc: str = ""`, `limite: int = 10`, `tri: str = "pertinence"`, `collection: str = ""` | Recherche full-text. `type_doc` : `JURISPRUDENCE`, `DOCTRINE`, `REVUES`, `FICHES_PRATIQUES`, `CODES`, `LEGISLATION_FRANCAISE`, `JORF`, `CONVENTION_COLLECTIVE` (les anciens `SOURCES_CODE`, `SOURCES_LEGISLATION` sont convertis). Tri par `pertinence` ou `date`. Retourne titre, type, date et `doc_id` ; pour la doctrine, aussi la collection (`encyclo.codePublicationLabel`), le n° de fascicule (`encyclo.matricule`, sinon `document.signatures`), les auteurs (3 au plus), la date libellée « mise à jour » pour un fascicule, la revue et son numéro pour un article de revue, et en tête les collections représentées. `collection` (libellé même partiel, sans accents ni préfixe « JurisClasseur »/« JCl. », ou code `ENOI_…`) : **filtre local** sur les 50 premiers résultats (implique `type_doc=DOCTRINE`) — aucun filtre API par collection d’encyclopédie n’est documenté, et la réponse de `/search` ne contient pas les agrégats demandés (`CODEPUBLICATIONENCYCLO` reste inexploité). |
+| `rechercher` | `requete: str`, `type_doc: str = ""`, `limite: int = 10`, `tri: str = "pertinence"`, `collection: str = ""` | Recherche full-text. `type_doc` : `JURISPRUDENCE`, `DOCTRINE`, `REVUES`, `FICHES_PRATIQUES`, `CODES`, `LEGISLATION_FRANCAISE`, `JORF`, `CONVENTION_COLLECTIVE` (les anciens `SOURCES_CODE`, `SOURCES_LEGISLATION` sont convertis). Tri par `pertinence` ou `date`. Retourne titre, type, date et `doc_id` ; pour la doctrine, aussi la collection (`encyclo.codePublicationLabel`), le n° de fascicule (`encyclo.matricule`, sinon `document.signatures`), les auteurs (3 au plus), la date d’un fascicule libellée « publié le » ou « mis à jour le » (même règle que `metadata_document`, avec en plus `taxo.contrib_date`, date exacte de première publication présente dans les résultats de recherche ; sans donnée, date sans libellé), la revue et son numéro pour un article de revue, et en tête les collections représentées. `collection` (libellé même partiel, sans accents ni préfixe « JurisClasseur »/« JCl. », ou code `ENOI_…`) : **filtre local** sur les 50 premiers résultats (implique `type_doc=DOCTRINE`) — aucun filtre API par collection d’encyclopédie n’est documenté, et la réponse de `/search` ne contient pas les agrégats demandés (`CODEPUBLICATIONENCYCLO` reste inexploité). |
 | `rechercher_decision` | `numero: str`, `strict: bool = True` | Recherche par numéro : pourvoi (`22-84.760`), JurisData (`2025-017611`), RG (`19/01466`). `strict=True` ne garde que les décisions portant ce numéro ; `False` inclut celles qui le citent. |
 
 ### Législation et réglementation
@@ -144,9 +146,9 @@ Champs communs de ciblage (tous optionnels, aucun obligatoire individuellement) 
 
 | Outil | Paramètres | Description |
 |-------|-----------|-------------|
-| `lire_doctrine` | `doc_id: str`, `sections: list[str] \| None = None`, `paragraphes: str = ""`, `page: int = 1`, `max_car: int = 8000` | Fascicule JurisClasseur ou article de revue (`EN_*`, `PS_*`, `FP_*`). Sans `sections` : table des matières JSON (uid hiérarchiques `s1`, `s1.1`, `s2`…) économe en jetons, non paginée ; pour un fascicule, elle porte aussi `premiere_publication`, `derniere_mise_a_jour` (lues dans l’en-tête `dateDoc`), `paragraphes` (« § 1 à § 148 ») et `paragraphes_mis_a_jour`. Avec `sections=["s2","s4.1"]` : Markdown des sous-arbres demandés. Avec `["*"]` : document entier. `paragraphes="16-18"` (ou `"16,22"`, 40 au plus, prioritaire sur `sections`) : les paragraphes `§ n` (rendus en début de ligne depuis `<span class="pnum">`), chacun avec ses blocs de mise à jour (titres « § n… ») et précédé de sa section. Tout Markdown est paginé comme `lire_texte_legal` (`page=`). Un document court ou sans titres est renvoyé en entier. |
+| `lire_doctrine` | `doc_id: str`, `sections: list[str] \| None = None`, `paragraphes: str = ""`, `page: int = 1`, `max_car: int = 8000` | Fascicule JurisClasseur ou article de revue (`EN_*`, `PS_*`, `FP_*`). Sans `sections` : table des matières JSON (uid hiérarchiques `s1`, `s1.1`, `s2`…) économe en jetons, non paginée, dont le `title` est, pour un fascicule, son titre « Fasc. 18-40 : Droit disciplinaire » lu dans la méta `hierlev` (le premier titre du corps est « Points-clés » ; vérifié sur 24 fascicules), et pour un article de revue son premier titre ; pour un fascicule, elle porte aussi `premiere_publication`, `derniere_mise_a_jour` (lues dans l’en-tête `dateDoc`), `paragraphes` (« § 1 à § 148 ») et `paragraphes_mis_a_jour`. Avec `sections=["s2","s4.1"]` : Markdown des sous-arbres demandés. Avec `["*"]` : document entier. `paragraphes="16-18"` (ou `"16,22"`, 40 au plus, prioritaire sur `sections`) : les paragraphes `§ n` (rendus en début de ligne depuis `<span class="pnum">`), chacun avec ses blocs de mise à jour (titres « § n… ») et précédé de sa section. Tout Markdown est paginé comme `lire_texte_legal` (`page=`). Un document court ou sans titres est renvoyé en entier. |
 | `lire_decision` | `doc_id: str` | Texte brut d’une décision : cassation (`JP_*`), cours d’appel (`JU_*`), autres juridictions (`JK_*`). |
-| `metadata_document` | `doc_id: str` | Titre, type, date, auteur, juridiction, solution, thématique. Pour un fascicule : collection (libellé et code `ENOI_…`), n° de fascicule, auteurs, et `document.date` (date de l’en-tête du fascicule : dernière mise à jour, sinon première publication) libellée « Date de publication » si elle précède `document.creationDate` (intégration chez Lexis, quelques jours ou semaines après une première publication), « Dernière mise à jour » si elle la suit, libellé neutre sans `creationDate` (règle observée sur 6 fascicules, 2026-12). Thématique : libellé `doctrine.thematique` (« Social ») plutôt que le code `document.thematique` (`CT_CTFR`). Tous types de documents. |
+| `metadata_document` | `doc_id: str` | Titre, type, date, auteur, juridiction, solution, thématique. Pour un fascicule : collection (libellé et code `ENOI_…`), n° de fascicule, auteurs, et `document.date` (date de l’en-tête du fascicule : dernière mise à jour, sinon première publication) libellée « Dernière mise à jour » si elle suit `document.creationDate` (intégration chez Lexis) de plus de 60 jours, « Date de publication » sinon, libellé neutre sans `creationDate`. Règle vérifiée en direct le 2026-12-16 sur 24 fascicules contre l’en-tête « Première publication / Dernière mise à jour » du document : une première publication est intégrée de 5 jours avant à 40 jours après sa date, une mise à jour vient des années après (l’ancienne règle « date ≤ creationDate » se trompait sur `EN_KEJC-243299_0KR9`, intégré 5 jours avant sa publication). Dates lues en UTC (minuit UTC chez Lexis). Thématique : libellé `doctrine.thematique` (« Social ») plutôt que le code `document.thematique` (`CT_CTFR`). Tous types de documents. |
 
 ### Navigation inter-documents
 
@@ -226,11 +228,11 @@ Méthodes principales de `Lex360Client` :
 Le jeton peut aussi être géré directement :
 
 ```python
-from lex360.auth import TokenManager, is_token_expired, decode_jwt_payload
+from lex360.auth import TokenManager, is_token_expired
 
 tm = TokenManager()
-tm.save("eyJ...")          # écrit ~/.lex360/token.json
-tm.is_expired
+tm.save("eyJ...")                         # écrit ~/.lex360/token.json (0600)
+is_token_expired(tm.validated_token())    # validated_token lève ExpiredTokenError après `exp`
 ```
 
 ## Ligne de commande
@@ -262,9 +264,49 @@ uv sync
 uv run pytest
 ```
 
-Les tests d’intégration appellent le vrai service et nécessitent un jeton valide, lu **uniquement** dans la variable d’environnement `LEX_TOKEN` : ni `token.env`, ni `~/.lex360/token.json` ne sont consultés pendant les tests. Jeton absent, mal formé ou expiré (claim `exp` du JWT, contrôlé localement une fois par session) : ils sont ignorés (`skip`) avec la raison, visible avec `pytest -rs`. Fixtures et identifiants de test : `tests/conftest.py`. Voir aussi [Contribuer](#contribuer).
+Trois familles de tests :
 
-L’intégration continue est définie dans `.github/workflows/tests.yml` : le job `pytest` (Python 3.11 et 3.13, sans jeton, donc sans test live) et le job `manifest`, qui exécute `mcpb validate manifest.json`.
+- **hors réseau** (la grande majorité) : réponses de Lexis rejouées (`tests/fixtures/`, transport simulé), aucun fichier écrit dans le vrai `~/.lex360` (fixtures de session de `tests/conftest.py`) ;
+- **intégration** (marqueur `integration`, 22 tests) : vrai service, jeton requis, voir [Lancer les tests live sans risque](#lancer-les-tests-live-sans-risque) ;
+- **corpus** (marqueur `corpus`) : conversion HTML sur de vrais documents gardés hors du dépôt, voir [Corpus local de conversion](#corpus-local-de-conversion).
+
+Les tests d’intégration et du corpus sont ignorés (`skip`) quand le jeton ou le corpus manque. L’en-tête de la session et, même avec `-q`, la dernière ligne disent si les tests d’intégration tournent et sinon pourquoi (« LEX_TOKEN non défini », « LEX_TOKEN expiré le … ») ; `pytest -rs` détaille chaque test ignoré. Fixtures et identifiants de test : `tests/conftest.py`. Voir aussi [Contribuer](#contribuer).
+
+Lint et types, avec les versions de la CI :
+
+```bash
+uvx ruff@0.17.7 check .                                   # règles de [tool.ruff.lint]
+uv sync --locked && uvx mypy@2.5.0 --python-executable .venv/bin/python   # [tool.mypy]
+```
+
+Ruff vérifie E, W, F, B, I, UP, SIM et RUF ; sont écartées, avec leur raison dans `pyproject.toml`, les lignes longues (E501 : pas de formateur imposé, longs messages français) et les caractères « ambigus » (RUF001 à 003 : guillemets français, apostrophe typographique et espaces insécables voulus). mypy tourne en mode raisonnable (`check_untyped_defs`, `warn_unreachable`, `strict_equality`, sans `strict`) contre l’environnement verrouillé, pour typer pydantic, curl_cffi, bs4 et mcp avec leurs vraies versions.
+
+### Intégration continue
+
+`.github/workflows/tests.yml` :
+
+- **`pytest`** : matrice `ubuntu-latest`, `macos-latest`, `windows-latest` × Python 3.11 (minimum du projet) et 3.14, plus 3.13 sous Ubuntu, `fail-fast: false`, `uv run --locked` (un `uv.lock` périmé fait échouer le job). Sans jeton ni corpus : tests hors réseau seulement. `LEX360_TEST_TIME_SLACK=3` multiplie les bornes hautes des assertions de chronométrage (runners partagés) ; les bornes basses gardent 20 ms de tolérance pour l’horloge monotone de Windows (pas de ~15,6 ms en Python 3.11). `PYTHONUTF8` n’est volontairement pas défini : sous Windows, un fichier ouvert sans `encoding="utf-8"` doit échouer en CI avant d’échouer chez un utilisateur.
+- **`lint`** : ruff et mypy (versions épinglées ci-dessus), puis `uvx uv@0.9.7 lock --check` (le uv embarqué par Claude Desktop doit lire le verrou).
+- **`manifest`** : `mcpb validate manifest.json` (version épinglée, comme `release.yml`).
+
+Portabilité des tests : chemins construits avec `pathlib` et comparés avec le séparateur du système, contrôles de droits POSIX (0600/0700) ignorés sous Windows seulement, fichiers lus et écrits en UTF-8, `.gitattributes` qui garde les fins de ligne LF à l’extraction (fixtures rejouées identiques), `O_BINARY` pour les fichiers ouverts par `os.open` (sinon le CRT de Windows doublerait les `\r`).
+
+### Corpus local de conversion
+
+Le passage HTML → Markdown/texte (`lex360/text.py`, et `legis.parse_article_html` pour les articles annotés) suit un principe : **un espace en trop vaut mieux qu’un mot soudé ou un paragraphe perdu**. Les tests unitaires utilisent de petits extraits ; le corpus vérifie la conversion sur de vrais documents, sans jamais faire entrer de contenu Lexis dans le dépôt (contenu protégé, réservé à l’abonné).
+
+- **Emplacement** : `LEX360_CORPUS_DIR`, sinon `~/.lex360/corpus/` (dossier 0700, fichiers 0600), un flux SSE brut `<doc_id>.sse` par document. `corpus/` et `*.sse` sont ignorés par git et par le bundle.
+- **Constitution** (`scripts/corpus.py`) :
+  ```bash
+  uv run python scripts/corpus.py build --from-cache   # copie depuis ~/.lex360/cache.sqlite3, sans réseau
+  uv run python scripts/corpus.py build --search       # ~20 documents variés, ~35 requêtes (jeton requis)
+  uv run python scripts/corpus.py build JU_KODCA-0577615_1_0KRJ EN_KEJC-243299_0KR9   # ids choisis
+  uv run python scripts/corpus.py list
+  ```
+  `--search` suit un plan de requêtes : fascicules de collections JurisClasseur différentes (une par collection), articles de revue, décisions (Cour de cassation, cours d’appel, Conseil d’État), fiches pratiques, articles de code annotés. Un document déjà présent n’est pas redemandé. Le jeton vient de `LEX_TOKEN` ou de `~/.lex360/token.json`.
+- **Lancement** : `uv run pytest -m corpus` (ou toute la suite : les tests du corpus tournent dès qu’il existe, environ 10 s pour 40 documents).
+- **Vérifications** (`tests/test_17_corpus.py`), par document : rendu non vide ; aucun mot soudé introduit par la conversion (`contratLe`, `contrat.Le`), comparé à un texte de référence « navigateur » (blancs du HTML, saut de ligne autour des blocs), si bien que les soudures présentes chez Lexis elles-mêmes (« domaniauxObligation » dans le Fasc. 212 Alsace-Moselle, « Poste<sup>Note 2</sup> ») sont tolérées ; aucun « § 12 » collé au texte ; aucun paragraphe, élément de liste, cellule ou titre perdu, en Markdown comme en texte ; pour un fascicule, plage « § min à § max » de la table des matières égale aux `<span class="pnum">` du HTML, et titre de la table des matières égal au titre « Fasc. … » de la méta `hierlev`.
+- **Résultat (2026-12-16, 41 documents : 24 fascicules, 4 articles de revue, 2 fiches pratiques, 5 décisions, 6 articles de code annotés)** : un défaut trouvé et corrigé, le texte propre d’un élément de liste qui contient une sous-liste (« 3. Les frais d’entretien…, c’est-à-dire : ») était perdu en Markdown ; aucun mot soudé par la conversion.
 
 ## Débogage des erreurs
 
@@ -316,15 +358,14 @@ Stratégie retenue : plafond dur par tentative (connexion et réponse complète)
 | ToC générée, encyclopédies | 3 | 3 | 10 |
 | liens | 8 (le 500 api-graph arrive après ~2,0 s côté serveur ; un succès « à chaud » peut prendre 3,7 à 4,4 s) | 2 | 14 (2 s + attente de 3 à 3,5 s + 8 s : 13,5 s au pire) |
 | contenu SSE (`records`) | 6 (5,4 fois le téléchargement sain le plus lent) | 4 | 25 (4 × 6 s + reprises ≈ 24,5 s) |
-| export PDF/DOCX | 8 (0,1 à 0,6 s mesurés) | 3 | 25 |
 
-Le plafond est le `CURLOPT_TIMEOUT_MS` de curl (requête sans `stream`, `timeout=(connexion, reste)`), respecté à la milliseconde : blocage détecté en 6,00 s mesurées pour 6 s configurées, puis la reprise aboutit en 6,2 à 6,3 s au total (4 blocages sur 102 lectures, 100 % de réussite, p50 0,09 s, p95 0,35 s). Avant, le contenu et l’export passaient par `stream=True`, où curl_cffi traduit le délai en `LOW_SPEED_LIMIT=1` / `LOW_SPEED_TIME` : curl mesure la vitesse sur une fenêtre glissante d’environ 6 s qui inclut les octets déjà reçus, si bien qu’un blocage n’était détecté qu’au bout de ~10 s pour 3 s configurées (~22 s avec `LEX360_TIMEOUT_SCALE=5`), et `legis.fetch_html` rejouait encore deux fois l’appel : jusqu’à ~60 s pour un article. Un plafond dur coupe aussi un téléchargement lent mais vivant : 220 Ko en 6 s supposent moins de ~40 Ko/s ; pour une liaison aussi lente, augmenter `LEX360_TIMEOUT_SCALE`.
+Le plafond est le `CURLOPT_TIMEOUT_MS` de curl (requête sans `stream`, `timeout=(connexion, reste)`), respecté à la milliseconde : blocage détecté en 6,00 s mesurées pour 6 s configurées, puis la reprise aboutit en 6,2 à 6,3 s au total (4 blocages sur 102 lectures, 100 % de réussite, p50 0,09 s, p95 0,35 s). Avant, le contenu passait par `stream=True`, où curl_cffi traduit le délai en `LOW_SPEED_LIMIT=1` / `LOW_SPEED_TIME` : curl mesure la vitesse sur une fenêtre glissante d’environ 6 s qui inclut les octets déjà reçus, si bien qu’un blocage n’était détecté qu’au bout de ~10 s pour 3 s configurées (~22 s avec `LEX360_TIMEOUT_SCALE=5`), et `legis.fetch_html` rejouait encore deux fois l’appel : jusqu’à ~60 s pour un article. Un plafond dur coupe aussi un téléchargement lent mais vivant : 220 Ko en 6 s supposent moins de ~40 Ko/s ; pour une liaison aussi lente, augmenter `LEX360_TIMEOUT_SCALE`.
 
 Diagnostic : chaque tentative expirée est qualifiée d’après le message de curl, dans l’avertissement du journal (`Lexis n'a pas répondu à GET … (4 tentatives en 24,5 s) : #1 6.00 s : aucun octet reçu (curl 28) ; …`) et dans les détails techniques de l’erreur : `connexion non établie`, `aucun octet reçu`, `bloqué en cours de réception (N octets reçus)`, `budget total épuisé` (plafond réduit au reste du budget). Le message de `LexisHangError` suit : connexion impossible, réponse interrompue, ou requête ignorée.
 
 Pourquoi pas la requête « hedgée » (seconde requête parallèle après un court délai, la plus rapide gagne) : un appel perdu coûte `délai + 20 ms` dans les deux cas. Les latences saines étant 15 à 60 fois plus basses que le délai (p99 métadonnées 25 ms pour 1,5 s), le délai court ne produit pas de faux positifs. Le hedging n’apporterait un gain (hedge à ~0,4 s) qu’au prix d’un doublement des requêtes sur l’API privée d’un compte nominatif, et de threads et sessions supplémentaires. Coût d’une requête perdue : environ 1,6 s pour les appels légers, au pire 3 tentatives (≈ 4,7 s), toujours sous le budget de 8 s.
 
-Nouvelles tentatives : GET et POST de lecture (recherche, frise, export), sur curl 7/16/18/28/35/52/55/56/92 et HTTP 502/503/504 ou 500 « Gateway Timeout », avec un délai aléatoire de 20 à 150 ms (200 à 500 ms pour les 5xx) et une session curl neuve après un échec réseau. Jamais pour 400/401/403/404. Un 429 n’est rejoué qu’une fois, si `Retry-After` ≤ 2 s. Le 500 api-graph des liens n’est rejoué qu’une fois, après une attente de 3 à 3,5 s (mise à l’échelle) : le calcul continue côté Lexis et se met en cache, donc un nouvel essai immédiat échouerait de nouveau ; si la seconde tentative échoue aussi, `GraphTimeoutError`.
+Nouvelles tentatives : GET et POST de lecture (recherche, frise), sur curl 7/16/18/28/35/52/55/56/92 et HTTP 502/503/504 ou 500 « Gateway Timeout », avec un délai aléatoire de 20 à 150 ms (200 à 500 ms pour les 5xx) et une session curl neuve après un échec réseau. Jamais pour 400/401/403/404. Un 429 n’est rejoué qu’une fois, si `Retry-After` ≤ 2 s. Le 500 api-graph des liens n’est rejoué qu’une fois, après une attente de 3 à 3,5 s (mise à l’échelle) : le calcul continue côté Lexis et se met en cache, donc un nouvel essai immédiat échouerait de nouveau ; si la seconde tentative échoue aussi, `GraphTimeoutError`.
 
 Variables d’environnement :
 
@@ -360,9 +401,9 @@ Le script de mesure n’est pas versionné ; une mesure de nuit (une requête to
 
 Pour mesurer le comportement réel de Lexis 360 (latences, nouvelles tentatives, blocages), le transport écrit une ligne JSON par requête logique (après reprises) dans `~/.lex360/requests.jsonl` (`lex360/request_log.py`). C’est un **journal strictement borné et sans donnée personnelle** :
 
-- **Écrit** : horodatage UTC (seconde), politique (`light`, `search`, `toc`, `links`, `document`, `export`), méthode HTTP, résultat (`ok`, `http_4xx`/`http_5xx` avec le statut, ou l’issue de la dernière tentative en échec : nature d’expiration `connect`, `no_byte`, `stall`, `budget`, sinon `curl_<code>` ou `error`), durée totale, nombre de tentatives et liste `[durée, code curl, nature]` par tentative, octets reçus, version de lex360, plateforme.
+- **Écrit** : horodatage UTC (seconde), politique (`light`, `search`, `toc`, `links`, `document`), méthode HTTP, résultat (`ok`, `http_4xx`/`http_5xx` avec le statut, ou l’issue de la dernière tentative en échec : nature d’expiration `connect`, `no_byte`, `stall`, `budget`, sinon `curl_<code>` ou `error`), durée totale, nombre de tentatives et liste `[durée, code curl, nature]` par tentative, octets reçus, version de lex360, plateforme.
 - **Jamais écrit** : URL, chemin, identifiants de documents, paramètres de requête, termes de recherche, corps de requête, en-têtes, jetons, noms d’utilisateur, chemins personnels (les utilisateurs sont des avocats : une requête ou un `doc_id` peut révéler une affaire client).
-- **Taille** : au plus 500 entrées et ~256 Ko ; au-delà, le fichier est réécrit en ne gardant que les 400 dernières entrées (remplacement atomique, verrou interne, aucune donnée synchronisée sur disque). Le journal ne lève jamais d’exception dans le chemin des requêtes. Il est écrit depuis les threads de travail des outils (voir [Appels d’outils concurrents](#appels-doutils-concurrents)) : son verrou ne couvre que l’écriture du fichier, sans autre verrou pris pendant ce temps.
+- **Taille** : au plus 500 entrées et ~256 Ko ; au-delà, le fichier est réécrit en ne gardant que les 400 dernières entrées (remplacement atomique, verrou interne, aucune donnée synchronisée sur disque). Fichier en 0600 dans `~/.lex360` en 0700 (un ancien journal 0644 est resserré à l’écriture suivante). Le journal ne lève jamais d’exception dans le chemin des requêtes. Il est écrit depuis les threads de travail des outils (voir [Appels d’outils concurrents](#appels-doutils-concurrents)) : son verrou ne couvre que l’écriture du fichier, sans autre verrou pris pendant ce temps.
 - **Désactivation** : `LEX360_NO_REQUEST_LOG=1` (dans Claude Desktop : interrupteur « Désactiver le journal des requêtes » des réglages de l’extension, voir [Réglages de l’extension](#réglages-de-lextension-claude-desktop)). Les tests la définissent pour toute la session (`tests/conftest.py`) et pointent le journal vers un dossier temporaire ; `tests/test_14_request_log.py` la retire pour ses propres tests.
 - **Lecture** : la section « Journal des requêtes » du [diagnostic](#diagnostic-et-signalement) (outil `diagnostic` ou `lex360 diagnostic`) donne le nombre d’entrées, la période, les dernières 24 h, et par politique le taux de succès, les durées p50/p95/max, la part de requêtes relancées et les échecs, puis le dernier échec ; `effacer_journal=True` (outil) ou `--effacer` (CLI) supprime le journal.
 
@@ -370,7 +411,7 @@ Pour mesurer le comportement réel de Lexis 360 (latences, nouvelles tentatives,
 
 Un agent relit souvent les mêmes documents, dans une session comme d’une session à l’autre. `lex360/disk_cache.py` garde les réponses de Lexis dans `~/.lex360/cache.sqlite3` pour ne pas les redemander, et sert une copie périmée quand Lexis est en panne.
 
-**Couche : le transport.** `CurlCffiTransport.get`, `post` et `get_text` consultent le cache avant `_call`. Toutes les lectures de l’API passent par là (outils MCP, CLI, `legis`) : un seul point d’entrée, et ce qui est stocké est exactement la réponse de Lexis (pas un rendu, donc pas de bug de conversion figé, et le cache survit aux changements du parsing). L’export PDF/DOCX (`post_binary`) n’est pas mis en cache. Les caches existants restent en place : HTML en mémoire de `legis` (13 documents ; une copie périmée n’y est pas gardée, pour que la note « version en cache » accompagne chaque lecture) et arbres de codes sur disque (7 jours, 20 fichiers `tree_*.json` au plus ; ni lus ni écrits avec `LEX360_NO_CACHE` ; effacés par `vider_cache`).
+**Couche : le transport.** `CurlCffiTransport.get`, `post` et `get_text` consultent le cache avant `_call`. Toutes les lectures de l’API passent par là (outils MCP, CLI, `legis`) : un seul point d’entrée, et ce qui est stocké est exactement la réponse de Lexis (pas un rendu, donc pas de bug de conversion figé, et le cache survit aux changements du parsing). Les caches existants restent en place : HTML en mémoire de `legis` (13 documents ; une copie périmée n’y est pas gardée, pour que la note « version en cache » accompagne chaque lecture) et arbres de codes sur disque (7 jours, 20 fichiers `tree_*.json` au plus ; ni lus ni écrits avec `LEX360_NO_CACHE` ; effacés par `vider_cache`).
 
 **Clé.** SHA-256 de (compte, méthode, chemin, paramètres triés, corps JSON trié). Le *compte* est un condensat de `sub` + `accountUniqueId` du JWT, **jamais le jeton** : un jeton renouvelé retrouve le cache ; deux comptes (abonnements différents, donc contenus accessibles différents, cf. 403 « votre abonnement ne donne pas accès ») ne le partagent pas. Jeton illisible : compte « anon ». Les corps de recherche portent `to` = l’instant présent en millisecondes : une valeur à moins de 2 jours de maintenant est remplacée par `"now"` dans la clé, sinon aucune recherche ne serait jamais retrouvée. Clés et corps sont opaques : ni chemin ni identifiant de document en clair dans les clés.
 
@@ -386,7 +427,7 @@ Un agent relit souvent les mêmes documents, dans une session comme d’une sess
 
 Les recherches ne sont pas servies périmées : une liste de résultats est censée refléter l’état courant de la base (dernières décisions, tri par date), et une liste ancienne sans avertissement visible pour chaque résultat induirait en erreur ; la clé exacte (requête, filtres, page) n’est d’ailleurs retrouvée que si l’agent répète la même recherche. Les recherches internes de `legis` (trouver l’identifiant d’un article ou d’un texte) et les listes citantes, en revanche, relèvent des types « codes et textes » et « liens » (`disk_cache.kind_override`).
 
-**Jamais stocké** : erreurs et statuts ≥ 400 (dont 401/403 dépendant du jeton), réponses non JSON sur un endpoint JSON, contenu de document sans `<body` (la réponse incomplète qui donne `IncompleteResponseError`), exports.
+**Jamais stocké** : erreurs et statuts ≥ 400 (dont 401/403 dépendant du jeton), réponses non JSON sur un endpoint JSON, contenu de document sans `<body` (la réponse incomplète qui donne `IncompleteResponseError`).
 
 **Copie périmée (repli).** Quand Lexis échoue avec une des pannes qui valent l’indice OpenLégi (`LexisHangError` et autres `NetworkError` dont `CertificateError`, `ServerError` 5xx dont `GraphTimeoutError`, contenu sans `<body`) et qu’une copie expirée mais conservée existe, elle est renvoyée à la place de l’erreur. Le décorateur `_tool` collecte ces événements dans une `ContextVar` (`disk_cache.track_stale`, dans le thread de l’outil) et place **en tête** de la réponse :
 
@@ -433,17 +474,21 @@ Les utilisateurs de Claude Desktop n’ont pas accès à la ligne de commande : 
 
 ## Politique de dépendances
 
-`uv.lock` est versionné : les installations sont reproductibles. Pas de mise à jour automatique : les tests d’intégration exigent un jeton valide, donc une mise à jour se vérifie à la main. Tous les un ou deux mois : `uv lock --upgrade --exclude-newer <date d’il y a 7 jours>` (écarte les versions trop récentes, garde-fou contre les paquets compromis), puis la suite complète avec un jeton (`uv run pytest`), puis commit. Les alertes de sécurité GitHub restent actives. `mcp` est borné à `<2` (la 2.x renomme `FastMCP`) ; la migration est à faire séparément. Les minimums de `pyproject.toml` sont ceux que la suite hors réseau valide (vérifié le 2026-12-16) : `curl_cffi>=0.17,<0.18` (première version avec `chrome152`, empreinte à revalider avec un jeton avant de lever la borne), `mcp>=1.17` (en dessous, `test_13` échoue : ping et annulation pendant un appel lent), `anyio>=4.5` et `pydantic>=2.11` (exigés par `mcp`). Le backend de build est borné (`hatchling>=1.27,<2`) : Claude Desktop construit le paquet à chaque installation. `uv.lock` se régénère normalement avec `uv lock` (format `revision = 5` avec un `uv` récent) : tous les `uv` de 0.4.30 à 0.13.x lisent indifféremment les révisions 3 et 5 et ne réécrivent pas le fichier en `--frozen` (testé le 2026-12-16), y compris le uv 0.9.7 embarqué par Claude Desktop. L’ancienne règle (garder la révision 3 et ajouter les dépendances à la main) est abandonnée ; vérifier seulement, avant une publication, que `uvx uv@0.9.7 lock --check` passe.
+`uv.lock` est versionné : les installations sont reproductibles. Pas de mise à jour automatique : les tests d’intégration exigent un jeton valide, donc une mise à jour se vérifie à la main. Tous les un ou deux mois : `uv lock --upgrade --exclude-newer <date d’il y a 7 jours>` (écarte les versions trop récentes, garde-fou contre les paquets compromis), puis la suite complète avec un jeton (`uv run pytest`), puis commit. Les alertes de sécurité GitHub restent actives. `mcp` est borné à `<2` (la 2.x renomme `FastMCP`) ; la migration est à faire séparément. Les minimums de `pyproject.toml` sont ceux que la suite hors réseau valide (vérifié le 2026-12-16) : `curl_cffi>=0.17,<0.18` (première version avec `chrome152`, empreinte à revalider avec un jeton avant de lever la borne), `mcp>=1.17` (en dessous, `test_13` échoue : ping et annulation pendant un appel lent), `anyio>=4.5` et `pydantic>=2.11` (exigés par `mcp`). Empreinte et certificats revérifiés en direct le 2026-12-16 avec la version verrouillée (curl_cffi 0.17.0, `chrome152`, bundle certifi passé explicitement) : les 22 tests d’intégration passent, sans 403 d’empreinte ni curl 60 ; toute autre version de curl_cffi est à revalider de même avant de lever la borne. Le backend de build est borné (`hatchling>=1.27,<2`) : Claude Desktop construit le paquet à chaque installation. `uv.lock` se régénère normalement avec `uv lock` (format `revision = 5` avec un `uv` récent) : tous les `uv` de 0.4.30 à 0.13.x lisent indifféremment les révisions 3 et 5 et ne réécrivent pas le fichier en `--frozen` (testé le 2026-12-16), y compris le uv 0.9.7 embarqué par Claude Desktop. L’ancienne règle (garder la révision 3 et ajouter les dépendances à la main) est abandonnée ; vérifier seulement, avant une publication, que `uvx uv@0.9.7 lock --check` passe.
 
 ## Publier une version
 
 ```bash
 python scripts/bump_version.py X.Y.Z && uv lock   # met à jour pyproject.toml, manifest.json et uv.lock
 uvx uv@0.9.7 lock --check                         # le uv embarqué par Claude Desktop lit le verrou
+uvx ruff@0.17.7 check . && uvx mypy@2.5.0 --python-executable .venv/bin/python
+LEX_TOKEN=… uv run --locked pytest                # avec un jeton frais : intégration comprise (et le corpus s’il existe)
 git commit -am "version X.Y.Z"
 git tag vX.Y.Z
 git push --follow-tags                            # seulement quand vous décidez de publier : le tag déclenche release.yml
 ```
+
+Avant de taguer, vérifier que le dernier run de `tests.yml` sur `main` est vert sur les trois systèmes (la CI multi-OS n’est pas rejouée par `release.yml`, qui ne teste que sous Ubuntu). Si la CI ou le verrou changent (nouvelle version de ruff, mypy ou mcpb, `uv lock --upgrade`), mettre à jour les versions épinglées dans `tests.yml` et `release.yml` ensemble, et relancer `uvx uv@0.9.7 lock --check`.
 
 Claude Desktop installe l’extension avec le `uv` du `PATH` s’il y en a un, sinon avec le uv 0.9.7 qu’il embarque (toujours lui sous Windows), et toujours en `--frozen` : `uv.lock` doit être à jour et complet. Les `uv` de 0.4.30 à 0.13.x lisent les révisions 3 et 5 du verrou (testé le 2026-12-16) : aucun format à préserver.
 
@@ -459,13 +504,13 @@ Pour refaire une release existante : onglet *Actions* → *release* → *Run wor
 
 Le README et INSTALL.md renvoient vers la dernière release publiée&#8239;: rien à y modifier à chaque version.
 
-Le fichier `.mcpbignore` (syntaxe `.gitignore`) exclut du bundle les tests, `scripts/`, `docs/`, `screenshots/`, `bookmarklet.txt`, `logo.svg`, les environnements virtuels et caches d’outils, `.python-version`, tout fichier de jeton et les données locales (`*.sqlite3*`, `*.jsonl`). Le bundle ne garde que `manifest.json`, `logo.png`, `pyproject.toml`, `uv.lock`, `LICENSE` (requis par hatchling, `license-files`), `README.md`, `INSTALL.md` et le paquet `lex360/` avec `lex360/data/codes.json` (~185 Ko compressés).
+Le fichier `.mcpbignore` (syntaxe `.gitignore`) exclut du bundle les tests, `scripts/`, `docs/`, `screenshots/`, `bookmarklet.txt`, `logo.svg`, les environnements virtuels et caches d’outils, `.python-version`, tout fichier de jeton, les données locales (`*.sqlite3*`, `*.jsonl`), un éventuel corpus de conversion (`corpus/`, `*.sse`) et `.gitattributes`. Le bundle ne garde que `manifest.json`, `logo.png`, `pyproject.toml`, `uv.lock`, `LICENSE` (requis par hatchling, `license-files`), `README.md`, `INSTALL.md` et le paquet `lex360/` avec `lex360/data/codes.json` (~185 Ko compressés).
 
 ### Avis de mise à jour
 
 `lex360/update_check.py`. Au démarrage du serveur MCP (et, à défaut, au premier appel d’outil), un thread démon lit la dernière release publiée&nbsp;: `GET https://api.github.com/repos/pgchenu/Lex360/releases/latest`, délai de 4&nbsp;s, `User-Agent: lex360/<version>`. Requête anonyme&nbsp;: ni jeton, ni identifiant, ni donnée de l’utilisateur&#8239;; GitHub ne voit que l’adresse IP et la version installée. Les brouillons et préversions sont ignorés (`releases/latest` les exclut déjà).
 
-- **Cache**&nbsp;: `~/.lex360/update_check.json` (`checked_at`, `installed_version`, `latest_version`, `url`, `published_at`). GitHub n’est rappelé qu’au-delà de 24&nbsp;h ou si la version installée a changé.
+- **Cache**&nbsp;: `~/.lex360/update_check.json` (`checked_at`, `installed_version`, `latest_version`, `url`, `published_at`). GitHub n’est rappelé qu’au-delà de 24&nbsp;h ou si la version installée a changé. Écrit en 0600 par un fichier temporaire propre au processus (Claude Desktop et Claude Code peuvent écrire en même temps).
 - **Comparaison**&nbsp;: tags `vX.Y.Z` ou `X.Y.Z` comparés numériquement (`0.10.0` > `0.9.0`)&#8239;; tout autre format (préversion, `0+unknown` d’une exécution hors paquet) ne produit aucun avis.
 - **Jamais bloquant**&nbsp;: un outil lit seulement le résultat déjà connu&#8239;; tant que la vérification n’a pas abouti, pas d’avis. Toute erreur (hors ligne, 403 de quota, délai, JSON invalide, cache illisible ou non inscriptible) est ignorée, avec une trace de débogage sur stderr sous `LEX360_DEBUG=1`.
 - **Injection**&nbsp;: les outils sont déclarés par `_tool(...)` (`mcp_server.py`), qui enveloppe `@mcp.tool` et ajoute l’avis à la **fin** de la chaîne renvoyée, réussite ou erreur. L’avis (français, Markdown, après un `---`, avec le lien `releases/latest`, le chemin Paramètres → Application de bureau → Extensions et «&nbsp;Signalez-le à l’utilisateur&nbsp;») n’apparaît qu’**une fois par processus serveur**, sauf dans `guide`, qui le répète tant qu’une version plus récente est connue. Le wrapper agit sur la valeur de retour, et non sur `FastMCP.call_tool` : le texte et le `structuredContent` restent identiques, sans dépendre d’une API interne de FastMCP.
@@ -483,7 +528,12 @@ Le jeton n’est lu que dans `LEX_TOKEN`, à passer à la commande sans l’écr
 LEX_TOKEN="$(cat /chemin/vers/fichier)" uv run pytest -m integration
 # ou depuis un gestionnaire de mots de passe, par ex. le trousseau macOS :
 LEX_TOKEN="$(security find-generic-password -s lex360 -w)" uv run pytest -m integration
+# ou depuis ~/.lex360/token.json (écrit par `lex360 login`) : clé "access_token"
+LEX_TOKEN="$(python3 -c 'import json,os;print(json.load(open(os.path.expanduser("~/.lex360/token.json")))["access_token"])')" \
+  uv run --locked pytest
 ```
+
+Si les 22 tests restent ignorés, lisez la raison affichée en fin de session : le plus souvent le jeton a expiré (validité ~24 h, et la marge de 5 minutes avant `exp` compte déjà comme expiré). Vérifié le 2026-12-16 : avec un jeton frais, les 22 tests passent (environ 13 s).
 
 Pendant la session de tests, `~/.lex360/token.json` est neutralisé (chemin par défaut redirigé vers un fichier inexistant) : aucun test ne peut utiliser ce fichier par accident.
 

@@ -2,12 +2,15 @@
 
 import asyncio
 import json
+import os
+import stat
 import threading
 import time
 
 import pytest
 
-from lex360 import mcp_server, update_check as uc
+from lex360 import mcp_server
+from lex360 import update_check as uc
 
 CURRENT = "0.4.0"
 
@@ -88,6 +91,9 @@ def test_check_fetches_then_writes_cache(env, monkeypatch):
     assert data["latest_version"] == "0.5.0" and data["installed_version"] == CURRENT
     assert time.time() - data["checked_at"] < 60
     assert len(calls) == 1
+    if os.name != "nt":  # droits POSIX (ACL sous Windows)
+        assert stat.S_IMODE(uc.CACHE_PATH.stat().st_mode) == 0o600
+    assert not list(uc.CACHE_PATH.parent.glob("*.tmp"))
 
 
 def test_fresh_cache_skips_github(env, monkeypatch):

@@ -37,7 +37,7 @@ def test_token_manager_save_and_load(tmp_path, monkeypatch):
     path = tmp_path / "token.json"
     TokenManager(token_path=path).save(tok)
 
-    data = json.loads(path.read_text())
+    data = json.loads(path.read_text(encoding="utf-8"))
     assert data["access_token"] == tok
     assert "expires_at" in data
     assert TokenManager(token_path=path).load() == tok
@@ -68,7 +68,7 @@ def test_existing_open_token_is_restricted(tmp_path, monkeypatch):
     monkeypatch.delenv("LEX_TOKEN", raising=False)
     tok = make_jwt(time.time() + 3600)
     path = tmp_path / "token.json"
-    path.write_text(json.dumps({"access_token": tok}))
+    path.write_text(json.dumps({"access_token": tok}), encoding="utf-8")
     os.chmod(path, 0o644)
     assert TokenManager(token_path=path).load() == tok
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
@@ -95,7 +95,7 @@ def test_restrict_never_raises_on_windows(tmp_path, monkeypatch):
     monkeypatch.setattr(private_files.os, "chmod", lambda *a: (_ for _ in ()).throw(OSError("x")))
     private_files.restrict(tmp_path / "absent.json")
     private_files.write_private(tmp_path / "f.json", "{}")
-    assert (tmp_path / "f.json").read_text() == "{}"
+    assert (tmp_path / "f.json").read_text(encoding="utf-8") == "{}"
 
 
 @pytest.mark.integration

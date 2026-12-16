@@ -10,6 +10,7 @@ import re
 import sys
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, NoReturn
 
@@ -17,12 +18,14 @@ import certifi
 from curl_cffi.requests import Session
 from curl_cffi.requests.exceptions import CertificateVerifyError
 
+from lex360 import disk_cache, request_log
 from lex360.exceptions import (
-    Lex360Error,
     APIError,
     CertificateError,
     FingerprintBlockedError,
     GraphTimeoutError,
+    IncompleteResponseError,
+    Lex360Error,
     LexisHangError,
     NetworkError,
     NotFoundError,
@@ -30,13 +33,11 @@ from lex360.exceptions import (
     ServerError,
     TokenRejectedError,
     TransportError,
-    redact,
     debug_enabled,
+    redact,
     safe_path,
     useful_headers,
 )
-from lex360 import disk_cache, request_log
-from lex360.exceptions import IncompleteResponseError
 from lex360.transport import build_url
 
 logger = logging.getLogger(__name__)
@@ -122,8 +123,6 @@ GRAPH_RETRY_WAIT = (3.0, 3.5)  # secondes (avant LEX360_TIMEOUT_SCALE) entre les
 # Pas d'allongement du plafond quand des octets sont arrivés : le blocage réel livre
 # justement ~3 Ko avant de se figer. Pour une liaison très lente : LEX360_TIMEOUT_SCALE.
 POLICY_DOCUMENT = Policy("document", 6.0, 25.0, max_attempts=4)
-# Export PDF/DOCX : 0,1-0,6 s mesurés, même blocage observé ; marge plus large (fichiers).
-POLICY_EXPORT = Policy("export", 8.0, 25.0)
 
 
 def policy_for(method: str, path: str) -> Policy:
@@ -135,7 +134,7 @@ def policy_for(method: str, path: str) -> Policy:
     if p.startswith(("/api/navigation/generate-toc", "/api/navigation/encyclos")):
         return POLICY_TOC
     if p.startswith("/api/document/records/"):
-        return POLICY_EXPORT if method == "POST" else POLICY_DOCUMENT
+        return POLICY_DOCUMENT
     return POLICY_LIGHT
 
 
@@ -351,8 +350,10 @@ class CurlCffiTransport:
         self._account_cache: tuple[str | None, str] | None = None  # (jeton, compte du cache)
         self._lock = threading.Lock()
         self._ca_bundle = ca_bundle()
-        self._session_factory = lambda: Session(impersonate=self._impersonate,
-                                                verify=self._ca_bundle)
+        # `verify` accepte aussi un chemin de bundle (passé tel quel à CURLOPT_CAINFO),
+        # mais curl_cffi ne l'annonce que comme `bool`.
+        self._session_factory: Callable[[], Session] = lambda: Session(
+            impersonate=self._impersonate, verify=self._ca_bundle)  # type: ignore[arg-type]
 
     def start(self, token: str) -> None:
         """Crée la session curl_cffi avec le token."""
@@ -538,7 +539,7 @@ class CurlCffiTransport:
                                method.upper(), safe_path(url), self._ca_bundle)
                 raise CertificateError(self._ca_bundle).with_context(**ctx) from exc
             reason = f"{type(exc).__name__} : {redact(detail, 150)}"
-            logger.warning("Erreur réseau sur %s %s : %s (tentatives : %s)", method.upper(), url,
+            logger.warning("Erreur réseau sur %s %s : %s (tentatives : %s)", method.upper(), safe_path(url),
                            reason, " ; ".join(log))
             raise NetworkError(
                 "Impossible de joindre Lexis 360 (réseau, VPN/proxy, certificat TLS "
@@ -642,20 +643,6 @@ class CurlCffiTransport:
             check_status(result, url)
             return result["body"], result["body"]
         return self._cached("GET", path, None, None, fetch, as_json=False)
-
-    def post_binary(self, path: str, body: dict[str, Any] | None = None) -> bytes:
-        """Requête POST retournant du binaire (pour PDF/DOCX)."""
-        url = build_url(path)
-        logger.debug("POST (binary) %s", url)
-        result = self._call(
-            "post", url, path, headers=self._headers(),
-            data=json.dumps(body) if body is not None else None)
-        check_status(result, url)
-        return result["content"]
-
-    def _build_url(self, path: str, params: dict[str, str] | None = None) -> str:
-        """Alias pour compatibilité avec les tests."""
-        return build_url(path, params)
 
     def __enter__(self):
         return self

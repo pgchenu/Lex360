@@ -9,12 +9,20 @@ import sys
 import click
 
 from lex360.auth import (
-    TokenManager, _strip_token, decode_jwt_payload, is_placeholder, is_token_expired,
+    TokenManager,
+    _strip_token,
+    decode_jwt_payload,
+    is_placeholder,
+    is_token_expired,
     is_well_formed,
 )
 from lex360.client import Lex360Client
 from lex360.exceptions import (
-    Lex360Error, debug_enabled, full_traceback, redact, technical_details,
+    Lex360Error,
+    debug_enabled,
+    full_traceback,
+    redact,
+    technical_details,
 )
 from lex360.search import detect_number_type
 
@@ -70,7 +78,7 @@ def login(token):
     tm = TokenManager()
     if token is None:
         click.echo("Collez votre access_token (depuis le localStorage du navigateur) :")
-        token = click.get_text_stream("stdin").readline().strip()
+        token = sys.stdin.readline().strip()
 
     token = _strip_token(token or "")
     if not token or is_placeholder(token):

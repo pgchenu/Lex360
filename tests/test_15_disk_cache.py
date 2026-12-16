@@ -18,8 +18,14 @@ from click.testing import CliRunner
 from lex360 import cli, disk_cache, mcp_server
 from lex360.client import Lex360Client
 from lex360.exceptions import (
-    CertificateError, GraphTimeoutError, IncompleteResponseError, LexisHangError,
-    NetworkError, NotFoundError, ServerError, TokenRejectedError,
+    CertificateError,
+    GraphTimeoutError,
+    IncompleteResponseError,
+    LexisHangError,
+    NetworkError,
+    NotFoundError,
+    ServerError,
+    TokenRejectedError,
 )
 from lex360.transport_curl import CurlCffiTransport
 from tests.conftest import _b64, sse_stream
@@ -303,7 +309,7 @@ def _tool_client(transport):
 
 
 class TestToolOutput:
-    @pytest.mark.parametrize("exc", FAILURES[:4] + [None], ids=lambda e: type(e).__name__ if e else "Incomplete")
+    @pytest.mark.parametrize("exc", [*FAILURES[:4], None], ids=lambda e: type(e).__name__ if e else "Incomplete")
     def test_tool_serves_stale_with_note_and_no_hint(self, cache, clock, monkeypatch, exc):
         bad = exc if exc is not None else res("id: x\ndata: {}\n")
         t = Scripted(res(SSE), bad)
@@ -362,6 +368,7 @@ class TestKeyAndPrivacy:
         assert disk_cache.account_id(None) == "anon"
         assert disk_cache.account_id("pas-un-jwt") == "anon"
 
+    @pytest.mark.skipif(os.name == "nt", reason="droits POSIX (ACL sous Windows)")
     def test_permissions(self, cache):
         Scripted(res(SSE)).get_text(DECISION)
         assert stat.S_IMODE(cache.stat().st_mode) == 0o600

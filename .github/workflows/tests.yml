@@ -10,18 +10,32 @@ env:
   # Pinned like release.yml (supply-chain policy: latest version at least 7 days old).
   MCPB_VERSION: "2.1.2"
   RUFF_VERSION: "0.17.7"
+  MYPY_VERSION: "2.5.0"
 
 jobs:
   pytest:
-    runs-on: ubuntu-latest
+    # manifest.json declares darwin, win32 and linux: the offline suite runs on all three,
+    # with the oldest supported Python (requires-python >= 3.11) and the newest one.
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
-        python-version: ["3.11", "3.13"]
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python-version: ["3.11", "3.14"]
+        include:
+          - os: ubuntu-latest
+            python-version: "3.13"
+    env:
+      # Shared runners: upper bounds of the timing assertions x3 (tests/conftest.py).
+      LEX360_TEST_TIME_SLACK: "3"
+      # No PYTHONUTF8 on purpose: Windows users run with the legacy code page, so a file
+      # opened without encoding="utf-8" must fail here first.
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
       - run: uv python install ${{ matrix.python-version }}
       # --locked: fails if uv.lock is out of date instead of silently re-resolving it.
+      # No LEX_TOKEN: integration tests are skipped (never run them from CI).
       - run: uv run --locked --python ${{ matrix.python-version }} pytest -q
 
   lint:
@@ -29,8 +43,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
-      # Rules from [tool.ruff.lint] in pyproject.toml (F, B), restated here.
-      - run: uvx ruff@${RUFF_VERSION} check --select F,B .
+      # Rules from [tool.ruff.lint] in pyproject.toml (E, W, F, B, I, UP, SIM, RUF).
+      - run: uvx ruff@${RUFF_VERSION} check .
+      # Types ([tool.mypy] in pyproject.toml), against the locked dependencies so that
+      # pydantic, curl_cffi, bs4 and mcp are type-checked with their real versions.
+      - run: uv sync --locked
+      - run: uvx mypy@${MYPY_VERSION} --python-executable .venv/bin/python
       # Claude Desktop runs the bundle with its own uv 0.9.7: it must read the lockfile.
       - run: uvx uv@0.9.7 lock --check
 

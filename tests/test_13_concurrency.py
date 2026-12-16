@@ -4,16 +4,18 @@ import asyncio
 import inspect
 import threading
 import time
+from typing import ClassVar
 
 import anyio
 import pytest
 from curl_cffi.requests import Session
 from mcp.server.fastmcp.tools import Tool
 
-from lex360 import legis, mcp_server, update_check as uc
+from lex360 import legis, mcp_server
+from lex360 import update_check as uc
 from lex360.auth import TokenManager
 from lex360.transport_curl import CurlCffiTransport
-from tests.conftest import make_jwt, sse_stream, stub_client
+from tests.conftest import TIME_SLACK, make_jwt, sse_stream, stub_client
 
 TOOLS = mcp_server.mcp._tool_manager._tools
 SLOW = 0.5
@@ -80,7 +82,7 @@ def test_two_slow_calls_overlap(slow_decision):
 
     out, elapsed = asyncio.run(main())
     assert out == ["décision A", "décision B"]
-    assert elapsed < SLOW * 1.6, elapsed  # ~0,5 s, pas 1 s
+    assert elapsed < SLOW + SLOW * 0.6 * TIME_SLACK, elapsed  # ~0,5 s, pas 1 s
     assert slow_decision["max"] == 2
     assert threading.get_ident() not in slow_decision["threads"]  # jamais dans la boucle
 
@@ -97,7 +99,7 @@ def test_event_loop_stays_responsive_during_a_slow_call(slow_decision):
         return lags
 
     lags = asyncio.run(main())
-    assert len(lags) >= 20 and max(lags) < 0.1, (len(lags), max(lags))
+    assert len(lags) >= 20 and max(lags) < 0.1 * TIME_SLACK, (len(lags), max(lags))
 
 
 def test_limiter_caps_simultaneous_network_calls(slow_decision):
@@ -111,7 +113,8 @@ def test_limiter_caps_simultaneous_network_calls(slow_decision):
 
     elapsed = asyncio.run(main())
     assert slow_decision["max"] == mcp_server.MAX_CONCURRENT_CALLS
-    assert 0.4 <= elapsed < 0.7, elapsed  # deux vagues de 0,2 s
+    # deux vagues de 0,2 s (20 ms de tolérance basse : horloge monotone de Windows)
+    assert 0.38 <= elapsed < 0.4 + 0.3 * TIME_SLACK, elapsed
 
 
 def test_local_tools_do_not_queue_behind_lexis(slow_decision):
@@ -131,7 +134,7 @@ def test_local_tools_do_not_queue_behind_lexis(slow_decision):
 
     codes, guide, dt = asyncio.run(main())
     assert "Code du travail" in codes and guide
-    assert dt < 0.5, dt
+    assert dt < 0.5 * TIME_SLACK, dt
 
 
 def test_client_cancellation_lets_the_thread_finish(slow_decision):
@@ -194,8 +197,8 @@ def test_protocol_ping_parallel_calls_and_cancel(slow_decision, caplog):
 
     caplog.set_level("INFO")
     ping, both, first, other, after = asyncio.run(main())
-    assert ping < 0.2, ping
-    assert both < SLOW * 1.6, both
+    assert ping < 0.2 * TIME_SLACK, ping
+    assert both < SLOW + SLOW * 0.6 * TIME_SLACK, both
     assert [first.content[0].text, other.content[0].text, after.content[0].text] == \
         ["décision A", "décision B", "décision D"]
     assert not [r for r in caplog.records if r.levelno >= 30], caplog.records
@@ -334,7 +337,7 @@ def test_session_replacement_does_not_break_inflight_request(monkeypatch):
     class Resp:
         status_code = 200
         content = b'{"ok": true}'
-        headers = {}
+        headers: ClassVar[dict] = {}
 
     class FakeSession:
         def __init__(self):

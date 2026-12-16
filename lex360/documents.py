@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from lex360.models import DocumentMetadata
-from lex360.text import document_html, html_to_text
+from lex360.text import document_html
 from lex360.transport import Transport
 
 
@@ -28,13 +28,3 @@ def get_content(transport: Transport, doc_id: str) -> str:
     """
     raw = transport.get_text(f"/api/document/records/{doc_id}")
     return document_html(raw, doc_id)
-
-
-def get_content_text(transport: Transport, doc_id: str) -> str:
-    """
-    Récupère le contenu d'un document en texte brut (pour LLM).
-
-    Télécharge le HTML via SSE puis le convertit en texte.
-    """
-    html = get_content(transport, doc_id)
-    return html_to_text(html)

@@ -15,7 +15,7 @@ import re
 import sys
 import threading
 import time
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Literal
 
 import anyio
@@ -25,14 +25,23 @@ from mcp.server.fastmcp import FastMCP
 from pydantic import Field
 
 from lex360 import disk_cache, legis, update_check
-from lex360.legis import format_codes
 from lex360.client import Lex360Client
-from lex360.text import parse_paragraph_spec
 from lex360.exceptions import (
-    APIError, CertificateError, FingerprintBlockedError, GraphTimeoutError,
-    IncompleteResponseError, Lex360Error, NetworkError, ServerError,
-    debug_enabled, full_traceback, redact, technical_details,
+    APIError,
+    CertificateError,
+    FingerprintBlockedError,
+    GraphTimeoutError,
+    IncompleteResponseError,
+    Lex360Error,
+    NetworkError,
+    ServerError,
+    debug_enabled,
+    full_traceback,
+    redact,
+    technical_details,
 )
+from lex360.legis import format_codes
+from lex360.text import parse_paragraph_spec
 
 logger = logging.getLogger(__name__)
 
@@ -218,7 +227,7 @@ Cite le fascicule dans ta réponse (collection, n°, auteur, date de mise à jou
 
 **Doctrine** — point de départ d'une question de fond :
 - `rechercher(type_doc="DOCTRINE")` — fascicules JurisClasseur et synthèses,
-  avec collection, n°, auteurs, date de mise à jour ; `collection="Travail Traité"`
+  avec collection, n°, auteurs, date (« publié le » ou « mis à jour le ») ; `collection="Travail Traité"`
   restreint à une collection (`type_doc="REVUES"` pour les revues).
 - `doctrine_liee` — fascicules JurisClasseur (ou revues) qui commentent un
   article ou un texte.
@@ -230,7 +239,7 @@ Cite le fascicule dans ta réponse (collection, n°, auteur, date de mise à jou
   `paragraphes="16-18"` lit des § précis (renvois « V. n° 16 »). Sorties
   paginées (`page=`). `sections=["*"]` (document entier) est à éviter.
 - `metadata_document` — métadonnées enrichies de tout document (collection,
-  n° de fascicule, auteurs, date de mise à jour).
+  n° de fascicule, auteurs, date de publication ou de dernière mise à jour).
 
 **Législation et réglementation** — on désigne le texte DIRECTEMENT, sans
 recherche préalable, avec des champs structurés (`code`, `nature`, `numero`,
@@ -554,8 +563,8 @@ def _collection_counts(hits) -> list[tuple[str, int]]:
 def _format_search_results(response, header: str | None = None) -> str:
     """Formate les résultats de recherche en Markdown.
 
-    Doctrine : collection JurisClasseur, n° de fascicule et auteurs sous le titre, date
-    libellée « mise à jour » pour un fascicule, et les collections représentées en tête.
+    Doctrine : collection JurisClasseur, n° de fascicule et auteurs sous le titre, date d'un
+    fascicule libellée « publié le » ou « mis à jour le », et les collections représentées en tête.
     """
     hits = response.data.hits
     total = response.data.total
@@ -571,8 +580,7 @@ def _format_search_results(response, header: str | None = None) -> str:
     for i, hit in enumerate(hits, 1):
         date_str = ""
         if hit.date_dt:
-            label = "mise à jour le " if hit.doc_type == "DOCTRINE_FASCICULE" else ""
-            date_str = f" — {label}{hit.date_dt.strftime('%d/%m/%Y')}"
+            date_str = f" — {_hit_date_label(hit)}{hit.date_dt.strftime('%d/%m/%Y')}"
         parts.append(
             f"{i}. **{hit.title}**\n"
             f"   Type : `{hit.doc_type}`{date_str}\n"
@@ -583,18 +591,58 @@ def _format_search_results(response, header: str | None = None) -> str:
     return "\n".join(parts)
 
 
-def _fascicule_date_label(doc) -> str:
-    """Libellé de `document.date` d'un fascicule : publication ou dernière mise à jour.
+# Écart maximal entre la date d'un fascicule et son intégration chez Lexis (`creationDate`)
+# pour une première publication : observé de -5 à +40 jours ; une mise à jour vient des mois
+# ou des années après.
+_PUBLICATION_WINDOW_MS = 60 * 86_400_000
+
+
+def _fascicule_date_kind(date_ms: int | None, creation_ms: int | None,
+                         first_published: str | None = None) -> str | None:
+    """« publication », « update » ou None (inconnu) pour `document.date` d'un fascicule.
 
     `document.date` est la date affichée en tête du fascicule : la dernière mise à jour s'il y
-    en a eu une, sinon la première publication. Observé (2026-12, 6 fascicules) : en première
-    publication, `document.creationDate` (intégration chez Lexis) suit la date de quelques
-    jours ou semaines ; après une mise à jour, la date est postérieure à `creationDate`.
-    Sans `creationDate`, libellé neutre.
+    en a eu une, sinon la première publication. Vérifié en direct (2026-12-16, 24 fascicules,
+    en-tête « Première publication / Dernière mise à jour » du document) :
+    - `taxo.contrib_date` (résultats de recherche seulement) est exactement la première
+      publication : même jour que `date` = publication, antérieure = mise à jour ;
+    - sans lui (métadonnées), `creationDate` (intégration chez Lexis) suit en général la
+      première publication de quelques jours ou semaines, mais peut la précéder (5 jours
+      observés) : `date` plus de 60 jours après `creationDate` = mise à jour.
     """
-    if not doc.date or not doc.creation_date:
-        return "Date (publication ou dernière mise à jour)"
-    return "Date de publication" if doc.date <= doc.creation_date else "Dernière mise à jour"
+    if not date_ms:
+        return None
+    if first_published:
+        try:
+            first = datetime.fromisoformat(first_published.replace("Z", "+00:00")).date()
+        except ValueError:
+            first = None
+        if first is not None:
+            day = datetime.fromtimestamp(date_ms / 1000, UTC).date()
+            return "publication" if day <= first else "update"
+    if creation_ms:
+        return "publication" if date_ms <= creation_ms + _PUBLICATION_WINDOW_MS else "update"
+    return None
+
+
+def _fascicule_date_label(doc) -> str:
+    """Libellé de `document.date` d'un fascicule (métadonnées) : voir `_fascicule_date_kind`."""
+    kind = _fascicule_date_kind(doc.date, doc.creation_date)
+    return {"publication": "Date de publication", "update": "Dernière mise à jour"}.get(
+        kind or "", "Date (publication ou dernière mise à jour)")
+
+
+def _hit_date_label(hit) -> str:
+    """Libellé de la date d'un résultat de recherche : « publié le », « mis à jour le » pour un
+    fascicule (même règle que metadata_document, `taxo.contrib_date` en plus), rien sinon."""
+    if hit.doc_type != "DOCTRINE_FASCICULE":
+        return ""
+    doc = hit.source.document
+    contrib = (hit.source.taxo or {}).get("contrib_date")
+    first = contrib[0] if isinstance(contrib, list) and contrib else contrib
+    kind = _fascicule_date_kind(doc.get("date"), doc.get("creationDate"),
+                                first if isinstance(first, str) else None)
+    return {"publication": "publié le ", "update": "mis à jour le "}.get(kind or "", "")
 
 
 def _format_metadata(meta) -> str:
@@ -602,7 +650,8 @@ def _format_metadata(meta) -> str:
     doc = meta.document
     parts = [f"# {doc.title}\n"]
 
-    date = datetime.fromtimestamp(doc.date / 1000).strftime("%d/%m/%Y") if doc.date else None
+    # Dates Lexis à minuit UTC : lues en UTC (en heure locale, la veille sous UTC-4, Antilles).
+    date = datetime.fromtimestamp(doc.date / 1000, UTC).strftime("%d/%m/%Y") if doc.date else None
     pairs = [
         ("Type", doc.type),
         ("ID", doc.doc_id_stable or meta.id),
@@ -1179,7 +1228,7 @@ def lister_codes(filtre: str = "") -> str:
         "Exemples : rechercher(\"licenciement économique\", type_doc=\"DOCTRINE\") ; "
         "rechercher(\"IDCC 1486\", type_doc=\"CONVENTION_COLLECTIVE\"). "
         "Question de fond : commencez par type_doc=\"DOCTRINE\" pour trouver le fascicule JurisClasseur ; chaque "
-        "résultat de doctrine donne sa collection, son n° de fascicule, ses auteurs et sa date de mise à jour. "
+        "résultat de doctrine donne sa collection, son n° de fascicule, ses auteurs et sa date (« publié le » ou « mis à jour le »). "
         "`collection` (ex. \"Travail Traité\", \"JCl. Civil Code\" ou un code ENOI_…) ne garde que cette collection "
         "(filtre local sur les 50 premiers résultats). "
         "Pour lire un article de code ou un texte de loi déjà identifié, préférez lire_texte_legal (pas de recherche préalable)."

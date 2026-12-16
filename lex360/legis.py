@@ -11,8 +11,10 @@ Les fonctions publiques retournent du Markdown compact (français) destiné à u
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import difflib
+import itertools
 import json
 import re
 import threading
@@ -27,7 +29,7 @@ from bs4 import BeautifulSoup
 from lex360 import disk_cache
 from lex360.exceptions import GRAPH_UNCOMPUTABLE_THRESHOLD, Lex360Error, NotFoundError
 from lex360.models import LegisTarget, LegisVersion
-from lex360.private_files import write_private
+from lex360.private_files import restrict, write_private
 from lex360.text import document_html, flat_text
 
 try:  # nouvelles classes du transport (peuvent arriver après ce module)
@@ -80,11 +82,11 @@ def ms_date(t: int | None) -> str | None:
         return None
     if t > 3e13:
         return None  # « sans fin »
-    return dt.datetime.fromtimestamp(t / 1000, dt.timezone.utc).strftime("%Y-%m-%d")
+    return dt.datetime.fromtimestamp(t / 1000, dt.UTC).strftime("%Y-%m-%d")
 
 
 def iso_to_ms(d: str) -> int:
-    return int(dt.datetime.fromisoformat(d).replace(tzinfo=dt.timezone.utc).timestamp() * 1000)
+    return int(dt.datetime.fromisoformat(d).replace(tzinfo=dt.UTC).timestamp() * 1000)
 
 
 def check_date(d: str) -> str:
@@ -285,11 +287,8 @@ def refresh_codes(client) -> list[dict]:
             pass
         out.append({"nc": nc, "label": label, "count": b.get("count"), "toc": toc})
     if out:
-        try:
-            USER_DIR.mkdir(parents=True, exist_ok=True)
-            (USER_DIR / "codes.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
-        except OSError:
-            pass
+        with contextlib.suppress(OSError):
+            write_private(USER_DIR / "codes.json", json.dumps(out, ensure_ascii=False, indent=1))
         global _codes_cache
         _codes_cache = out
     return out
@@ -381,9 +380,6 @@ class Resolution:
     code: dict | None = None
 
 
-RE_REF_CODE_ART = re.compile(
-    r"(?:art(?:icles?|\.)?\s*)?((?:[LRDA]\.?\s*)?\d+(?:-\d+)*(?:\s+(?:bis|ter|quater|quinquies|sexies|septies))?)", re.I)
-RE_NUM = re.compile(r"(\d{2,4}-\d{1,5})")
 RE_DATE_FR = re.compile(
     r"(\d{1,2}|1er)\s+(janvier|f[ée]vrier|mars|avril|mai|juin|juillet|ao[uû]t|septembre|octobre|novembre|d[ée]cembre)\s+(\d{4})", re.I)
 _NAT_RX = [
@@ -843,6 +839,15 @@ def paginate(text: str, cap: int, page: int) -> str:
 _links_failed: set[str] = set()
 # Articles cités plus de GRAPH_UNCOMPUTABLE_THRESHOLD fois : /links ne réussit jamais, on ne l'appelle plus.
 _links_permanent: set[str] = set()
+# Plafond de ces mémos (processus Desktop de longue durée) : au-delà, le mémo repart de zéro,
+# ce qui ne coûte qu'un nouvel essai de /links par article.
+_LINKS_MEMO_MAX = 1000
+
+
+def _memo_add(memo: set[str], docid: str) -> None:
+    if len(memo) >= _LINKS_MEMO_MAX:
+        memo.clear()
+    memo.add(docid)
 
 
 def citing_count(client, docid: str) -> int:
@@ -869,7 +874,7 @@ def links_skipped(docid: str, count: int | None) -> bool:
     if docid in _links_permanent:
         return True
     if count is not None and count >= GRAPH_UNCOMPUTABLE_THRESHOLD:
-        _links_permanent.add(docid)
+        _memo_add(_links_permanent, docid)
         return True
     return False
 
@@ -940,16 +945,16 @@ def _contiguous(vs: dict[str, LegisVersion]) -> bool:
     """Vrai si les versions connues couvrent sans trou la période jusqu'à la version en vigueur."""
     ordered = sorted(vs.values(), key=lambda v: v.debut_ms or 0)
     return all(a.fin_ms is not None and b.debut_ms is not None and a.fin_ms == b.debut_ms
-               for a, b in zip(ordered, ordered[1:], strict=False))
+               for a, b in itertools.pairwise(ordered))
 
 
-def collect_versions(client, head: LegisTarget, branch_id: str | None, date_ms: int | None = None) -> VersionLookup:
+def collect_versions(client, head: LegisTarget, branch_id: str | None) -> VersionLookup:
     """Versions connues d'un article : tête + anciennes, sans dépendre de /links.
 
     1. Sondage des ids LEGIARTI consécutifs depuis la 1re version (`lnf-branchversion`) :
        robuste, 1 requête `metadata` par version.
-    2. Si l'historique n'est pas complet (trou) ou la date demandée non couverte,
-       dernier recours : /links (COMBINING). Il échoue de façon déterministe sur les
+    2. Si l'historique n'est pas complet (trou ; complet, il couvre toute date depuis la
+       1re version), dernier recours : /links (COMBINING). Il échoue de façon déterministe sur les
        articles très cités (plafond de 10 000 décisions) ; l'échec est mémorisé et ne coûte
        qu'une fois. Compte des décisions citantes (1 `search` légère) pour qualifier l'article.
     """
@@ -961,7 +966,7 @@ def collect_versions(client, head: LegisTarget, branch_id: str | None, date_ms: 
         if len(versions) > 1:
             method = "ids consécutifs"
 
-    complete = bool(branch_id) and any(branch_id in v.id for v in versions.values()) and _contiguous(versions)
+    complete = bool(branch_id and any(branch_id in v.id for v in versions.values())) and _contiguous(versions)
     hot = permanent = False
     if not complete and head.id not in _links_failed and head.id not in _links_permanent:
         count: int | None
@@ -978,7 +983,7 @@ def collect_versions(client, head: LegisTarget, branch_id: str | None, date_ms: 
                     versions.setdefault(v.id, v)
                 method = "liens" if method == "aucune" else "ids consécutifs + liens"
             except Lex360Error:  # GraphTimeoutError et autres 5xx : mémorisé, jamais bloquant
-                _links_failed.add(head.id)
+                _memo_add(_links_failed, head.id)
                 hot = True
     elif head.id in _links_failed or head.id in _links_permanent:
         hot = True
@@ -1136,7 +1141,7 @@ def _read_code_article(client, t: LegisTarget, date, annotations, historique, ma
     need_versions = bool(historique or (date and t.debut_ms and iso_to_ms(date) < t.debut_ms))
     if need_versions:
         branch = (parsed["meta"].get("lnf-branchversion") or parsed["meta"].get("id-groupe"))
-        vl = collect_versions(client, t, branch, iso_to_ms(date) if date else None)
+        vl = collect_versions(client, t, branch)
     if date and t.debut_ms and iso_to_ms(date) < t.debut_ms:
         assert vl is not None
         v, why = version_at(vl, date)
@@ -1188,7 +1193,7 @@ def _read_text(client, t: LegisTarget, article: str, max_car: int, page: int, da
         out.append(f"⚠ `date` ignorée : Lexis ne donne que la consolidation courante des textes non codifiés. {LEGIFRANCE_HINT}")
     if article:
         k, txt = _find_article(arts, article)
-        if txt is None:
+        if txt is None or k is None:
             sample = ", ".join(list(arts)[:12])
             out.append(f"Article « {article} » introuvable dans ce texte ({len(arts)} articles : {sample}…).")
             out.append("\n".join(outline[:40]))
@@ -1253,16 +1258,12 @@ def _tree_prune() -> None:
     """Ne garde que les _TREE_FILES_MAX fichiers les plus récents."""
     dated = []
     for p in _tree_files():
-        try:
+        with contextlib.suppress(OSError):
             dated.append((p.stat().st_mtime, p))
-        except OSError:
-            pass
     dated.sort(reverse=True)
     for _, p in dated[_TREE_FILES_MAX:]:
-        try:
+        with contextlib.suppress(OSError):
             p.unlink()
-        except OSError:
-            pass
 
 
 def code_tree(client, toc: str) -> dict:
@@ -1280,6 +1281,9 @@ def code_tree(client, toc: str) -> dict:
     if use_disk:
         try:
             if f.exists() and time.time() - f.stat().st_mtime < _TREE_TTL:
+                # Arbre et dossier écrits en 0644/0755 par une version antérieure.
+                restrict(f.parent, 0o700)
+                restrict(f)
                 tree = json.loads(f.read_text(encoding="utf-8"))
                 _tree_remember(toc, tree)
                 return tree
@@ -1291,10 +1295,8 @@ def code_tree(client, toc: str) -> dict:
         if use_disk:
             # Dossier 0700, fichier 0600, remplacement atomique : un appel parallèle ne
             # lit jamais un JSON à moitié écrit.
-            try:
+            with contextlib.suppress(OSError):
                 write_private(f, json.dumps(tree, ensure_ascii=False))
-            except OSError:
-                pass
             _tree_prune()
     return tree if isinstance(tree, dict) else {}
 
@@ -1417,7 +1419,7 @@ def citing_decisions(client, *, code="", nature="", numero="", article="", nor="
                        date_from=frm, date_to=to, cache_kind="graph")
     data = resp.get("data") or {}
     total, hits = int(data.get("total") or 0), _hits(resp)
-    capped = total >= 10000 or str(data.get("totalText", "")).startswith("+") and total >= 10000
+    capped = total >= 10000 or (str(data.get("totalText", "")).startswith("+") and total >= 10000)
     crit = ", ".join(x for x in [juridiction_label(juridiction) if juridiction else "", f"depuis {depuis}" if depuis else "",
                                  f"jusqu'au {jusqua}" if jusqua else "", f"mot-clé « {q} »" if q else ""] if x)
     head = f"## Décisions citant {t.label}" + (f" ({crit})" if crit else "")
@@ -1477,9 +1479,10 @@ def related_doctrine(client, *, code="", nature="", numero="", article="", nor="
         cited = tx.get("leg_refcited_article") or []
         cites = bool(art_num and (art_num in cited or art_num.split(". ", 1)[-1] in cited))
         ttl = re.sub(r"\s+", " ", d.get("title") or "")[:200]
+        day = ms_date(d.get("date"))
         rows.append((0 if cites else 1, f"- {ttl} — `{h['id']}`"
                      + (f" [{e.get('codePublicationLabel')}]" if e.get("codePublicationLabel") else "")
-                     + (f" ({ms_date(d.get('date'))[:4]})" if ms_date(d.get("date")) else "")
+                     + (f" ({day[:4]})" if day else "")
                      + (" ✓ cite l'article" if cites else "")))
     rows.sort(key=lambda r: r[0])
     head = f"## Doctrine liée à {t.label}\n{data.get('total', 0)} résultat(s) plein texte (✓ = l'article figure dans les références citées du document)."

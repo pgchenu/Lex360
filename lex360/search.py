@@ -37,15 +37,10 @@ TYPEDOC_ALIASES: dict[str, str] = {
     "LEGISLATION": "LEGISLATION_FRANCAISE",
     "CONVENTIONS_COLLECTIVES": "CONVENTION_COLLECTIVE",
 }
-
-# Valeurs acceptées directement par l'enum DocumentType de l'API
-VALID_API_TYPEDOC = {
-    "JURISPRUDENCE", "REVUES", "DOCTRINE", "FORMULE",
-    "FICHES_PRATIQUES", "PUBLICATION_OFFICIELLE", "ACTUALITIES",
-    "CODES", "LEGISLATION_FRANCAISE", "JORF", "CONVENTION_COLLECTIVE",
-    # Sous-types jurisprudence
-    "JURISPRUDENCE_COURCASSATION", "JURISPRUDENCE_COUAPPEL",
-}
+# Valeurs acceptées directement par l'enum DocumentType de l'API (passées telles quelles) :
+# JURISPRUDENCE, REVUES, DOCTRINE, FORMULE, FICHES_PRATIQUES, PUBLICATION_OFFICIELLE,
+# ACTUALITIES, CODES, LEGISLATION_FRANCAISE, JORF, CONVENTION_COLLECTIVE, et les sous-types
+# JURISPRUDENCE_COURCASSATION, JURISPRUDENCE_COUAPPEL.
 
 
 def resolve_typedoc(value: str) -> str:
@@ -228,7 +223,4 @@ def _number_matches_hit(number: str, hit: SearchHit) -> bool:
         return True
     # Présent dans les signatures (ex: "3#2023-11-28|CJ_IJCASS|22-84.760")
     signatures = hit.source.document.get("signatures", [])
-    for sig in signatures:
-        if number in sig:
-            return True
-    return False
+    return any(number in sig for sig in signatures)

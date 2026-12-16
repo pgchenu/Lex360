@@ -32,6 +32,7 @@ import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
+from lex360.private_files import O_BINARY, restrict, secure_dir, write_private
 from lex360.update_check import env_flag
 
 logger = logging.getLogger(__name__)
@@ -79,11 +80,8 @@ def build_record(*, policy: str, method: str, outcome: str, status: int | None,
 
 
 def _rewrite(path: Path, lines: list[str]) -> None:
-    """Réécrit le journal en ne gardant que `lines` (remplacement atomique, même répertoire)."""
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write("".join(lines))
-    os.replace(tmp, path)
+    """Réécrit le journal en ne gardant que `lines` (0600, remplacement atomique)."""
+    write_private(path, "".join(lines))
 
 
 def append(record: dict, path: Path | str | None = None) -> None:
@@ -94,9 +92,12 @@ def append(record: dict, path: Path | str | None = None) -> None:
         p = Path(path) if path is not None else LOG_PATH
         line = json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"
         with _lock:
-            p.parent.mkdir(parents=True, exist_ok=True)
-            with open(p, "a", encoding="utf-8") as f:
+            secure_dir(p.parent)
+            # Créé en 0600 comme le jeton et le cache ; un ancien journal en 0644 est resserré.
+            fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_APPEND | O_BINARY, 0o600)
+            with os.fdopen(fd, "a", encoding="utf-8") as f:
                 f.write(line)
+            restrict(p)
             # Lecture bornée (≤ MAX_BYTES + une ligne) pour compter : négligeable devant
             # la requête réseau qui précède.
             with open(p, encoding="utf-8") as f:

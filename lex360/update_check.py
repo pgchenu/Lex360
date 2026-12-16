@@ -24,6 +24,7 @@ from pathlib import Path
 
 from lex360 import __version__
 from lex360.exceptions import debug_enabled
+from lex360.private_files import write_private
 
 logger = logging.getLogger(__name__)
 
@@ -116,10 +117,9 @@ def _read_cache() -> dict | None:
 
 def _write_cache(data: dict) -> None:
     try:
-        CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
-        tmp = CACHE_PATH.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, CACHE_PATH)
+        # 0600 dans ~/.lex360 (0700), fichier temporaire propre au processus : Claude Desktop
+        # et Claude Code peuvent écrire en même temps.
+        write_private(CACHE_PATH, json.dumps(data, indent=2, ensure_ascii=False))
     except OSError as e:
         _debug(f"cache non écrit ({type(e).__name__})")
 

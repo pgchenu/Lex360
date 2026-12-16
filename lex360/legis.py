@@ -29,7 +29,7 @@ from bs4 import BeautifulSoup
 from lex360 import disk_cache
 from lex360.exceptions import GRAPH_UNCOMPUTABLE_THRESHOLD, Lex360Error, NotFoundError
 from lex360.models import LegisTarget, LegisVersion
-from lex360.private_files import write_private
+from lex360.private_files import restrict, write_private
 from lex360.text import document_html, flat_text
 
 try:  # nouvelles classes du transport (peuvent arriver après ce module)
@@ -287,11 +287,8 @@ def refresh_codes(client) -> list[dict]:
             pass
         out.append({"nc": nc, "label": label, "count": b.get("count"), "toc": toc})
     if out:
-        try:
-            USER_DIR.mkdir(parents=True, exist_ok=True)
-            (USER_DIR / "codes.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
-        except OSError:
-            pass
+        with contextlib.suppress(OSError):
+            write_private(USER_DIR / "codes.json", json.dumps(out, ensure_ascii=False, indent=1))
         global _codes_cache
         _codes_cache = out
     return out
@@ -842,6 +839,15 @@ def paginate(text: str, cap: int, page: int) -> str:
 _links_failed: set[str] = set()
 # Articles cités plus de GRAPH_UNCOMPUTABLE_THRESHOLD fois : /links ne réussit jamais, on ne l'appelle plus.
 _links_permanent: set[str] = set()
+# Plafond de ces mémos (processus Desktop de longue durée) : au-delà, le mémo repart de zéro,
+# ce qui ne coûte qu'un nouvel essai de /links par article.
+_LINKS_MEMO_MAX = 1000
+
+
+def _memo_add(memo: set[str], docid: str) -> None:
+    if len(memo) >= _LINKS_MEMO_MAX:
+        memo.clear()
+    memo.add(docid)
 
 
 def citing_count(client, docid: str) -> int:
@@ -868,7 +874,7 @@ def links_skipped(docid: str, count: int | None) -> bool:
     if docid in _links_permanent:
         return True
     if count is not None and count >= GRAPH_UNCOMPUTABLE_THRESHOLD:
-        _links_permanent.add(docid)
+        _memo_add(_links_permanent, docid)
         return True
     return False
 
@@ -977,7 +983,7 @@ def collect_versions(client, head: LegisTarget, branch_id: str | None) -> Versio
                     versions.setdefault(v.id, v)
                 method = "liens" if method == "aucune" else "ids consécutifs + liens"
             except Lex360Error:  # GraphTimeoutError et autres 5xx : mémorisé, jamais bloquant
-                _links_failed.add(head.id)
+                _memo_add(_links_failed, head.id)
                 hot = True
     elif head.id in _links_failed or head.id in _links_permanent:
         hot = True
@@ -1275,6 +1281,9 @@ def code_tree(client, toc: str) -> dict:
     if use_disk:
         try:
             if f.exists() and time.time() - f.stat().st_mtime < _TREE_TTL:
+                # Arbre et dossier écrits en 0644/0755 par une version antérieure.
+                restrict(f.parent, 0o700)
+                restrict(f)
                 tree = json.loads(f.read_text(encoding="utf-8"))
                 _tree_remember(toc, tree)
                 return tree

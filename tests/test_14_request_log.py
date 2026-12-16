@@ -5,6 +5,8 @@ Entièrement hors réseau : le chemin du journal est redirigé vers un répertoi
 """
 
 import json
+import os
+import stat
 import threading
 
 import pytest
@@ -29,6 +31,20 @@ def log_path(tmp_path, monkeypatch):
     path = tmp_path / "requests.jsonl"
     monkeypatch.setattr(rl, "LOG_PATH", path)
     return path
+
+
+@pytest.mark.skipif(os.name == "nt", reason="droits POSIX (ACL sous Windows)")
+def test_log_is_private_and_old_log_restricted(log_path):
+    log_path.parent.chmod(0o755)
+    log_path.write_text("", encoding="utf-8")
+    log_path.chmod(0o644)  # journal d'une version antérieure
+    rl.append(_record())
+    assert stat.S_IMODE(log_path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(log_path.parent.stat().st_mode) == 0o700
+    for _ in range(rl.MAX_ENTRIES + 1):  # réécriture : toujours 0600
+        rl.append(_record())
+    assert stat.S_IMODE(log_path.stat().st_mode) == 0o600
+    assert len(rl.read_entries()) <= rl.KEEP_ENTRIES + 1
 
 
 def _record(policy="light", outcome="ok", status=200, duration=0.2, attempts=None, nbytes=100):

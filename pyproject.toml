@@ -7,7 +7,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "lex360"
-version = "0.5.0"
+version = "0.5.1"
 license = "MIT"
 license-files = ["LICENSE"]
 description = "Client Python pour l'API privée de Lexis 360 Intelligence"

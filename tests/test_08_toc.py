@@ -423,3 +423,30 @@ class TestNoWeldedWords:
         assert "Cour de cassation Assemblée plénière" in txt
         assert "Attendu que le moyen." in txt
         assert "line" not in txt
+
+
+_NESTED_LIST_HTML = (
+    "<html><body><p>Trois catégories :</p><ul>"
+    "<li><span>1. Le cours d'eau ;</span></li>"
+    "<li><span>3. Les ouvrages, c'est-à-dire : </span>"
+    "<ul><li>le canal,</li><li>le bras principal.</li></ul></li>"
+    "<div>Note placée dans la liste</div>"
+    "</ul><table><tr><td>a | b</td><td>c</td></tr></table></body></html>"
+)
+
+
+class TestNothingLost:
+    """Constats du corpus local : le texte d'un <li> qui contient une sous-liste était perdu."""
+
+    def test_markdown_list_item_with_sublist_keeps_its_text(self):
+        md = html_to_markdown(_NESTED_LIST_HTML)
+        assert "- 1. Le cours d'eau ;" in md
+        assert "- 3. Les ouvrages, c'est-à-dire :\n  - le canal,\n  - le bras principal." in md
+        assert "Note placée dans la liste" in md
+        assert "| a \\| b | c |" in md
+
+    def test_text_list_keeps_items_outside_li(self):
+        from lex360.text import html_to_text
+        txt = html_to_text(_NESTED_LIST_HTML)
+        assert "3. Les ouvrages, c'est-à-dire : le canal, le bras principal." in txt
+        assert "Note placée dans la liste" in txt

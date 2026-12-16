@@ -185,10 +185,16 @@ def _walk_text(element: Tag, parts: list[str]) -> None:
             continue
 
         if name in ("ul", "ol"):
-            for li in child.find_all("li", recursive=False):
-                text = _collect_inline_text(li).strip()
+            # Tout enfant compte, pas seulement les <li> (texte ou <div> placés dans la liste).
+            for item in child.children:
+                if isinstance(item, NavigableString):
+                    text = str(item).strip() if _is_text(item) else ""
+                elif isinstance(item, Tag):
+                    text = _collect_inline_text(item).strip()
+                else:
+                    continue
                 if text:
-                    parts.append("  - " + text)
+                    parts.append(("  - " if getattr(item, "name", None) == "li" else "  ") + text)
             parts.append("")
             continue
 
@@ -408,22 +414,48 @@ def _block_text(tag: Tag) -> str:
     return "\n".join(parts)
 
 
+def _top_sublists(li: Tag) -> list[Tag]:
+    """Listes imbriquées de premier niveau d'un `<li>` (pas celles des listes imbriquées)."""
+    out = []
+    for s in li.find_all(["ul", "ol"]):
+        p = s.parent
+        while p is not None and p is not li and p.name not in ("ul", "ol", "li"):
+            p = p.parent
+        if p is li:
+            out.append(s)
+    return out
+
+
 def _walk_list(tag: Tag, parts: list[str], ordered: bool, depth: int = 0) -> None:
-    """Parcourt une liste HTML et génère du Markdown."""
+    """Parcourt une liste HTML et génère du Markdown.
+
+    Un `<li>` garde son propre texte même s'il contient une sous-liste (« 3. Les frais…,
+    c'est-à-dire : » puis ses tirets) ; le texte ou les éléments placés directement dans la
+    liste hors `<li>` sont gardés aussi : rien n'est perdu.
+    """
     indent = "  " * depth
     counter = 0
     for child in tag.children:
+        if isinstance(child, NavigableString):
+            text = str(child).strip() if _is_text(child) else ""
+            if text:
+                parts.append(f"{indent}{text}")
+            continue
         if not isinstance(child, Tag):
             continue
-        if child.name == "li":
-            counter += 1
-            sub_list = child.find(["ul", "ol"])
-            text = _inline_text(child) if not sub_list else ""
-            prefix = f"{indent}{counter}." if ordered else f"{indent}-"
+        if child.name != "li":
+            text = _inline_text(child)
             if text:
-                parts.append(f"{prefix} {text}")
-            if sub_list:
-                _walk_list(sub_list, parts, ordered=(sub_list.name == "ol"), depth=depth + 1)
+                parts.append(f"{indent}{text}")
+            continue
+        counter += 1
+        subs = [s.extract() for s in _top_sublists(child)]
+        text = _inline_text(child)
+        prefix = f"{indent}{counter}." if ordered else f"{indent}-"
+        if text:
+            parts.append(f"{prefix} {text}")
+        for sub in subs:
+            _walk_list(sub, parts, ordered=(sub.name == "ol"), depth=depth + 1)
 
 
 # --- Table des matières (UID hiérarchiques) + extraction par section ---
@@ -702,7 +734,8 @@ def _table_to_markdown(table: Tag) -> str:
     """Convertit un tableau HTML en tableau Markdown."""
     rows: list[list[str]] = []
     for tr in table.find_all("tr"):
-        cells = [flat_text(cell) for cell in tr.find_all(["th", "td"])]
+        # « | » dans une cellule fermerait la colonne Markdown : échappé.
+        cells = [flat_text(cell).replace("|", "\\|") for cell in tr.find_all(["th", "td"])]
         if cells:
             rows.append(cells)
 

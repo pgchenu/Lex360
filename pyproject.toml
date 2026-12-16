@@ -78,4 +78,5 @@ strict_equality = true
 addopts = "-p no:asyncio -p no:anyio"
 markers = [
     "integration: tests nécessitant un LEX_TOKEN valide (variable d'environnement uniquement ; ignorés si absent ou expiré)",
+    "corpus: conversion HTML vérifiée sur le corpus local hors dépôt (LEX360_CORPUS_DIR ou ~/.lex360/corpus ; ignorés s'il est absent)",
 ]

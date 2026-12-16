@@ -125,8 +125,21 @@ def integration_skip_reason() -> str | None:
     return None
 
 
+def pytest_report_header(config):
+    """Annonce en tête de session si les tests d'intégration tournent, et sinon pourquoi
+    (sans `-rs`, un jeton expiré ne se voyait que par « 22 skipped »)."""
+    reason = integration_skip_reason()
+    if reason is None:
+        return "lex360 : tests d'intégration ACTIFS (LEX_TOKEN valide, requêtes réelles vers Lexis 360)"
+    return f"lex360 : {reason}"
+
+
+_integration_skipped = 0
+
+
 def pytest_collection_modifyitems(config, items):
     """Ignore d'un bloc tous les tests marqués `integration` si le jeton est inutilisable."""
+    global _integration_skipped
     reason = integration_skip_reason()
     if reason is None:
         return
@@ -134,6 +147,15 @@ def pytest_collection_modifyitems(config, items):
     for item in items:
         if "integration" in item.keywords:
             item.add_marker(skip)
+            _integration_skipped += 1
+
+
+def pytest_terminal_summary(terminalreporter, exitstatus, config):
+    """Rappelle en fin de session (même avec `-q`) pourquoi les tests d'intégration sont ignorés."""
+    if _integration_skipped:
+        terminalreporter.write_line(
+            f"{_integration_skipped} test(s) d'intégration ignoré(s) : {integration_skip_reason()}. "
+            "Pour les lancer : voir docs/technique.md, « Lancer les tests live sans risque ».")
 
 
 @pytest.fixture(scope="session", autouse=True)

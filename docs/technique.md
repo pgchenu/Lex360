@@ -30,14 +30,14 @@ Package Python `lex360` (Python >= 3.11, dépendances : `curl_cffi`, `pydantic`,
 |--------|------|
 | `lex360/client.py` | `Lex360Client` : façade orchestrant transport, authentification et modules API |
 | `lex360/auth.py` | `TokenManager`, décodage et expiration du JWT |
-| `lex360/transport.py` | Protocole `Transport` (`start`, `close`, `update_token`, `get`, `post`, `get_text`, `post_binary`), `build_url`, contrôle générique des statuts |
+| `lex360/transport.py` | Protocole `Transport` (`start`, `close`, `update_token`, `get`, `post`, `get_text`) et `build_url` |
 | `lex360/transport_curl.py` | Implémentation `CurlCffiTransport` via `curl_cffi` : empreinte TLS de Chrome épinglée (`IMPERSONATE = "chrome152"`), délais et budgets par classe d’appel, nouvelles tentatives sur connexion neuve, traduction des statuts HTTP en exceptions |
 | `lex360/search.py` | Recherche full-text, recherche par numéro de décision, facettes, alias `typeDoc` (`resolve_typedoc`) |
 | `lex360/legis.py` | Législation et réglementation : résolution d’un texte à partir de champs structurés, versions datées d’un article, annotations LexisNexis, jurisprudence et doctrine citantes, `refresh_codes` ; arbre d’un code mis en cache 7 jours dans `~/.lex360/cache` (20 fichiers au plus, en 0600 ; rien avec `LEX360_NO_CACHE`) |
 | `lex360/data/codes.json` | Instantané livré des 77 codes (libellé Lexis, identifiant `NC_…`, identifiant d’arbre `SLD-LEGITEXT…`) ; surchargé par `~/.lex360/codes.json` s’il existe |
 | `lex360/documents.py` | Métadonnées et contenu des documents |
 | `lex360/navigation.py` | Liens croisés, frise chronologique, arborescence des codes |
-| `lex360/text.py`, `lex360/export.py` | Conversion HTML vers Markdown/texte, export |
+| `lex360/text.py` | Flux SSE vers HTML, conversion HTML vers Markdown/texte, table des matières, extraction de sections et de paragraphes `§ n` |
 | `lex360/models.py` | Modèles Pydantic |
 | `lex360/exceptions.py` | Hiérarchie d’exceptions et utilitaires de diagnostic (voir ci-dessous) |
 | `lex360/cli.py` | CLI `lex360` (Click) |
@@ -82,7 +82,7 @@ Le jeton est le JWT `access_token` du `localStorage` d’une session Lexis 360 c
 Sources, par ordre de priorité (`TokenManager.load`) :
 
 1. variable d’environnement `LEX_TOKEN` (c’est ce que l’extension Claude Desktop renseigne à partir du champ de configuration) ;
-2. fichier `~/.lex360/token.json` (créé par `lex360 login`), de la forme `{"access_token": "...", "refresh_token": "...", "expires_at": 1234567890}` ;
+2. fichier `~/.lex360/token.json` (créé par `lex360 login`), de la forme `{"access_token": "...", "expires_at": 1234567890}`, en 0600 dans un dossier 0700 (un ancien fichier plus ouvert est ramené à 0600 à la lecture) ;
 3. jeton passé explicitement (`TokenManager.set_token`).
 
 Le JWT est décodé sans vérification de signature pour lire `exp` ; un jeton est considéré comme expiré 5 minutes avant son `exp` (`EXPIRY_BUFFER_SECONDS`). Le serveur MCP et le CLI expliquent la cause d’un échec d’authentification (jeton absent, mal formé, expiré ou refusé).
@@ -226,11 +226,11 @@ Méthodes principales de `Lex360Client` :
 Le jeton peut aussi être géré directement :
 
 ```python
-from lex360.auth import TokenManager, is_token_expired, decode_jwt_payload
+from lex360.auth import TokenManager, is_token_expired
 
 tm = TokenManager()
-tm.save("eyJ...")          # écrit ~/.lex360/token.json
-tm.is_expired
+tm.save("eyJ...")                         # écrit ~/.lex360/token.json (0600)
+is_token_expired(tm.validated_token())    # validated_token lève ExpiredTokenError après `exp`
 ```
 
 ## Ligne de commande
@@ -316,15 +316,14 @@ Stratégie retenue : plafond dur par tentative (connexion et réponse complète)
 | ToC générée, encyclopédies | 3 | 3 | 10 |
 | liens | 8 (le 500 api-graph arrive après ~2,0 s côté serveur ; un succès « à chaud » peut prendre 3,7 à 4,4 s) | 2 | 14 (2 s + attente de 3 à 3,5 s + 8 s : 13,5 s au pire) |
 | contenu SSE (`records`) | 6 (5,4 fois le téléchargement sain le plus lent) | 4 | 25 (4 × 6 s + reprises ≈ 24,5 s) |
-| export PDF/DOCX | 8 (0,1 à 0,6 s mesurés) | 3 | 25 |
 
-Le plafond est le `CURLOPT_TIMEOUT_MS` de curl (requête sans `stream`, `timeout=(connexion, reste)`), respecté à la milliseconde : blocage détecté en 6,00 s mesurées pour 6 s configurées, puis la reprise aboutit en 6,2 à 6,3 s au total (4 blocages sur 102 lectures, 100 % de réussite, p50 0,09 s, p95 0,35 s). Avant, le contenu et l’export passaient par `stream=True`, où curl_cffi traduit le délai en `LOW_SPEED_LIMIT=1` / `LOW_SPEED_TIME` : curl mesure la vitesse sur une fenêtre glissante d’environ 6 s qui inclut les octets déjà reçus, si bien qu’un blocage n’était détecté qu’au bout de ~10 s pour 3 s configurées (~22 s avec `LEX360_TIMEOUT_SCALE=5`), et `legis.fetch_html` rejouait encore deux fois l’appel : jusqu’à ~60 s pour un article. Un plafond dur coupe aussi un téléchargement lent mais vivant : 220 Ko en 6 s supposent moins de ~40 Ko/s ; pour une liaison aussi lente, augmenter `LEX360_TIMEOUT_SCALE`.
+Le plafond est le `CURLOPT_TIMEOUT_MS` de curl (requête sans `stream`, `timeout=(connexion, reste)`), respecté à la milliseconde : blocage détecté en 6,00 s mesurées pour 6 s configurées, puis la reprise aboutit en 6,2 à 6,3 s au total (4 blocages sur 102 lectures, 100 % de réussite, p50 0,09 s, p95 0,35 s). Avant, le contenu passait par `stream=True`, où curl_cffi traduit le délai en `LOW_SPEED_LIMIT=1` / `LOW_SPEED_TIME` : curl mesure la vitesse sur une fenêtre glissante d’environ 6 s qui inclut les octets déjà reçus, si bien qu’un blocage n’était détecté qu’au bout de ~10 s pour 3 s configurées (~22 s avec `LEX360_TIMEOUT_SCALE=5`), et `legis.fetch_html` rejouait encore deux fois l’appel : jusqu’à ~60 s pour un article. Un plafond dur coupe aussi un téléchargement lent mais vivant : 220 Ko en 6 s supposent moins de ~40 Ko/s ; pour une liaison aussi lente, augmenter `LEX360_TIMEOUT_SCALE`.
 
 Diagnostic : chaque tentative expirée est qualifiée d’après le message de curl, dans l’avertissement du journal (`Lexis n'a pas répondu à GET … (4 tentatives en 24,5 s) : #1 6.00 s : aucun octet reçu (curl 28) ; …`) et dans les détails techniques de l’erreur : `connexion non établie`, `aucun octet reçu`, `bloqué en cours de réception (N octets reçus)`, `budget total épuisé` (plafond réduit au reste du budget). Le message de `LexisHangError` suit : connexion impossible, réponse interrompue, ou requête ignorée.
 
 Pourquoi pas la requête « hedgée » (seconde requête parallèle après un court délai, la plus rapide gagne) : un appel perdu coûte `délai + 20 ms` dans les deux cas. Les latences saines étant 15 à 60 fois plus basses que le délai (p99 métadonnées 25 ms pour 1,5 s), le délai court ne produit pas de faux positifs. Le hedging n’apporterait un gain (hedge à ~0,4 s) qu’au prix d’un doublement des requêtes sur l’API privée d’un compte nominatif, et de threads et sessions supplémentaires. Coût d’une requête perdue : environ 1,6 s pour les appels légers, au pire 3 tentatives (≈ 4,7 s), toujours sous le budget de 8 s.
 
-Nouvelles tentatives : GET et POST de lecture (recherche, frise, export), sur curl 7/16/18/28/35/52/55/56/92 et HTTP 502/503/504 ou 500 « Gateway Timeout », avec un délai aléatoire de 20 à 150 ms (200 à 500 ms pour les 5xx) et une session curl neuve après un échec réseau. Jamais pour 400/401/403/404. Un 429 n’est rejoué qu’une fois, si `Retry-After` ≤ 2 s. Le 500 api-graph des liens n’est rejoué qu’une fois, après une attente de 3 à 3,5 s (mise à l’échelle) : le calcul continue côté Lexis et se met en cache, donc un nouvel essai immédiat échouerait de nouveau ; si la seconde tentative échoue aussi, `GraphTimeoutError`.
+Nouvelles tentatives : GET et POST de lecture (recherche, frise), sur curl 7/16/18/28/35/52/55/56/92 et HTTP 502/503/504 ou 500 « Gateway Timeout », avec un délai aléatoire de 20 à 150 ms (200 à 500 ms pour les 5xx) et une session curl neuve après un échec réseau. Jamais pour 400/401/403/404. Un 429 n’est rejoué qu’une fois, si `Retry-After` ≤ 2 s. Le 500 api-graph des liens n’est rejoué qu’une fois, après une attente de 3 à 3,5 s (mise à l’échelle) : le calcul continue côté Lexis et se met en cache, donc un nouvel essai immédiat échouerait de nouveau ; si la seconde tentative échoue aussi, `GraphTimeoutError`.
 
 Variables d’environnement :
 
@@ -360,7 +359,7 @@ Le script de mesure n’est pas versionné ; une mesure de nuit (une requête to
 
 Pour mesurer le comportement réel de Lexis 360 (latences, nouvelles tentatives, blocages), le transport écrit une ligne JSON par requête logique (après reprises) dans `~/.lex360/requests.jsonl` (`lex360/request_log.py`). C’est un **journal strictement borné et sans donnée personnelle** :
 
-- **Écrit** : horodatage UTC (seconde), politique (`light`, `search`, `toc`, `links`, `document`, `export`), méthode HTTP, résultat (`ok`, `http_4xx`/`http_5xx` avec le statut, ou l’issue de la dernière tentative en échec : nature d’expiration `connect`, `no_byte`, `stall`, `budget`, sinon `curl_<code>` ou `error`), durée totale, nombre de tentatives et liste `[durée, code curl, nature]` par tentative, octets reçus, version de lex360, plateforme.
+- **Écrit** : horodatage UTC (seconde), politique (`light`, `search`, `toc`, `links`, `document`), méthode HTTP, résultat (`ok`, `http_4xx`/`http_5xx` avec le statut, ou l’issue de la dernière tentative en échec : nature d’expiration `connect`, `no_byte`, `stall`, `budget`, sinon `curl_<code>` ou `error`), durée totale, nombre de tentatives et liste `[durée, code curl, nature]` par tentative, octets reçus, version de lex360, plateforme.
 - **Jamais écrit** : URL, chemin, identifiants de documents, paramètres de requête, termes de recherche, corps de requête, en-têtes, jetons, noms d’utilisateur, chemins personnels (les utilisateurs sont des avocats : une requête ou un `doc_id` peut révéler une affaire client).
 - **Taille** : au plus 500 entrées et ~256 Ko ; au-delà, le fichier est réécrit en ne gardant que les 400 dernières entrées (remplacement atomique, verrou interne, aucune donnée synchronisée sur disque). Le journal ne lève jamais d’exception dans le chemin des requêtes. Il est écrit depuis les threads de travail des outils (voir [Appels d’outils concurrents](#appels-doutils-concurrents)) : son verrou ne couvre que l’écriture du fichier, sans autre verrou pris pendant ce temps.
 - **Désactivation** : `LEX360_NO_REQUEST_LOG=1` (dans Claude Desktop : interrupteur « Désactiver le journal des requêtes » des réglages de l’extension, voir [Réglages de l’extension](#réglages-de-lextension-claude-desktop)). Les tests la définissent pour toute la session (`tests/conftest.py`) et pointent le journal vers un dossier temporaire ; `tests/test_14_request_log.py` la retire pour ses propres tests.
@@ -370,7 +369,7 @@ Pour mesurer le comportement réel de Lexis 360 (latences, nouvelles tentatives,
 
 Un agent relit souvent les mêmes documents, dans une session comme d’une session à l’autre. `lex360/disk_cache.py` garde les réponses de Lexis dans `~/.lex360/cache.sqlite3` pour ne pas les redemander, et sert une copie périmée quand Lexis est en panne.
 
-**Couche : le transport.** `CurlCffiTransport.get`, `post` et `get_text` consultent le cache avant `_call`. Toutes les lectures de l’API passent par là (outils MCP, CLI, `legis`) : un seul point d’entrée, et ce qui est stocké est exactement la réponse de Lexis (pas un rendu, donc pas de bug de conversion figé, et le cache survit aux changements du parsing). L’export PDF/DOCX (`post_binary`) n’est pas mis en cache. Les caches existants restent en place : HTML en mémoire de `legis` (13 documents ; une copie périmée n’y est pas gardée, pour que la note « version en cache » accompagne chaque lecture) et arbres de codes sur disque (7 jours, 20 fichiers `tree_*.json` au plus ; ni lus ni écrits avec `LEX360_NO_CACHE` ; effacés par `vider_cache`).
+**Couche : le transport.** `CurlCffiTransport.get`, `post` et `get_text` consultent le cache avant `_call`. Toutes les lectures de l’API passent par là (outils MCP, CLI, `legis`) : un seul point d’entrée, et ce qui est stocké est exactement la réponse de Lexis (pas un rendu, donc pas de bug de conversion figé, et le cache survit aux changements du parsing). Les caches existants restent en place : HTML en mémoire de `legis` (13 documents ; une copie périmée n’y est pas gardée, pour que la note « version en cache » accompagne chaque lecture) et arbres de codes sur disque (7 jours, 20 fichiers `tree_*.json` au plus ; ni lus ni écrits avec `LEX360_NO_CACHE` ; effacés par `vider_cache`).
 
 **Clé.** SHA-256 de (compte, méthode, chemin, paramètres triés, corps JSON trié). Le *compte* est un condensat de `sub` + `accountUniqueId` du JWT, **jamais le jeton** : un jeton renouvelé retrouve le cache ; deux comptes (abonnements différents, donc contenus accessibles différents, cf. 403 « votre abonnement ne donne pas accès ») ne le partagent pas. Jeton illisible : compte « anon ». Les corps de recherche portent `to` = l’instant présent en millisecondes : une valeur à moins de 2 jours de maintenant est remplacée par `"now"` dans la clé, sinon aucune recherche ne serait jamais retrouvée. Clés et corps sont opaques : ni chemin ni identifiant de document en clair dans les clés.
 
@@ -386,7 +385,7 @@ Un agent relit souvent les mêmes documents, dans une session comme d’une sess
 
 Les recherches ne sont pas servies périmées : une liste de résultats est censée refléter l’état courant de la base (dernières décisions, tri par date), et une liste ancienne sans avertissement visible pour chaque résultat induirait en erreur ; la clé exacte (requête, filtres, page) n’est d’ailleurs retrouvée que si l’agent répète la même recherche. Les recherches internes de `legis` (trouver l’identifiant d’un article ou d’un texte) et les listes citantes, en revanche, relèvent des types « codes et textes » et « liens » (`disk_cache.kind_override`).
 
-**Jamais stocké** : erreurs et statuts ≥ 400 (dont 401/403 dépendant du jeton), réponses non JSON sur un endpoint JSON, contenu de document sans `<body` (la réponse incomplète qui donne `IncompleteResponseError`), exports.
+**Jamais stocké** : erreurs et statuts ≥ 400 (dont 401/403 dépendant du jeton), réponses non JSON sur un endpoint JSON, contenu de document sans `<body` (la réponse incomplète qui donne `IncompleteResponseError`).
 
 **Copie périmée (repli).** Quand Lexis échoue avec une des pannes qui valent l’indice OpenLégi (`LexisHangError` et autres `NetworkError` dont `CertificateError`, `ServerError` 5xx dont `GraphTimeoutError`, contenu sans `<body`) et qu’une copie expirée mais conservée existe, elle est renvoyée à la place de l’erreur. Le décorateur `_tool` collecte ces événements dans une `ContextVar` (`disk_cache.track_stale`, dans le thread de l’outil) et place **en tête** de la réponse :
 

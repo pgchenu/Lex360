@@ -122,8 +122,6 @@ GRAPH_RETRY_WAIT = (3.0, 3.5)  # secondes (avant LEX360_TIMEOUT_SCALE) entre les
 # Pas d'allongement du plafond quand des octets sont arrivés : le blocage réel livre
 # justement ~3 Ko avant de se figer. Pour une liaison très lente : LEX360_TIMEOUT_SCALE.
 POLICY_DOCUMENT = Policy("document", 6.0, 25.0, max_attempts=4)
-# Export PDF/DOCX : 0,1-0,6 s mesurés, même blocage observé ; marge plus large (fichiers).
-POLICY_EXPORT = Policy("export", 8.0, 25.0)
 
 
 def policy_for(method: str, path: str) -> Policy:
@@ -135,7 +133,7 @@ def policy_for(method: str, path: str) -> Policy:
     if p.startswith(("/api/navigation/generate-toc", "/api/navigation/encyclos")):
         return POLICY_TOC
     if p.startswith("/api/document/records/"):
-        return POLICY_EXPORT if method == "POST" else POLICY_DOCUMENT
+        return POLICY_DOCUMENT
     return POLICY_LIGHT
 
 
@@ -642,20 +640,6 @@ class CurlCffiTransport:
             check_status(result, url)
             return result["body"], result["body"]
         return self._cached("GET", path, None, None, fetch, as_json=False)
-
-    def post_binary(self, path: str, body: dict[str, Any] | None = None) -> bytes:
-        """Requête POST retournant du binaire (pour PDF/DOCX)."""
-        url = build_url(path)
-        logger.debug("POST (binary) %s", url)
-        result = self._call(
-            "post", url, path, headers=self._headers(),
-            data=json.dumps(body) if body is not None else None)
-        check_status(result, url)
-        return result["content"]
-
-    def _build_url(self, path: str, params: dict[str, str] | None = None) -> str:
-        """Alias pour compatibilité avec les tests."""
-        return build_url(path, params)
 
     def __enter__(self):
         return self

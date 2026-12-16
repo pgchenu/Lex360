@@ -381,9 +381,6 @@ class Resolution:
     code: dict | None = None
 
 
-RE_REF_CODE_ART = re.compile(
-    r"(?:art(?:icles?|\.)?\s*)?((?:[LRDA]\.?\s*)?\d+(?:-\d+)*(?:\s+(?:bis|ter|quater|quinquies|sexies|septies))?)", re.I)
-RE_NUM = re.compile(r"(\d{2,4}-\d{1,5})")
 RE_DATE_FR = re.compile(
     r"(\d{1,2}|1er)\s+(janvier|f[ée]vrier|mars|avril|mai|juin|juillet|ao[uû]t|septembre|octobre|novembre|d[ée]cembre)\s+(\d{4})", re.I)
 _NAT_RX = [
@@ -943,13 +940,13 @@ def _contiguous(vs: dict[str, LegisVersion]) -> bool:
                for a, b in zip(ordered, ordered[1:], strict=False))
 
 
-def collect_versions(client, head: LegisTarget, branch_id: str | None, date_ms: int | None = None) -> VersionLookup:
+def collect_versions(client, head: LegisTarget, branch_id: str | None) -> VersionLookup:
     """Versions connues d'un article : tête + anciennes, sans dépendre de /links.
 
     1. Sondage des ids LEGIARTI consécutifs depuis la 1re version (`lnf-branchversion`) :
        robuste, 1 requête `metadata` par version.
-    2. Si l'historique n'est pas complet (trou) ou la date demandée non couverte,
-       dernier recours : /links (COMBINING). Il échoue de façon déterministe sur les
+    2. Si l'historique n'est pas complet (trou ; complet, il couvre toute date depuis la
+       1re version), dernier recours : /links (COMBINING). Il échoue de façon déterministe sur les
        articles très cités (plafond de 10 000 décisions) ; l'échec est mémorisé et ne coûte
        qu'une fois. Compte des décisions citantes (1 `search` légère) pour qualifier l'article.
     """
@@ -1136,7 +1133,7 @@ def _read_code_article(client, t: LegisTarget, date, annotations, historique, ma
     need_versions = bool(historique or (date and t.debut_ms and iso_to_ms(date) < t.debut_ms))
     if need_versions:
         branch = (parsed["meta"].get("lnf-branchversion") or parsed["meta"].get("id-groupe"))
-        vl = collect_versions(client, t, branch, iso_to_ms(date) if date else None)
+        vl = collect_versions(client, t, branch)
     if date and t.debut_ms and iso_to_ms(date) < t.debut_ms:
         assert vl is not None
         v, why = version_at(vl, date)

@@ -371,14 +371,6 @@ class TestDocumentDeadlines:
         assert t.get_text(RECORDS) == "data: x"
         assert len(t.calls) == 2
 
-    def test_binary_returns_bytes_and_three_attempts(self, make):
-        t = make(Resp(200, "", content=b"%PDF-1.7 bytes"))
-        assert t.post_binary("/api/document/records/DOC_1/pdf", {"filename": "a.pdf"}) == b"%PDF-1.7 bytes"
-        t = make(HANG)
-        with pytest.raises(LexisHangError, match="3 tentatives"):
-            t.post_binary("/api/document/records/DOC_1/pdf", {})
-        assert total(t.calls[0][2]) == pytest.approx(0.8)  # 8 s x 0,1
-
 
 class TestPolicies:
     @pytest.mark.parametrize("method,path,name", [
@@ -387,7 +379,6 @@ class TestPolicies:
         ("GET", "/api/navigation/generate-toc/X", "toc"),
         ("GET", LINKS + "?jp=true", "links"),
         ("GET", "/api/document/records/X", "document"),
-        ("POST", "/api/document/records/X/pdf", "export"),
     ])
     def test_classes(self, method, path, name):
         assert transport_curl.policy_for(method, path).name == name

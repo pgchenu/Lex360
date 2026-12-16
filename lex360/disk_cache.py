@@ -15,7 +15,7 @@ proche de l'heure courante, sinon aucune recherche ne serait jamais retrouvée.
 Durées (fraîcheur, puis conservation pour le repli « copie périmée ») : voir `KINDS`.
 
 Ne sont JAMAIS stockés : erreurs, statuts ≥ 400, réponses non JSON, contenu de document
-sans `<body` (réponse incomplète), exports PDF/DOCX. Aucune trace (journal, log) ne
+sans `<body` (réponse incomplète), sous-ressources d'un document. Aucune trace (journal, log) ne
 contient de clé, de chemin ni d'identifiant de document.
 
 Stockage : un fichier SQLite (`~/.lex360/cache.sqlite3`, mode WAL, droits 0600, répertoire
@@ -149,7 +149,7 @@ def kind_for(method: str, path: str) -> str | None:
             if p.startswith(prefix):
                 rest = p[len(prefix):]
                 if "/" in rest or not rest:
-                    return None  # sous-ressource (export…) : pas de cache
+                    return None  # sous-ressource (export PDF/DOCX…) : pas de cache
                 return doc_kind(rest)
     return None
 

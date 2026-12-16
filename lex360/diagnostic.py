@@ -44,7 +44,7 @@ PROXY_VARS = ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PRO
               "all_proxy", "NO_PROXY", "no_proxy")
 
 POLICY_LABELS = {"document": "contenu", "search": "recherche", "light": "métadonnées",
-                 "toc": "sommaires", "links": "liens", "export": "export"}
+                 "toc": "sommaires", "links": "liens"}
 
 OUTCOME_LABELS = {
     "no_byte": "aucun octet reçu (requête ignorée par Lexis)",

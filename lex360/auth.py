@@ -110,7 +110,6 @@ class TokenManager:
     def __init__(self, token_path: Path | str = DEFAULT_TOKEN_PATH):
         self._token_path = Path(token_path)
         self._access_token: str | None = None
-        self._refresh_token: str | None = None
         self.source: str | None = None  # "LEX_TOKEN", chemin du fichier, ou "manuel"
         self._announced: str | None = None
         self._env_state = "absente"  # absente | vide | non remplie | utilisée
@@ -204,13 +203,6 @@ class TokenManager:
             self.load()
             return self._access_token != old
 
-    @property
-    def is_expired(self) -> bool:
-        """Vérifie si le token courant est expiré."""
-        if self._access_token is None:
-            return True
-        return is_token_expired(self._access_token)
-
     def load(self) -> str | None:
         """Charge le token depuis l'environnement ou le fichier."""
         # 1. Variable d'environnement
@@ -237,9 +229,7 @@ class TokenManager:
             try:
                 data = json.loads(self._token_path.read_text(encoding="utf-8"))
                 at = data.get("access_token")
-                rt = data.get("refresh_token")
                 self._access_token = _strip_token(at) if at else None
-                self._refresh_token = _strip_token(rt) if rt else None
                 if self._access_token:
                     self._file_state = "utilisé"
                     self.source = str(self._token_path)
@@ -256,16 +246,13 @@ class TokenManager:
 
         return None
 
-    def save(self, access_token: str, refresh_token: str | None = None) -> None:
-        """Sauvegarde les tokens dans le fichier."""
+    def save(self, access_token: str) -> None:
+        """Sauvegarde le jeton dans le fichier (Lexis ne fournit pas de jeton de
+        rafraîchissement : un jeton expiré se remplace par un nouveau, copié du navigateur)."""
         access_token = _strip_token(access_token)
         self._access_token = access_token
-        if refresh_token:
-            self._refresh_token = _strip_token(refresh_token)
 
-        data = {"access_token": access_token}
-        if self._refresh_token:
-            data["refresh_token"] = self._refresh_token
+        data: dict[str, str | float] = {"access_token": access_token}
 
         # Ajouter expires_at si décodable
         exp = get_token_expiry(access_token)
@@ -281,7 +268,3 @@ class TokenManager:
         """Définit le token manuellement (sans sauvegarder)."""
         self._access_token = _strip_token(token)
         self.source = "manuel"
-
-    def get_token_info(self) -> dict:
-        """Retourne les informations du token courant (payload JWT décodé)."""
-        return decode_jwt_payload(self.access_token)

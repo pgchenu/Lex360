@@ -18,13 +18,6 @@ def ms_to_datetime(ms: int | None) -> datetime | None:
     return datetime.fromtimestamp(ms / 1000)
 
 
-# --- Utilisateur ---
-
-class UserProfile(BaseModel):
-    """Profil utilisateur retourné par /api/user/whoami."""
-    model_config = ConfigDict(extra="allow")
-
-
 # --- Documents : métadonnées ---
 
 class DocumentInfo(BaseModel):
@@ -73,10 +66,6 @@ class JurisprudenceInfo(BaseModel):
     themes: list[str] = Field(default_factory=list)
     crit_selection: list[str] = Field(default_factory=list, alias="critSelection")
     legi_ref: dict[str, Any] | None = Field(default=None, alias="legiRef")
-
-    @property
-    def date_decision_dt(self) -> datetime | None:
-        return ms_to_datetime(self.date_de_decision)
 
 
 class EncycloInfo(BaseModel):
@@ -177,16 +166,6 @@ class CombiningInfo(BaseModel):
     nb_hits_collected: int = Field(default=0, alias="nbHitsCollected")
     combining_http_status: str = Field(default="", alias="combiningHttpStatus")
     has_combined: bool = Field(default=False, alias="hasCombined")
-
-
-class NerNgram(BaseModel):
-    """N-gram détecté par le service NER."""
-    model_config = ConfigDict(extra="allow")
-
-    score: float = 0
-    start: int = 0
-    end: int = 0
-    text: str = ""
 
 
 class SearchData(BaseModel):

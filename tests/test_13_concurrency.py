@@ -291,7 +291,7 @@ def test_token_refresh_never_seen_missing(monkeypatch, tmp_path):
 def test_html_cache_concurrent_fill_and_eviction(monkeypatch):
     html = "<html><body><p>x</p></body></html>"
     c = stub_client(get_text=sse_stream(html))
-    monkeypatch.setattr(legis, "_html_cache", {})
+    monkeypatch.setattr(legis, "_html_cache", type(legis._html_cache)())
     errors = []
 
     def worker(k):

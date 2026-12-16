@@ -29,8 +29,8 @@ from lex360.legis import format_codes
 from lex360.client import Lex360Client
 from lex360.text import parse_paragraph_spec
 from lex360.exceptions import (
-    APIError, AuthError, CertificateError, FingerprintBlockedError, GraphTimeoutError,
-    IncompleteResponseError, Lex360Error, NetworkError, NotFoundError, ServerError,
+    APIError, CertificateError, FingerprintBlockedError, GraphTimeoutError,
+    IncompleteResponseError, Lex360Error, NetworkError, ServerError,
     debug_enabled, full_traceback, redact, technical_details,
 )
 
@@ -583,6 +583,20 @@ def _format_search_results(response, header: str | None = None) -> str:
     return "\n".join(parts)
 
 
+def _fascicule_date_label(doc) -> str:
+    """Libellé de `document.date` d'un fascicule : publication ou dernière mise à jour.
+
+    `document.date` est la date affichée en tête du fascicule : la dernière mise à jour s'il y
+    en a eu une, sinon la première publication. Observé (2026-12, 6 fascicules) : en première
+    publication, `document.creationDate` (intégration chez Lexis) suit la date de quelques
+    jours ou semaines ; après une mise à jour, la date est postérieure à `creationDate`.
+    Sans `creationDate`, libellé neutre.
+    """
+    if not doc.date or not doc.creation_date:
+        return "Date (publication ou dernière mise à jour)"
+    return "Date de publication" if doc.date <= doc.creation_date else "Dernière mise à jour"
+
+
 def _format_metadata(meta) -> str:
     """Formate les métadonnées en Markdown."""
     doc = meta.document
@@ -592,9 +606,9 @@ def _format_metadata(meta) -> str:
     pairs = [
         ("Type", doc.type),
         ("ID", doc.doc_id_stable or meta.id),
-        # Fascicule : `document.date` est la date de dernière mise à jour affichée par Lexis.
-        ("Dernière mise à jour" if meta.encyclo else "Date", date),
-        ("Thématique", doc.thematique),
+        (_fascicule_date_label(doc) if meta.encyclo else "Date", date),
+        # `doctrine.thematique` porte le libellé (« Social ») ; `document.thematique` un code (CT_CTFR).
+        ("Thématique", (meta.doctrine.thematique if meta.doctrine else "") or doc.thematique),
     ]
 
     if meta.jurisprudence:
@@ -660,7 +674,7 @@ def _format_timeline(timeline: dict) -> str:
         return "Aucune frise chronologique disponible."
 
     parts = ["# Frise chronologique procédurale\n"]
-    for doc_id, entries in timeline.items():
+    for entries in timeline.values():
         if not entries:
             continue
         for entry in entries:
@@ -820,7 +834,7 @@ def _lire_doctrine_impl(
         result = client.get_doctrine(doc_id, sections=sections)
     if isinstance(result, dict):
         return json.dumps(result, ensure_ascii=False, indent=2)
-    return legis.paginate(result, max_car, page, hint=f"(même appel avec `page={page + 1}`)")
+    return legis.paginate(result, max_car, page)
 
 
 def _lire_decision_impl(client: Lex360Client, doc_id: str) -> str:

@@ -12,6 +12,7 @@ from click.testing import CliRunner
 
 from lex360 import __version__, request_log as rl
 from lex360.cli import main as cli_main
+from lex360.exceptions import Lex360Error
 from lex360.transport_curl import CurlCffiTransport
 
 SECRET_DOC = "DOC_SECRET_123ABC"
@@ -142,7 +143,7 @@ def test_failure_outcome_is_the_last_attempt(log_path, monkeypatch, errors, outc
     t._session_factory = lambda: _Failing()
     t.start(SECRET_TOKEN)
     monkeypatch.setattr(transport_curl, "max_attempts", lambda: len(errors))
-    with pytest.raises(Exception):
+    with pytest.raises(Lex360Error):
         t.get("/api/document/metadata/X")
     (entry,) = rl.read_entries(log_path)
     assert entry["attempts"] == len(errors)

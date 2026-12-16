@@ -412,13 +412,13 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "anyio", specifier = ">=4.1" },
+    { name = "anyio", specifier = ">=4.5" },
     { name = "beautifulsoup4", specifier = ">=4.12" },
     { name = "certifi" },
     { name = "click", specifier = ">=8.0" },
-    { name = "curl-cffi", specifier = ">=0.7" },
-    { name = "mcp", specifier = ">=1.0,<2" },
-    { name = "pydantic", specifier = ">=2.0" },
+    { name = "curl-cffi", specifier = ">=0.17,<0.18" },
+    { name = "mcp", specifier = ">=1.17,<2" },
+    { name = "pydantic", specifier = ">=2.11" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },
 ]
 provides-extras = ["dev"]

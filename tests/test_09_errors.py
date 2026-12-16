@@ -1,6 +1,5 @@
 """Tests de classification des erreurs (sans réseau, sans vrai jeton)."""
 
-import json
 import time
 
 import pytest

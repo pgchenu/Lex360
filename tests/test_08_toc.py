@@ -7,7 +7,6 @@ import json
 import pytest
 
 from lex360.text import (
-    HeadingNode,
     build_toc,
     extract_sections,
     html_to_markdown,
@@ -316,8 +315,112 @@ class TestFascicule:
         from lex360.mcp_server import _lire_doctrine_impl
         c = _fascicule_client()
         p1 = _lire_doctrine_impl(c, "EN_TEST", sections=["*"], max_car=1000)
-        assert "_[page 1/" in p1 and "`page=2` pour la suite" in p1
+        assert "_[page 1/" in p1 and p1.endswith("— suite : même appel avec `page=2`]_")
+        assert p1.count("page=2") == 1  # une seule indication de suite
         p2 = _lire_doctrine_impl(c, "EN_TEST", sections=["*"], max_car=1000, page=2)
         assert "_[page 2/" in p2 and p2 != p1
         # défaut 8000 : sections courtes non paginées
         assert "_[page" not in _lire_doctrine_impl(c, "EN_TEST", sections=["s1"])
+
+    def test_toc_title_is_the_fascicle_title(self):
+        """Méta `hierlev` (collection soudée au n° de fascicule) plutôt que « Points-clés »."""
+        from lex360.mcp_server import _lire_doctrine_impl
+        from tests.conftest import sse_stream, stub_client
+        html = FASCICULE_HTML.replace(
+            "<body>", '<body><div id="Fascicule"><meta name="hierlev" content="JurisClasseur '
+            'ExempleFasc. 18-40 : Droit d&#x2019;exemple&#xA;   "/><h2>Points-clés</h2>', 1)
+        data = json.loads(_lire_doctrine_impl(stub_client(get_text=sse_stream(html)), "EN_TEST"))
+        assert data["title"] == "Fasc. 18-40 : Droit d’exemple"
+        assert data["sections"][0]["title"] == "Points-clés"
+        # sans méta (article de revue) : premier titre, comme avant
+        data = json.loads(_lire_doctrine_impl(_fascicule_client(), "EN_TEST"))
+        assert data["title"] == "Introduction"
+
+    def test_page_beyond_last_is_explicit(self):
+        from lex360.mcp_server import _lire_doctrine_impl
+        c = _fascicule_client()
+        p1 = _lire_doctrine_impl(c, "EN_TEST", sections=["*"], max_car=1000)
+        total = int(p1.rsplit("_[page 1/", 1)[1].split(" ")[0])
+        out = _lire_doctrine_impl(c, "EN_TEST", sections=["*"], max_car=1000, page=total + 5)
+        assert out == f"_Page {total + 5} inexistante : {total} pages au total (`page=1` à `page={total}`)._"
+        short = _lire_doctrine_impl(c, "EN_TEST", sections=["s1"], page=3)
+        assert short == "_Page 3 inexistante : 1 page au total (`page=1`)._"
+
+    def test_paragraph_header_never_ends_a_page(self):
+        """`<!-- § n — … -->` reporté avec son texte sur la page suivante."""
+        from lex360.legis import paginate
+        blocks = [f"<!-- § {n} — Section -->\n§ {n} " + "Texte. " * 60 for n in range(1, 8)]
+        text = "\n\n---\n\n".join(blocks)
+        page, pages = 1, []
+        while True:
+            out = paginate(text, 1000, page)
+            body = out.rsplit("\n\n_[page", 1)[0]
+            pages.append(body)
+            last = [x for x in body.split("\n") if x.strip()][-1]
+            assert not last.startswith(("<!--", "---", "#")), (page, last)
+            if "suite : même appel" not in out:
+                break
+            page += 1
+        for n in range(1, 8):  # rien de perdu
+            assert sum(p.count(f"<!-- § {n} — Section -->") for p in pages) == 1
+
+
+# ──────────────────────────────────────────────
+# Espaces entre éléments : jamais de mots soudés (formes réelles du HTML Lexis, contenu fictif)
+# ──────────────────────────────────────────────
+
+_WELDED_HTML = (
+    '<html><body>'
+    '<div class="contributeurs"><div class="contributeur">'
+    '<span class="bold fontSize16">Jeanne  Exemple</span>'
+    '<span class="bio"><br/>Professeure à l\'université</span></div></div>'
+    '<h2 class="titleLvl1">I. <a class="noColor paraNum"> </a><span class="editable">'
+    '<a class="noColor paraNum"> </a>Introduction</span><br/><a class="paraNum"> </a></h2>'
+    '<h2 class="titleLvl3">1° <a class="paraNum"> </a><span><a class="paraNum"> </a>'
+    'Obligation de loyauté</span></h2>'
+    '<h2 class="titleLvl4"><a class="noColor paraNum"><span class="pnum">§ 2 </span> </a>'
+    '<span class="editable"> Enjeu. Mise à jour</span><br/></h2>'
+    '<div><a class="noColor paraNum"><span class="pnum">§ 3 </span></a>'
+    '<span>Texte <b>gras</b> et <i> italique </i>suivi.</span></div>'
+    '<!--line-->'
+    '<table><tr><td><span>Cour</span> <span>d\'appel</span></td></tr></table>'
+    '</body></html>'
+)
+
+_DECISION_HTML = (
+    '<html><body><div id="jurisprudence">'
+    '<div class="marginTop14"><h2><div>Cour de cassation</div><h2>Assemblée plénière</h2></h2>'
+    '<h2>28 Juin 2024</h2><div class="headLine"><!--line--></div>'
+    '<p>Attendu <span>que</span><span> le</span> moyen.</p></div></body></html>'
+)
+
+
+class TestNoWeldedWords:
+
+    def test_markdown_headings_and_inline(self):
+        md = html_to_markdown(_WELDED_HTML)
+        assert "Jeanne Exemple Professeure à l'université" in md
+        assert "## I. Introduction" in md
+        assert "## 1° Obligation de loyauté" in md
+        assert "## § 2 Enjeu. Mise à jour" in md
+        assert "§ 3 Texte **gras** et *italique* suivi." in md
+        assert "Cour d'appel" in md
+        assert "line" not in md  # commentaire HTML
+
+    def test_toc_titles(self):
+        roots, _ = build_toc(_WELDED_HTML)
+        assert [r.title for r in roots] == ["I. Introduction", "1° Obligation de loyauté",
+                                            "§ 2 Enjeu. Mise à jour"]
+
+    def test_paragraph_regex_still_matches(self):
+        from lex360.text import extract_paragraphs
+        md = html_to_markdown(_WELDED_HTML)
+        out = extract_paragraphs(md, [2, 3])
+        assert "## § 2 Enjeu" in out and "§ 3 Texte" in out
+
+    def test_decision_text(self):
+        from lex360.text import html_to_text
+        txt = html_to_text(_DECISION_HTML)
+        assert "Cour de cassation Assemblée plénière" in txt
+        assert "Attendu que le moyen." in txt
+        assert "line" not in txt

@@ -1,5 +1,8 @@
 [build-system]
-requires = ["hatchling"]
+# Construit à chaque installation par Claude Desktop (server.type « uv ») : version bornée
+# pour qu'une future hatchling 2 ne casse pas les installations ; >= 1.27 pour
+# `license` SPDX et `license-files`.
+requires = ["hatchling>=1.27,<2"]
 build-backend = "hatchling.build"
 
 [project]
@@ -9,14 +12,19 @@ license = "MIT"
 license-files = ["LICENSE"]
 description = "Client Python pour l'API privée de Lexis 360 Intelligence"
 requires-python = ">=3.11"
+# Minimums vérifiés (suite hors réseau) : curl_cffi 0.17 est la première à fournir
+# l'empreinte « chrome152 » (transport_curl.IMPERSONATE), bornée < 0.18 car l'empreinte
+# est à revalider avec un jeton à chaque version ; mcp 1.17 est la première où l'annulation
+# et le ping pendant un appel lent passent (test_13) ; anyio 4.5 et pydantic 2.11 sont
+# exigés par mcp.
 dependencies = [
-    "curl_cffi>=0.7",
+    "curl_cffi>=0.17,<0.18",
     "certifi",
-    "pydantic>=2.0",
+    "pydantic>=2.11",
     "click>=8.0",
     "beautifulsoup4>=4.12",
-    "mcp>=1.0,<2",
-    "anyio>=4.1",
+    "mcp>=1.17,<2",
+    "anyio>=4.5",
 ]
 
 [project.optional-dependencies]
@@ -32,6 +40,13 @@ dev = [
 [project.scripts]
 lex360 = "lex360.cli:main"
 lex360-mcp = "lex360.mcp_server:main"
+
+[tool.ruff]
+target-version = "py311"
+
+[tool.ruff.lint]
+# Erreurs réelles seulement (Pyflakes, bugbear) ; vérifié en CI (tests.yml).
+select = ["F", "B"]
 
 [tool.pytest.ini_options]
 addopts = "-p no:asyncio -p no:anyio"

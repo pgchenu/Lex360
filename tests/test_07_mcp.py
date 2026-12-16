@@ -27,7 +27,8 @@ FASCICULE_META = {
     "_id": "EN_KEJC-238100_0KR8",
     "doctrine": {"thematique": "Public"},
     "document": {
-        "date": 1719792000000, "docIdStable": "EN_KEJC-238100_0KR8", "id": "EN_KEJC-238100_0KR8",
+        "date": 1719792000000, "creationDate": 1725494400000, "thematique": "CT_CTFR",
+        "docIdStable": "EN_KEJC-238100_0KR8", "id": "EN_KEJC-238100_0KR8",
         "title": "Fasc. 212 : Droit de l'eau en Alsace-Moselle", "type": "DOCTRINE_FASCICULE",
         "signatures": ["ENOI_ELNFAL0|212"],
     },
@@ -202,8 +203,18 @@ class TestToolsOffline:
         assert "- **Collection** : JurisClasseur Alsace-Moselle (ENOI_ELNFAL0)" in out
         assert "- **Fascicule n°** : 212" in out
         assert "- **Auteur(s)** : Elsa WOELFLI, Jean-Materne STAUB" in out
-        assert "- **Dernière mise à jour** : 01/07/2024" in out or "- **Dernière mise à jour** : 30/06/2024" in out
+        # première publication (1er juillet 2024, intégrée chez Lexis le 5 septembre)
+        assert "- **Date de publication** : 01/07/2024" in out or "- **Date de publication** : 30/06/2024" in out
+        assert "- **Thématique** : Public" in out and "CT_CTFR" not in out
         assert "lire_texte_legal" in out  # rappel : vérifier le droit positif postérieur
+        # mis à jour après son intégration : dernière mise à jour ; sans creationDate : neutre
+        upd = json.loads(json.dumps(FASCICULE_META))
+        upd["document"]["creationDate"] = 1587859200000  # 2020
+        assert "- **Dernière mise à jour** : " in mcp_server._metadata_document_impl(stub_client(get=upd), "X")
+        del upd["document"]["creationDate"], upd["doctrine"]
+        out2 = mcp_server._metadata_document_impl(stub_client(get=upd), "X")
+        assert "- **Date (publication ou dernière mise à jour)** : " in out2
+        assert "- **Thématique** : CT_CTFR" in out2  # pas de libellé : code brut
         # matricule absent : repris de document.signatures
         meta = json.loads(json.dumps(FASCICULE_META))
         meta["encyclo"]["matricule"] = ""

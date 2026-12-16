@@ -16,7 +16,7 @@ import pytest
 from click.testing import CliRunner
 from curl_cffi import CurlError, CurlInfo, CurlOpt
 
-from lex360 import __version__, auth, diagnostic, disk_cache, issue_report, mcp_server
+from lex360 import __version__, diagnostic, disk_cache, issue_report, mcp_server
 from lex360 import request_log as rl
 from lex360 import update_check as uc
 from lex360.auth import TokenManager
@@ -360,12 +360,20 @@ class TestReport:
         tok = jwt(exp=time.time() + 3600 * 3)
         monkeypatch.setenv("LEX_TOKEN", tok)
         monkeypatch.setattr(diagnostic, "_curl_factory", fake_curl())
+        # Bundle de certificats sous un faux dossier personnel : le test ne dépend pas de
+        # l'emplacement du venv (certifi hors de $HOME en CI ou avec UV_PROJECT_ENVIRONMENT).
+        fake_home = iso / "home"
+        bundle = fake_home / "certs" / "ca.pem"
+        bundle.parent.mkdir(parents=True)
+        bundle.write_text("")
+        monkeypatch.setattr(Path, "home", classmethod(lambda cls: fake_home))
+        monkeypatch.setenv("SSL_CERT_FILE", str(bundle))
         _log()
         disk_cache.store(disk_cache.make_key("a", "GET", f"/api/document/records/{DOC_ID}"),
                          "decision", "<body>contenu</body>")
         out = diagnostic.run(network=True)
         assert_safe(out, tok)
-        assert "~" in out  # chemin du bundle de certificats abrégé
+        assert "~/certs/ca.pem" in out and str(fake_home) not in out  # chemin abrégé
 
     def test_never_writes_real_home(self, iso):
         before = sorted(p.name for p in (Path.home() / ".lex360").glob("*")) \
@@ -396,12 +404,18 @@ class TestToolAndCli:
         assert "# Diagnostic Lex360" in out
         assert rl.LOG_PATH.exists() and disk_cache.stats()["entries"] == 1
 
-    def test_maintenance_when_asked(self, iso):
+    def test_maintenance_when_asked(self, iso, monkeypatch):
         _log()
         _log()
         disk_cache.store("k", "decision", "<body>x</body>")
+        from lex360 import legis
+        tree = iso / "lex360" / "cache" / "tree_X.json"
+        tree.parent.mkdir(parents=True)
+        tree.write_text("{}")
+        monkeypatch.setattr(legis, "USER_DIR", iso / "lex360")
         out = asyncio.run(_call("diagnostic", {"vider_cache": True, "effacer_journal": True}))
         assert "Journal effacé : 2 entrée(s)" in out and "Cache vidé : 1 entrée(s)" in out
+        assert "Arbres de codes supprimés : 1 fichier(s)" in out and not tree.exists()
         assert not rl.LOG_PATH.exists() and disk_cache.stats()["entries"] == 0
         assert_safe(out)
 

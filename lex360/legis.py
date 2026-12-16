@@ -14,20 +14,21 @@ from __future__ import annotations
 import datetime as dt
 import difflib
 import json
-import os
 import re
 import threading
 import time
 import unicodedata
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
 from bs4 import BeautifulSoup
 
 from lex360 import disk_cache
-from lex360.exceptions import GRAPH_UNCOMPUTABLE_THRESHOLD, APIError, IncompleteResponseError, Lex360Error, NotFoundError
+from lex360.exceptions import GRAPH_UNCOMPUTABLE_THRESHOLD, Lex360Error, NotFoundError
 from lex360.models import LegisTarget, LegisVersion
+from lex360.private_files import write_private
+from lex360.text import document_html, flat_text
 
 try:  # nouvelles classes du transport (peuvent arriver après ce module)
     from lex360.exceptions import GraphTimeoutError
@@ -632,7 +633,7 @@ def format_candidates(res: Resolution) -> str:
 # Contenu : récupération et nettoyage
 # ──────────────────────────────────────────────
 
-_html_cache: dict[str, str] = {}
+_html_cache: OrderedDict[str, str] = OrderedDict()  # LRU : une lecture remet en tête
 _HTML_CACHE_MAX = 13
 # Outils exécutés en parallèle (threads) : lecture, insertion et éviction sous verrou (sinon
 # KeyError ou « dictionary changed size during iteration »). La requête reste hors verrou.
@@ -640,28 +641,26 @@ _html_lock = threading.Lock()
 
 
 def fetch_html(client, docid: str) -> str:
-    """HTML d'un document (SSE `records`), sans l'énorme JSON de liens en queue (~90 % du poids)."""
+    """HTML d'un document (SSE `records`), sans le JSON de liens qui suit (événements suivants)."""
     with _html_lock:
         cached = _html_cache.get(docid)
-    if cached is not None:
-        return cached
+        if cached is not None:
+            _html_cache.move_to_end(docid)
+            return cached
+    # Copie périmée servie par le cache disque (Lexis indisponible) : pas gardée en mémoire,
+    # sinon elle serait resservie ensuite sans la note « version en cache ».
+    stale_before = disk_cache.stale_count()
     # Pas de boucle ici : le transport rejoue déjà les requêtes ignorées par Lexis
     # (4 tentatives sous un budget de 25 s) ; rejouer encore doublait l'attente.
     raw = client.transport.get_text(f"/api/document/records/{docid}")
-    data = "".join(l[6:] for l in raw.split("\n") if l.startswith("data: "))
-    end = data.find("</html>")
-    html = data[: end + 7] if end >= 0 else data
-    if "<body" not in html:
-        raise IncompleteResponseError(
-            f"Lexis 360 a renvoyé le document « {docid} » sans son contenu (réponse "
-            "incomplète). Réessayez dans quelques secondes.",
-            status_code=200, body=raw[:300],
-        ).with_context(method="GET", path=f"/api/document/records/{docid}")
+    html = document_html(raw, docid)  # IncompleteResponseError sans contenu
+    if disk_cache.stale_count() > stale_before:
+        return html
     with _html_lock:
-        _html_cache.pop(docid, None)  # deux threads ont pu charger le même document
-        while len(_html_cache) >= _HTML_CACHE_MAX:
-            _html_cache.pop(next(iter(_html_cache)))
-        _html_cache[docid] = html
+        _html_cache[docid] = html  # deux threads ont pu charger le même document
+        _html_cache.move_to_end(docid)
+        while len(_html_cache) > _HTML_CACHE_MAX:
+            _html_cache.popitem(last=False)
     return html
 
 
@@ -696,7 +695,7 @@ def parse_article_html(html: str) -> dict:
     auth = soup.select_one("div.codeAnnote")
     return {
         "meta": meta, "banner": banner_lines, "corps": corps, "related": liens,
-        "annotations": sections, "ann_updated": upd.get_text(strip=True) if upd else None,
+        "annotations": sections, "ann_updated": flat_text(upd) if upd else None,
         "ann_author": _para_text(auth) if auth else None,
     }
 
@@ -772,30 +771,69 @@ def format_annotations(sections: list[dict], mode: str, updated: str | None = No
     return "\n".join(out)
 
 
-def paginate(text: str, cap: int, page: int, hint: str = "") -> str:
-    """Découpe en pages de ~cap caractères (coupure sur saut de ligne) avec pied de page."""
-    cap = max(1000, min(int(cap), 60000))
-    if len(text) <= cap:
-        return text
+# Lignes qui annoncent la suite (titre, en-tête de § ou de section, séparateur, ligne vide) :
+# jamais en fin de page, reportées en tête de la page suivante avec ce qu'elles annoncent.
+_LEADING_LINE_RE = re.compile(r"^(?:#{1,6}\s|<!--.*-->\s*$|---\s*$|\s*$)")
+
+
+def _split_pages(text: str, cap: int) -> list[str]:
     pages: list[str] = []
-    cur = ""
+    cur: list[str] = []
+    size = 0
+
+    def flush() -> None:
+        nonlocal cur, size
+        carry: list[str] = []
+        while len(cur) > 1 and _LEADING_LINE_RE.match(cur[-1]):
+            carry.insert(0, cur.pop())
+        if any(not _LEADING_LINE_RE.match(x) for x in cur):
+            pages.append("\n".join(cur).rstrip("\n"))
+        else:  # page faite seulement d'en-têtes : gardée telle quelle
+            pages.append("\n".join(cur + carry).rstrip("\n"))
+            carry = []
+        while carry and not carry[0].strip():  # pas de ligne vide en tête de page
+            carry.pop(0)
+        cur, size = carry, sum(len(x) + 1 for x in carry)
+
     for line in text.split("\n"):
-        while len(line) > cap:
+        if len(line) > cap:  # ligne géante : coupée net, après les en-têtes reportés
             if cur:
-                pages.append(cur)
-                cur = ""
-            pages.append(line[:cap])
-            line = line[cap:]
-        if len(cur) + len(line) + 1 > cap and cur:
-            pages.append(cur)
-            cur = ""
-        cur += ("\n" if cur else "") + line
+                flush()
+            head = "\n".join(cur)
+            room = max(cap - len(head) - 1, cap // 2) if cur else cap
+            pages.append((head + "\n" if cur else "") + line[:room])
+            line, cur, size = line[room:], [], 0
+            while len(line) > cap:
+                pages.append(line[:cap])
+                line = line[cap:]
+        if size + len(line) + 1 > cap and cur:
+            flush()
+        cur.append(line)
+        size += len(line) + 1
     if cur:
-        pages.append(cur)
-    page = max(1, min(page, len(pages)))
-    out = pages[page - 1]
-    foot = f"\n\n_[page {page}/{len(pages)}" + (f" — `page={page + 1}` pour la suite" if page < len(pages) else "") + "]_"
-    return out + foot + (f" {hint}" if hint and page < len(pages) else "")
+        pages.append("\n".join(cur).rstrip("\n"))
+    return [p for p in pages if p.strip()] or [text[:cap]]
+
+
+def paginate(text: str, cap: int, page: int) -> str:
+    """Découpe en pages de ~cap caractères (coupure sur saut de ligne) avec pied de page.
+
+    Une page ne se termine jamais par un titre ou un en-tête (`<!-- § 6 — … -->`) dont le
+    texte serait sur la page suivante. Une page inexistante donne un message explicite.
+    """
+    cap = max(1000, min(int(cap), 60000))
+    page = max(1, int(page))
+    pages = [text] if len(text) <= cap else _split_pages(text, cap)
+    if page > len(pages):
+        total = "1 page" if len(pages) == 1 else f"{len(pages)} pages"
+        return (f"_Page {page} inexistante : {total} au total"
+                + (f" (`page=1` à `page={len(pages)}`)." if len(pages) > 1 else " (`page=1`).") + "_")
+    if len(pages) == 1:
+        return text
+    foot = f"\n\n_[page {page}/{len(pages)}"
+    if page < len(pages):
+        foot += f" — suite : même appel avec `page={page + 1}`"
+    return pages[page - 1] + foot + "]_"
 
 
 # ──────────────────────────────────────────────
@@ -902,7 +940,7 @@ def _contiguous(vs: dict[str, LegisVersion]) -> bool:
     """Vrai si les versions connues couvrent sans trou la période jusqu'à la version en vigueur."""
     ordered = sorted(vs.values(), key=lambda v: v.debut_ms or 0)
     return all(a.fin_ms is not None and b.debut_ms is not None and a.fin_ms == b.debut_ms
-               for a, b in zip(ordered, ordered[1:]))
+               for a, b in zip(ordered, ordered[1:], strict=False))
 
 
 def collect_versions(client, head: LegisTarget, branch_id: str | None, date_ms: int | None = None) -> VersionLookup:
@@ -1094,7 +1132,7 @@ def _read_code_article(client, t: LegisTarget, date, annotations, historique, ma
     parsed = parse_article_html(head_html)
     notes: list[str] = []
     vl: VersionLookup | None = None
-    use_id, use_parsed, use_label = t.id, parsed, t.label
+    use_id, use_parsed = t.id, parsed  # le libellé (t.label) est le même pour toutes les versions
     need_versions = bool(historique or (date and t.debut_ms and iso_to_ms(date) < t.debut_ms))
     if need_versions:
         branch = (parsed["meta"].get("lnf-branchversion") or parsed["meta"].get("id-groupe"))
@@ -1133,7 +1171,7 @@ def _read_code_article(client, t: LegisTarget, date, annotations, historique, ma
             extra = " _(historique partiel : versions retrouvées par ids consécutifs ; des versions intermédiaires peuvent manquer)_"
         out += ["", f"### Versions connues ({len(vl.versions)}){extra}", format_versions(vl, use_id)]
     out += ["", f"_Suite : `jurisprudence_citant(id=\"{t.id}\")`, `doctrine_liee(id=\"{t.id}\")`._"]
-    return paginate("\n".join(out), max_car, page, hint=f"(même appel avec `page={page + 1}`)")
+    return paginate("\n".join(out), max_car, page)
 
 
 def _read_text(client, t: LegisTarget, article: str, max_car: int, page: int, date: str) -> str:
@@ -1164,7 +1202,7 @@ def _read_text(client, t: LegisTarget, article: str, max_car: int, page: int, da
         out += ["", f"{len(arts)} article(s). Plan (précisez `article=\"…\"` pour lire un article) :", *outline[:80]]
         if not outline and arts:
             out.append("Articles : " + ", ".join(list(arts)[:60]))
-    return paginate("\n".join(x for x in out if x is not None), max_car, page, hint=f"(même appel avec `page={page + 1}`)")
+    return paginate("\n".join(x for x in out if x is not None), max_car, page)
 
 
 # ──────────────────────────────────────────────
@@ -1172,37 +1210,92 @@ def _read_text(client, t: LegisTarget, article: str, max_car: int, page: int, da
 # ──────────────────────────────────────────────
 
 _TREE_TTL = 7 * 86400
-_tree_mem: dict[str, dict] = {}
+_TREE_MEM_MAX = 8  # arbres gardés en mémoire (~2 à 4 Mo chacun une fois chargés)
+_TREE_FILES_MAX = 20  # fichiers tree_*.json gardés sur disque (~0,4 Mo chacun)
+_tree_mem: OrderedDict[str, dict] = OrderedDict()
+_tree_lock = threading.Lock()
+
+
+def _tree_dir() -> Path:
+    return USER_DIR / "cache"
+
+
+def _tree_remember(toc: str, tree: dict) -> None:
+    with _tree_lock:
+        _tree_mem[toc] = tree
+        _tree_mem.move_to_end(toc)
+        while len(_tree_mem) > _TREE_MEM_MAX:
+            _tree_mem.popitem(last=False)
+
+
+def _tree_files() -> list[Path]:
+    try:
+        return list(_tree_dir().glob("tree_*.json"))
+    except OSError:
+        return []
+
+
+def clear_tree_cache() -> int:
+    """Supprime les arbres de codes (mémoire et fichiers) ; nombre de fichiers supprimés."""
+    with _tree_lock:
+        _tree_mem.clear()
+    n = 0
+    for p in _tree_files():
+        try:
+            p.unlink()
+            n += 1
+        except OSError:
+            pass
+    return n
+
+
+def _tree_prune() -> None:
+    """Ne garde que les _TREE_FILES_MAX fichiers les plus récents."""
+    dated = []
+    for p in _tree_files():
+        try:
+            dated.append((p.stat().st_mtime, p))
+        except OSError:
+            pass
+    dated.sort(reverse=True)
+    for _, p in dated[_TREE_FILES_MAX:]:
+        try:
+            p.unlink()
+        except OSError:
+            pass
 
 
 def code_tree(client, toc: str) -> dict:
-    """Arbre complet d'un code (1 appel, ~0,4 Mo ; cache mémoire + disque 7 j). Jamais envoyé tel quel au LLM."""
-    cached = _tree_mem.get(toc)  # jamais vidé : lecture et affectation atomiques sous le GIL
-    if cached is not None:
-        return cached
-    f = USER_DIR / "cache" / f"tree_{toc}.json"
-    try:
-        if f.exists() and time.time() - f.stat().st_mtime < _TREE_TTL:
-            tree = json.loads(f.read_text(encoding="utf-8"))
-            _tree_mem[toc] = tree
-            return tree
-    except (OSError, ValueError):
-        pass
+    """Arbre complet d'un code (1 appel, ~0,4 Mo ; cache mémoire LRU + disque 7 j). Jamais envoyé tel quel au LLM.
+
+    Avec LEX360_NO_CACHE, aucun fichier n'est lu ni écrit (seule la mémoire du processus).
+    """
+    with _tree_lock:
+        cached = _tree_mem.get(toc)
+        if cached is not None:
+            _tree_mem.move_to_end(toc)
+            return cached
+    use_disk = not disk_cache.disabled()
+    f = _tree_dir() / f"tree_{toc}.json"
+    if use_disk:
+        try:
+            if f.exists() and time.time() - f.stat().st_mtime < _TREE_TTL:
+                tree = json.loads(f.read_text(encoding="utf-8"))
+                _tree_remember(toc, tree)
+                return tree
+        except (OSError, ValueError):
+            pass
     tree = client.transport.get(f"/api/navigation/codes/{toc}")
     if isinstance(tree, dict) and tree.get("root"):
-        _tree_mem[toc] = tree
-        # Fichier temporaire propre au thread puis remplacement atomique : un appel
-        # parallèle ne lit jamais un JSON à moitié écrit.
-        tmp = f.with_name(f"{f.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-        try:
-            f.parent.mkdir(parents=True, exist_ok=True)
-            tmp.write_text(json.dumps(tree, ensure_ascii=False), encoding="utf-8")
-            os.replace(tmp, f)
-        except OSError:
+        _tree_remember(toc, tree)
+        if use_disk:
+            # Dossier 0700, fichier 0600, remplacement atomique : un appel parallèle ne
+            # lit jamais un JSON à moitié écrit.
             try:
-                tmp.unlink(missing_ok=True)
+                write_private(f, json.dumps(tree, ensure_ascii=False))
             except OSError:
                 pass
+            _tree_prune()
     return tree if isinstance(tree, dict) else {}
 
 
@@ -1331,7 +1424,7 @@ def citing_decisions(client, *, code="", nature="", numero="", article="", nor="
     if t.kind == "article" and t.fin and t.fin_ms and t.fin_ms < 3e13:
         head += f"\n_Version abrogée le {t.fin} : seules les décisions visant cette version sont listées._"
     if capped:
-        head += (f"\n**≥ 10 000 décisions (plafond Lexis, liste NON exhaustive).** Cet article est cité par une très grande part de la "
+        head += ("\n**≥ 10 000 décisions (plafond Lexis, liste NON exhaustive).** Cet article est cité par une très grande part de la "
                  "jurisprudence : restreignez avec `juridiction`, `depuis`/`jusqua` et surtout un mot-clé `q` (ex. q=\"référé provision\").")
     else:
         head += f"\n{total} décision(s)" + (" — page " + str(page)) if total else "\nAucune décision."

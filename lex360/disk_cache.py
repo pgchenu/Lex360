@@ -45,6 +45,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from lex360.private_files import restrict, secure_dir
 from lex360.update_check import env_flag
 
 logger = logging.getLogger(__name__)
@@ -238,25 +239,12 @@ CREATE TABLE IF NOT EXISTS stats (name TEXT PRIMARY KEY, value INTEGER NOT NULL)
 _ENTRY_OVERHEAD = 120  # octets comptés en plus du corps compressé (clé, colonnes, index)
 
 
-def _secure_dir(d: Path) -> None:
-    d.mkdir(mode=0o700, parents=True, exist_ok=True)
-    try:
-        if d.stat().st_mode & 0o077:
-            os.chmod(d, 0o700)
-    except OSError:
-        pass
-
-
 def _open(path: Path) -> sqlite3.Connection:
-    _secure_dir(path.parent)
+    secure_dir(path.parent)
     # Crée le fichier en 0600 avant SQLite (les fichiers -wal et -shm héritent de ses droits).
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
     os.close(fd)
-    try:
-        if path.stat().st_mode & 0o077:
-            os.chmod(path, 0o600)
-    except OSError:
-        pass
+    restrict(path)
     conn = sqlite3.connect(str(path), timeout=2.0, check_same_thread=False,
                            isolation_level=None)
     try:
@@ -430,6 +418,12 @@ def note_stale(entry: Entry) -> None:
         served.append(entry.stored)
     logger.warning("Lexis 360 indisponible : copie en cache servie (enregistrée le %s).",
                    datetime.fromtimestamp(entry.stored).strftime("%d/%m/%Y %H:%M"))
+
+
+def stale_count() -> int:
+    """Nombre de copies périmées servies jusqu'ici dans l'appel d'outil en cours."""
+    served = _stale_served.get()
+    return len(served) if served is not None else 0
 
 
 @contextlib.contextmanager

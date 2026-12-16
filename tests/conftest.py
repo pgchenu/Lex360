@@ -199,6 +199,18 @@ def _no_disk_cache(tmp_path_factory):
     disk_cache.reset_state()
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _no_user_dir(tmp_path_factory):
+    """Ni lecture ni écriture (arbres de codes, codes.json) dans le vrai ~/.lex360 ;
+    `diagnostic(vider_cache=True)` n'y efface donc rien."""
+    from lex360 import legis
+
+    mp = pytest.MonkeyPatch()
+    mp.setattr(legis, "USER_DIR", tmp_path_factory.mktemp("lex360-home"))
+    yield
+    mp.undo()
+
+
 class _NoNetworkCurl:
     """Remplace curl dans le test de connexion de `diagnostic` : aucune requête réelle."""
 

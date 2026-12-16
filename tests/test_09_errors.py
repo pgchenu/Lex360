@@ -228,6 +228,16 @@ class TestTechnicalDetails:
         assert "Détails techniques" in out and "KeyError" in out
         assert "test_09_errors.py:" in out
 
+    def test_unexpected_exception_origin_hides_home(self, monkeypatch):
+        from pathlib import Path
+        here = Path(__file__).parent
+        monkeypatch.setattr(Path, "home", classmethod(lambda cls: here))
+        try:
+            {}["k"]
+        except KeyError as e:
+            out = mcp_server._handle_error(e)
+        assert str(here) not in out and "~" in out and "test_09_errors.py:" in out
+
     def test_no_details_for_missing_token(self):
         out = mcp_server._handle_error(MissingTokenError("a manque"))
         assert out == "❌ a manque"

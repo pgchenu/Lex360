@@ -40,7 +40,7 @@ class TestCliOffline:
         tok = make_jwt(time.time() + 3600)
         result = runner.invoke(cli.main, ["login", "--token", tok])
         assert result.exit_code == 0, result.output
-        assert json.loads(token_file.read_text())["access_token"] == tok
+        assert json.loads(token_file.read_text(encoding="utf-8"))["access_token"] == tok
 
     def test_login_refuses_garbage_and_saves_nothing(self, token_file):
         result = runner.invoke(cli.main, ["login", "--token", "pas-un-jeton"])

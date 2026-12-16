@@ -24,6 +24,7 @@ from lex360.exceptions import (
     technical_details,
 )
 from lex360.transport_curl import IMPERSONATE, CurlCffiTransport
+from tests.conftest import TIME_SLACK
 
 META = "/api/document/metadata/DOC_1"
 LINKS = "/api/navigation/links/DOC_1"
@@ -149,7 +150,7 @@ class TestRetry:
         assert "Tentatives :" in details and "#1" in details and "#3" in details and "curl 28" in details
         assert details.count("aucun octet reçu (curl 28)") == 3
         assert e.kinds == ["no_byte"] * 3
-        assert elapsed < 8.0 * 0.1 + 0.3
+        assert elapsed < 8.0 * 0.1 + 0.3 * TIME_SLACK
 
     def test_single_attempt_wording(self, make, monkeypatch):
         monkeypatch.setenv("LEX360_MAX_ATTEMPTS", "1")
@@ -252,7 +253,8 @@ class TestStatusClassification:
         assert t.get(LINKS, {"jp": "false"}) == []
         gap = t.calls[1][3] - t.calls[0][3]
         assert len(t.calls) == 2
-        assert 3.0 * 0.05 <= gap < 3.5 * 0.05 + 0.1  # marge pour une CI chargée
+        # 20 ms de tolérance basse (horloge monotone de Windows en Python 3.11 : ~15,6 ms)
+        assert 3.0 * 0.05 - 0.02 <= gap < 3.5 * 0.05 + 0.1 * TIME_SLACK
 
     def test_other_5xx_keep_short_backoff(self, make, monkeypatch):
         monkeypatch.setenv("LEX360_TIMEOUT_SCALE", "1")
@@ -285,7 +287,7 @@ class TestStatusClassification:
     def test_429_small_retry_after_honoured_once(self, make):
         t = make(Resp(429, "", {"retry-after": "0.05"}), ok())
         assert t.get(META) == {"a": 1}
-        assert t.calls[1][3] - t.calls[0][3] >= 0.05
+        assert t.calls[1][3] - t.calls[0][3] >= 0.05 - 0.02  # horloge de Windows (~15,6 ms)
         t = make(Resp(429, "", {"retry-after": "0.01"}))
         with pytest.raises(RateLimitError):
             t.get(META)
@@ -312,8 +314,10 @@ class TestDocumentDeadlines:
         connect, rest = t.calls[0][2]
         assert connect == pytest.approx(0.3) and connect + rest == pytest.approx(0.6)  # 3 s, 6 s x 0,1
         gap = t.calls[1][3] - t.calls[0][3]
-        assert 0.6 <= gap < 0.6 + 0.15 + 0.15  # plafond, puis ≤ 150 ms (pas d'attente croissante)
-        assert elapsed < 1.2
+        # plafond, puis ≤ 150 ms (pas d'attente croissante) ; 20 ms de tolérance basse pour
+        # l'horloge monotone de Windows (pas de ~15,6 ms)
+        assert 0.58 <= gap < 0.6 + 0.3 * TIME_SLACK
+        assert elapsed < 1.2 * TIME_SLACK
 
     def test_four_attempts_then_error_with_per_attempt_details(self, make, caplog):
         t = make(HANG)
@@ -418,7 +422,7 @@ class TestCertificates:
     @pytest.mark.parametrize("var", ["SSL_CERT_FILE", "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE"])
     def test_env_var_with_existing_file_overrides(self, monkeypatch, tmp_path, var):
         pem = tmp_path / "entreprise.pem"
-        pem.write_text("-----BEGIN CERTIFICATE-----\n")
+        pem.write_text("-----BEGIN CERTIFICATE-----\n", encoding="utf-8")
         monkeypatch.setenv(var, str(pem))
         assert transport_curl.ca_bundle() == str(pem)
         assert CurlCffiTransport()._ca_bundle == str(pem)

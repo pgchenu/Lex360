@@ -7,6 +7,7 @@ Chaque exception porte un message en français destiné à être affiché tel qu
 import os
 import re
 import traceback
+from pathlib import Path
 from urllib.parse import urlsplit
 
 # Fragments ressemblant à un JWT ou à un long secret : masqués dans les messages.
@@ -74,7 +75,10 @@ def _last_frame(e: BaseException) -> str:
         return ""
     frames = traceback.extract_tb(tb)
     f = frames[-1]
-    return f"{f.filename}:{f.lineno} dans {f.name}"
+    # Renvoyé au modèle : le dossier personnel (nom de compte) devient « ~ ».
+    home = str(Path.home())
+    filename = f.filename.replace(home, "~") if home not in ("", "/") else f.filename
+    return f"{filename}:{f.lineno} dans {f.name}"
 
 
 def technical_details(e: BaseException) -> str:

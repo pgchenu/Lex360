@@ -31,6 +31,11 @@ DOC_ID_JP_CASS = "JP_KODCASS-0519779_0KRH"  # Cass. Ass. plén. 28/06/2024
 # Réponses de l'API rejouées hors réseau (données juridiques publiques)
 FIXTURES = Path(__file__).parent / "fixtures"
 
+# Marge des assertions de chronométrage : 1 en local ; la CI la relève (runners partagés,
+# horloge de ~15 ms sous Windows) avec LEX360_TEST_TIME_SLACK. Seules les bornes hautes
+# sont multipliées : les bornes basses (attente minimale réellement faite) restent exactes.
+TIME_SLACK = max(1.0, float(os.environ.get("LEX360_TEST_TIME_SLACK") or 1))
+
 
 # ──────────────────────────────────────────────
 # Aides hors réseau

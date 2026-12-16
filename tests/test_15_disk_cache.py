@@ -368,6 +368,7 @@ class TestKeyAndPrivacy:
         assert disk_cache.account_id(None) == "anon"
         assert disk_cache.account_id("pas-un-jwt") == "anon"
 
+    @pytest.mark.skipif(os.name == "nt", reason="droits POSIX (ACL sous Windows)")
     def test_permissions(self, cache):
         Scripted(res(SSE)).get_text(DECISION)
         assert stat.S_IMODE(cache.stat().st_mode) == 0o600

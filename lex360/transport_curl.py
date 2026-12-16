@@ -539,7 +539,7 @@ class CurlCffiTransport:
                                method.upper(), safe_path(url), self._ca_bundle)
                 raise CertificateError(self._ca_bundle).with_context(**ctx) from exc
             reason = f"{type(exc).__name__} : {redact(detail, 150)}"
-            logger.warning("Erreur réseau sur %s %s : %s (tentatives : %s)", method.upper(), url,
+            logger.warning("Erreur réseau sur %s %s : %s (tentatives : %s)", method.upper(), safe_path(url),
                            reason, " ; ".join(log))
             raise NetworkError(
                 "Impossible de joindre Lexis 360 (réseau, VPN/proxy, certificat TLS "

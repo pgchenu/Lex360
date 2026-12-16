@@ -568,7 +568,7 @@ class TestTreeCache:
         assert not (tmp_path / "cache").exists()
         legis._tree_mem.clear()
         (tmp_path / "cache").mkdir()
-        (tmp_path / "cache" / f"tree_{self.TOC}.json").write_text('{"root": "ancien"}')
+        (tmp_path / "cache" / f"tree_{self.TOC}.json").write_text('{"root": "ancien"}', encoding="utf-8")
         assert legis.code_tree(fc, self.TOC)["root"] != "ancien"  # fichier existant ignoré
         assert self._fetches(fc) == 2
 

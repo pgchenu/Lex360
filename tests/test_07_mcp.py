@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -41,13 +42,15 @@ FASCICULE_META = {
 }
 
 
-def _hit(id_, type_, title, encyclo=None, revue=None, signatures=()):
-    src = {"document": {"id": id_, "type": type_, "title": title, "date": 1771372800000,
+def _hit(id_, type_, title, encyclo=None, revue=None, signatures=(), first_published=None):
+    src = {"document": {"id": id_, "type": type_, "title": title, "date": 1771372800000,  # 18/02/2026
                         "signatures": list(signatures)}}
     if encyclo:
         src["encyclo"] = encyclo
     if revue:
         src["revue"] = revue
+    if first_published:  # forme observée : liste de dates ISO
+        src["taxo"] = {"contrib_date": [first_published]}
     return {"id": id_, "score": 1.0, "source": src}
 
 
@@ -56,13 +59,15 @@ def doctrine_search_response() -> dict:
     tt = {"codePublication": "ENOI_ELNFTT0", "codePublicationLabel": "JurisClasseur Travail Traité"}
     return {"data": {"total": 1234, "hits": [
         _hit("EN_TT_1", "DOCTRINE_FASCICULE", "Fasc. 18-40 : Droit disciplinaire",
-             {**tt, "matricule": "18-40", "type": "FASCICULE", "auteur": ["Jeanne DUPONT"]}),
+             {**tt, "matricule": "18-40", "type": "FASCICULE", "auteur": ["Jeanne DUPONT"]},
+             first_published="2023-02-15T00:00:00Z"),
         _hit("EF_TT_2", "DOCTRINE_SYNTHESE", "Synthèse - Exécution du contrat de travail",
              {**tt, "type": "SYNTHESE"}, signatures=["ENOI_ELNFTT0|100"]),
         _hit("EN_CC_3", "DOCTRINE_FASCICULE", "Fasc. 10 : Responsabilité",
              {"codePublication": "ENOI_ELNFCC0", "codePublicationLabel": "JurisClasseur Civil Code",
               "matricule": "10", "type": "FASCICULE",
-              "auteur": ["Paul MARTIN", "Anne PETIT", "Luc ROUX", "Marc BLANC"]}),
+              "auteur": ["Paul MARTIN", "Anne PETIT", "Luc ROUX", "Marc BLANC"]},
+             first_published="2026-02-18T00:00:00Z"),
         _hit("PS_REV_4", "DOCTRINE_REVUE", "Être ou ne pas être une sanction disciplinaire",
              revue={"matiere": "La Semaine Juridique - Social (JCP S)", "numeroLabel": "46"}),
     ]}}
@@ -204,7 +209,7 @@ class TestToolsOffline:
         assert "- **Fascicule n°** : 212" in out
         assert "- **Auteur(s)** : Elsa WOELFLI, Jean-Materne STAUB" in out
         # première publication (1er juillet 2024, intégrée chez Lexis le 5 septembre)
-        assert "- **Date de publication** : 01/07/2024" in out or "- **Date de publication** : 30/06/2024" in out
+        assert "- **Date de publication** : 01/07/2024" in out  # minuit UTC, quel que soit le fuseau
         assert "- **Thématique** : Public" in out and "CT_CTFR" not in out
         assert "lire_texte_legal" in out  # rappel : vérifier le droit positif postérieur
         # mis à jour après son intégration : dernière mise à jour ; sans creationDate : neutre
@@ -220,6 +225,22 @@ class TestToolsOffline:
         meta["encyclo"]["matricule"] = ""
         assert "- **Fascicule n°** : 212" in mcp_server._metadata_document_impl(stub_client(get=meta), "X")
 
+    @pytest.mark.parametrize("date, creation, first, kind", [
+        # cas réels vérifiés en direct le 2026-12-16 (en-tête du fascicule)
+        ("2025-06-10", "2025-06-05", None, "publication"),   # intégré 5 jours AVANT sa date
+        ("2025-06-10", "2025-06-05", "2025-06-10T00:00:00Z", "publication"),
+        ("2026-07-08", "2026-07-31", None, "publication"),
+        ("2024-11-13", "2020-04-26", None, "update"),
+        ("2024-06-17", "2021-03-13", "2021-03-01T00:00:00Z", "update"),
+        ("2024-06-17", None, "2019-06-15T00:00:00Z", "update"),
+        ("2024-06-17", None, None, None),
+        (None, "2020-04-26", None, None),
+    ])
+    def test_fascicule_date_kind(self, date, creation, first, kind):
+        def ms(d):
+            return int(datetime.fromisoformat(d).replace(tzinfo=UTC).timestamp() * 1000) if d else None
+        assert mcp_server._fascicule_date_kind(ms(date), ms(creation), first) == kind
+
     def test_rechercher_doctrine_shows_collection_number_authors(self):
         c = stub_client(post=doctrine_search_response())
         out = mcp_server._rechercher_impl(c, "sanction disciplinaire", type_doc="DOCTRINE", limite=10)
@@ -227,7 +248,10 @@ class TestToolsOffline:
         assert "Collections : JurisClasseur Travail Traité (2) ; JurisClasseur Civil Code (1)" in out
         assert "Collection : JurisClasseur Travail Traité — fasc. 18-40 — Jeanne DUPONT" in out
         assert "Paul MARTIN, Anne PETIT, Luc ROUX et al." in out  # 3 auteurs au plus
-        assert "`DOCTRINE_FASCICULE` — mise à jour le " in out
+        # date du fascicule libellée d'après taxo.contrib_date (première publication)
+        assert "`DOCTRINE_FASCICULE` — mis à jour le 18/02/2026" in out
+        assert "`DOCTRINE_FASCICULE` — publié le 18/02/2026" in out
+        assert "`DOCTRINE_REVUE` — 18/02/2026" in out
         assert "Collection : JurisClasseur Travail Traité — n° 100" in out  # synthèse, matricule en signature
         assert "Revue : La Semaine Juridique - Social (JCP S), n° 46" in out
         assert "1. **Fasc. 18-40 : Droit disciplinaire**" in out

@@ -227,7 +227,7 @@ Cite le fascicule dans ta réponse (collection, n°, auteur, date de mise à jou
 
 **Doctrine** — point de départ d'une question de fond :
 - `rechercher(type_doc="DOCTRINE")` — fascicules JurisClasseur et synthèses,
-  avec collection, n°, auteurs, date de mise à jour ; `collection="Travail Traité"`
+  avec collection, n°, auteurs, date (« publié le » ou « mis à jour le ») ; `collection="Travail Traité"`
   restreint à une collection (`type_doc="REVUES"` pour les revues).
 - `doctrine_liee` — fascicules JurisClasseur (ou revues) qui commentent un
   article ou un texte.
@@ -239,7 +239,7 @@ Cite le fascicule dans ta réponse (collection, n°, auteur, date de mise à jou
   `paragraphes="16-18"` lit des § précis (renvois « V. n° 16 »). Sorties
   paginées (`page=`). `sections=["*"]` (document entier) est à éviter.
 - `metadata_document` — métadonnées enrichies de tout document (collection,
-  n° de fascicule, auteurs, date de mise à jour).
+  n° de fascicule, auteurs, date de publication ou de dernière mise à jour).
 
 **Législation et réglementation** — on désigne le texte DIRECTEMENT, sans
 recherche préalable, avec des champs structurés (`code`, `nature`, `numero`,
@@ -1228,7 +1228,7 @@ def lister_codes(filtre: str = "") -> str:
         "Exemples : rechercher(\"licenciement économique\", type_doc=\"DOCTRINE\") ; "
         "rechercher(\"IDCC 1486\", type_doc=\"CONVENTION_COLLECTIVE\"). "
         "Question de fond : commencez par type_doc=\"DOCTRINE\" pour trouver le fascicule JurisClasseur ; chaque "
-        "résultat de doctrine donne sa collection, son n° de fascicule, ses auteurs et sa date de mise à jour. "
+        "résultat de doctrine donne sa collection, son n° de fascicule, ses auteurs et sa date (« publié le » ou « mis à jour le »). "
         "`collection` (ex. \"Travail Traité\", \"JCl. Civil Code\" ou un code ENOI_…) ne garde que cette collection "
         "(filtre local sur les 50 premiers résultats). "
         "Pour lire un article de code ou un texte de loi déjà identifié, préférez lire_texte_legal (pas de recherche préalable)."

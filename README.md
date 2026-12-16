@@ -40,7 +40,7 @@ Avec Claude Desktop, rien d’autre à installer&nbsp;: l’application embarque
 
 Le guide pas à pas, avec toutes les explications, est dans [INSTALL.md](INSTALL.md). En résumé&nbsp;:
 
-1. **Télécharger** le fichier `lex360-<version>.mcpb` (par exemple `lex360-0.4.0.mcpb`)&nbsp;: sur la page de la [dernière version publiée](https://github.com/pgchenu/Lex360/releases/latest), descendez tout en bas jusqu’à la liste «&nbsp;Assets&nbsp;» et cliquez sur le fichier. Il arrive dans votre dossier Téléchargements.
+1. **Télécharger** le fichier `lex360-<version>.mcpb` (par exemple `lex360-0.5.0.mcpb`)&nbsp;: sur la page de la [dernière version publiée](https://github.com/pgchenu/Lex360/releases/latest), descendez tout en bas jusqu’à la liste «&nbsp;Assets&nbsp;» et cliquez sur le fichier. Il arrive dans votre dossier Téléchargements.
 2. **Installer**&nbsp;: dans Claude Desktop, ouvrez **Paramètres → Application de bureau → Extensions**, cliquez sur **«&nbsp;Gérer&nbsp;»**, puis, depuis l’Explorateur de fichiers, **faites glisser le fichier `.mcpb` à la souris sur cette page** (ou&nbsp;: «&nbsp;Paramètres avancés&nbsp;» → «&nbsp;Install Extension…&nbsp;», qui ouvre un sélecteur de fichier). Un avertissement standard s’affiche&#8239;; cliquez sur **Installer**. Si «&nbsp;Gérer&nbsp;» ou «&nbsp;Extensions&nbsp;» n’apparaît pas, redémarrez Claude Desktop. Ne déposez pas le fichier dans la conversation ni dans «&nbsp;Plug-ins&nbsp;», et ne double-cliquez pas dessus&nbsp;: cela ne marche pas (voir [INSTALL.md](INSTALL.md#étape-3-installer-lextension)).
 3. **Créer le favori «&nbsp;Lex360 token&nbsp;»**&nbsp;: affichez la barre des favoris de votre navigateur (Ctrl+Maj+B dans Chrome et Edge), ajoutez un favori nommé «&nbsp;Lex360 token&nbsp;» et collez le contenu du fichier [`bookmarklet.txt`](bookmarklet.txt) dans son champ **URL (adresse)**, jamais dans la barre d’adresse du navigateur, qui en retire le début (code complet et détails dans [INSTALL.md](INSTALL.md#étape-4-récupérer-le-jeton-lexis-360)).
 4. **Copier le jeton**&nbsp;: le jeton est une longue suite de caractères qui prouve à Lexis&nbsp;360 que vous êtes connecté. Connectez-vous à [lexis360intelligence.fr](https://www.lexis360intelligence.fr/), puis cliquez sur le favori&nbsp;: le jeton, valable environ 24&nbsp;h, est copié dans le presse-papiers.
@@ -94,7 +94,7 @@ Les cas courants&nbsp;: «&nbsp;Extensions&nbsp;» introuvable, fichier `.mcpb` 
 
 ## Documentation technique
 
-Pour utiliser Lex360 dans Claude Code, Mistral Vibe ou un autre client MCP&nbsp;: [docs/agents-cli.md](docs/agents-cli.md). Pour les développeurs&nbsp;: [docs/technique.md](docs/technique.md) (architecture, authentification, liste des 18 outils MCP et de leurs paramètres, client Python, ligne de commande, tests, publication d’une version) et [docs/api-lexis360.md](docs/api-lexis360.md) (notes de rétro-ingénierie sur l’API de Lexis&nbsp;360).
+Pour utiliser Lex360 dans Claude Code, Mistral Vibe ou un autre client MCP&nbsp;: [docs/agents-cli.md](docs/agents-cli.md). Pour les développeurs&nbsp;: [docs/technique.md](docs/technique.md) (architecture, authentification, liste des 18 outils MCP et de leurs paramètres, client Python, ligne de commande, tests hors réseau, d’intégration et corpus local de conversion, intégration continue Linux/macOS/Windows, publication d’une version), [docs/legislation.md](docs/legislation.md) (outils de législation) et [docs/api-lexis360.md](docs/api-lexis360.md) (notes de rétro-ingénierie sur l’API de Lexis&nbsp;360).
 
 ## Licence
 

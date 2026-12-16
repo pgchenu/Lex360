@@ -29,7 +29,7 @@ import math
 import os
 import sys
 import threading
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from lex360.update_check import env_flag
@@ -62,7 +62,7 @@ def build_record(*, policy: str, method: str, outcome: str, status: int | None,
     from lex360 import __version__  # import tardif : évite tout cycle d'imports
 
     if ts is None:
-        ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        ts = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     return {
         "ts": ts,
         "policy": policy,
@@ -99,7 +99,7 @@ def append(record: dict, path: Path | str | None = None) -> None:
                 f.write(line)
             # Lecture bornée (≤ MAX_BYTES + une ligne) pour compter : négligeable devant
             # la requête réseau qui précède.
-            with open(p, "r", encoding="utf-8") as f:
+            with open(p, encoding="utf-8") as f:
                 lines = f.readlines()
             if len(lines) > MAX_ENTRIES or p.stat().st_size > MAX_BYTES:
                 _rewrite(p, lines[-KEEP_ENTRIES:])
@@ -112,7 +112,7 @@ def read_entries(path: Path | str | None = None) -> list[dict]:
     p = Path(path) if path is not None else LOG_PATH
     entries = []
     try:
-        with open(p, "r", encoding="utf-8") as f:
+        with open(p, encoding="utf-8") as f:
             for line in f:
                 line = line.strip()
                 if not line:

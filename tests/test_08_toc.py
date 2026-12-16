@@ -13,7 +13,6 @@ from lex360.text import (
     toc_to_dict,
 )
 
-
 SAMPLE_HTML = """
 <html><body>
 <h1>Introduction</h1>
@@ -168,13 +167,13 @@ class _StubClient:
 
     def get_doctrine(self, doc_id, *, sections=None):
         # Réutilise la logique réelle en simulant get_content
-        from lex360.text import (
-            html_to_markdown,
-            build_toc,
-            toc_to_dict,
-            extract_sections,
-        )
         from lex360.client import _TOC_FALLBACK_THRESHOLD
+        from lex360.text import (
+            build_toc,
+            extract_sections,
+            html_to_markdown,
+            toc_to_dict,
+        )
 
         markdown = html_to_markdown(self._html)
         roots, by_uid = build_toc(self._html)

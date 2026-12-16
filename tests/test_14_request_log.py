@@ -10,7 +10,8 @@ import threading
 import pytest
 from click.testing import CliRunner
 
-from lex360 import __version__, request_log as rl
+from lex360 import __version__
+from lex360 import request_log as rl
 from lex360.cli import main as cli_main
 from lex360.exceptions import Lex360Error
 from lex360.transport_curl import CurlCffiTransport
@@ -248,7 +249,7 @@ def test_concurrent_threads_produce_only_valid_lines(log_path):
         th.start()
     for th in threads:
         th.join()
-    lines = [l for l in log_path.read_text(encoding="utf-8").splitlines() if l]
+    lines = [line for line in log_path.read_text(encoding="utf-8").splitlines() if line]
     assert len(lines) == 200  # sous le plafond : aucune perte
     policies = set()
     for line in lines:

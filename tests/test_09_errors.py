@@ -4,16 +4,24 @@ import time
 
 import pytest
 
-from tests.conftest import make_jwt
-
 from lex360 import mcp_server
 from lex360.auth import TokenManager, _strip_token, is_placeholder, is_well_formed
 from lex360.exceptions import (
-    APIError, CertificateError, ExpiredTokenError, IncompleteResponseError,
-    LexisHangError, MalformedTokenError, MissingTokenError,
-    NetworkError, NotFoundError, RateLimitError, ServerError, TokenRejectedError,
+    APIError,
+    CertificateError,
+    ExpiredTokenError,
+    IncompleteResponseError,
+    LexisHangError,
+    MalformedTokenError,
+    MissingTokenError,
+    NetworkError,
+    NotFoundError,
+    RateLimitError,
+    ServerError,
+    TokenRejectedError,
 )
 from lex360.transport_curl import CurlCffiTransport, check_status
+from tests.conftest import make_jwt
 
 
 @pytest.fixture(autouse=True)

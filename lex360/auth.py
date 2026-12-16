@@ -51,7 +51,7 @@ def _strip_token(token: str) -> str:
 
 def is_placeholder(value: str | None) -> bool:
     """Vrai si la valeur est un gabarit non substitué (`${user_config.lex_token}`)."""
-    return bool(value) and value.strip().strip("'\"").startswith("${")
+    return bool(value and value.strip().strip("'\"").startswith("${"))
 
 
 def is_well_formed(token: str) -> bool:
@@ -233,7 +233,7 @@ class TokenManager:
                 if self._access_token:
                     self._file_state = "utilisé"
                     self.source = str(self._token_path)
-                    msg = "LEX_TOKEN %s : jeton lu dans %s" % (self._env_state, self._token_path)
+                    msg = f"LEX_TOKEN {self._env_state} : jeton lu dans {self._token_path}"
                     if self._announced != self.source:
                         self._announced = self.source
                         print(f"[lex360] {msg}", file=sys.stderr)

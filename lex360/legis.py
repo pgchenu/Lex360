@@ -11,8 +11,10 @@ Les fonctions publiques retournent du Markdown compact (français) destiné à u
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import difflib
+import itertools
 import json
 import re
 import threading
@@ -80,11 +82,11 @@ def ms_date(t: int | None) -> str | None:
         return None
     if t > 3e13:
         return None  # « sans fin »
-    return dt.datetime.fromtimestamp(t / 1000, dt.timezone.utc).strftime("%Y-%m-%d")
+    return dt.datetime.fromtimestamp(t / 1000, dt.UTC).strftime("%Y-%m-%d")
 
 
 def iso_to_ms(d: str) -> int:
-    return int(dt.datetime.fromisoformat(d).replace(tzinfo=dt.timezone.utc).timestamp() * 1000)
+    return int(dt.datetime.fromisoformat(d).replace(tzinfo=dt.UTC).timestamp() * 1000)
 
 
 def check_date(d: str) -> str:
@@ -937,7 +939,7 @@ def _contiguous(vs: dict[str, LegisVersion]) -> bool:
     """Vrai si les versions connues couvrent sans trou la période jusqu'à la version en vigueur."""
     ordered = sorted(vs.values(), key=lambda v: v.debut_ms or 0)
     return all(a.fin_ms is not None and b.debut_ms is not None and a.fin_ms == b.debut_ms
-               for a, b in zip(ordered, ordered[1:], strict=False))
+               for a, b in itertools.pairwise(ordered))
 
 
 def collect_versions(client, head: LegisTarget, branch_id: str | None) -> VersionLookup:
@@ -958,7 +960,7 @@ def collect_versions(client, head: LegisTarget, branch_id: str | None) -> Versio
         if len(versions) > 1:
             method = "ids consécutifs"
 
-    complete = bool(branch_id) and any(branch_id in v.id for v in versions.values()) and _contiguous(versions)
+    complete = bool(branch_id and any(branch_id in v.id for v in versions.values())) and _contiguous(versions)
     hot = permanent = False
     if not complete and head.id not in _links_failed and head.id not in _links_permanent:
         count: int | None
@@ -1185,7 +1187,7 @@ def _read_text(client, t: LegisTarget, article: str, max_car: int, page: int, da
         out.append(f"⚠ `date` ignorée : Lexis ne donne que la consolidation courante des textes non codifiés. {LEGIFRANCE_HINT}")
     if article:
         k, txt = _find_article(arts, article)
-        if txt is None:
+        if txt is None or k is None:
             sample = ", ".join(list(arts)[:12])
             out.append(f"Article « {article} » introuvable dans ce texte ({len(arts)} articles : {sample}…).")
             out.append("\n".join(outline[:40]))
@@ -1250,16 +1252,12 @@ def _tree_prune() -> None:
     """Ne garde que les _TREE_FILES_MAX fichiers les plus récents."""
     dated = []
     for p in _tree_files():
-        try:
+        with contextlib.suppress(OSError):
             dated.append((p.stat().st_mtime, p))
-        except OSError:
-            pass
     dated.sort(reverse=True)
     for _, p in dated[_TREE_FILES_MAX:]:
-        try:
+        with contextlib.suppress(OSError):
             p.unlink()
-        except OSError:
-            pass
 
 
 def code_tree(client, toc: str) -> dict:
@@ -1288,10 +1286,8 @@ def code_tree(client, toc: str) -> dict:
         if use_disk:
             # Dossier 0700, fichier 0600, remplacement atomique : un appel parallèle ne
             # lit jamais un JSON à moitié écrit.
-            try:
+            with contextlib.suppress(OSError):
                 write_private(f, json.dumps(tree, ensure_ascii=False))
-            except OSError:
-                pass
             _tree_prune()
     return tree if isinstance(tree, dict) else {}
 
@@ -1414,7 +1410,7 @@ def citing_decisions(client, *, code="", nature="", numero="", article="", nor="
                        date_from=frm, date_to=to, cache_kind="graph")
     data = resp.get("data") or {}
     total, hits = int(data.get("total") or 0), _hits(resp)
-    capped = total >= 10000 or str(data.get("totalText", "")).startswith("+") and total >= 10000
+    capped = total >= 10000 or (str(data.get("totalText", "")).startswith("+") and total >= 10000)
     crit = ", ".join(x for x in [juridiction_label(juridiction) if juridiction else "", f"depuis {depuis}" if depuis else "",
                                  f"jusqu'au {jusqua}" if jusqua else "", f"mot-clé « {q} »" if q else ""] if x)
     head = f"## Décisions citant {t.label}" + (f" ({crit})" if crit else "")
@@ -1474,9 +1470,10 @@ def related_doctrine(client, *, code="", nature="", numero="", article="", nor="
         cited = tx.get("leg_refcited_article") or []
         cites = bool(art_num and (art_num in cited or art_num.split(". ", 1)[-1] in cited))
         ttl = re.sub(r"\s+", " ", d.get("title") or "")[:200]
+        day = ms_date(d.get("date"))
         rows.append((0 if cites else 1, f"- {ttl} — `{h['id']}`"
                      + (f" [{e.get('codePublicationLabel')}]" if e.get("codePublicationLabel") else "")
-                     + (f" ({ms_date(d.get('date'))[:4]})" if ms_date(d.get("date")) else "")
+                     + (f" ({day[:4]})" if day else "")
                      + (" ✓ cite l'article" if cites else "")))
     rows.sort(key=lambda r: r[0])
     head = f"## Doctrine liée à {t.label}\n{data.get('total', 0)} résultat(s) plein texte (✓ = l'article figure dans les références citées du document)."

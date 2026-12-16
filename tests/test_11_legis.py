@@ -30,7 +30,7 @@ def jload(name):
 def sse(html, tail=True):
     """Reproduit le flux SSE de /records : HTML + JSON de liens en queue (à supprimer)."""
     body = html + ('[][{"docId":"JP_X","title":"' + "x" * 5000 + '"}][]' if tail else "")
-    return "id: x\nevent: DOCVIEW\n" + "\n".join("data: " + l for l in body.split("\n")) + "\n"
+    return "id: x\nevent: DOCVIEW\n" + "\n".join("data: " + line for line in body.split("\n")) + "\n"
 
 
 class FakeTransport:
@@ -668,7 +668,7 @@ class TestDoctrine:
                             "dateDebutValidite": 1787000000000, "dateFinValidite": 32472144000000}}
         out = legis.related_doctrine(fc, id="LEGIARTI000054716237")
         assert out.index("EN_A") < out.index("EN_B") and "✓ cite l'article" in out
-        assert '"L. 442-1" "code de commerce"' == fc.transport.last_search_body["q"]
+        assert fc.transport.last_search_body["q"] == '"L. 442-1" "code de commerce"'
         assert fc.transport.last_search_body["filters"] == [{"name": "typeDoc", "values": ["DOCTRINE"]}]
 
 

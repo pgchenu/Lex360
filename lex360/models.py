@@ -8,7 +8,6 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-
 # --- Utilitaires ---
 
 def ms_to_datetime(ms: int | None) -> datetime | None:

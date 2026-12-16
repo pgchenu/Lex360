@@ -10,6 +10,7 @@ env:
   # Pinned like release.yml (supply-chain policy: latest version at least 7 days old).
   MCPB_VERSION: "2.1.2"
   RUFF_VERSION: "0.17.7"
+  MYPY_VERSION: "2.5.0"
 
 jobs:
   pytest:
@@ -29,8 +30,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
-      # Rules from [tool.ruff.lint] in pyproject.toml (F, B), restated here.
-      - run: uvx ruff@${RUFF_VERSION} check --select F,B .
+      # Rules from [tool.ruff.lint] in pyproject.toml (E, W, F, B, I, UP, SIM, RUF).
+      - run: uvx ruff@${RUFF_VERSION} check .
+      # Types ([tool.mypy] in pyproject.toml), against the locked dependencies so that
+      # pydantic, curl_cffi, bs4 and mcp are type-checked with their real versions.
+      - run: uv sync --locked
+      - run: uvx mypy@${MYPY_VERSION} --python-executable .venv/bin/python
       # Claude Desktop runs the bundle with its own uv 0.9.7: it must read the lockfile.
       - run: uvx uv@0.9.7 lock --check
 

@@ -174,7 +174,7 @@ class TestGuide:
         guide = mcp_server._guide_impl()
         assert "JurisClasseur d'abord" in guide and guide.index("### Doctrine") < guide.index("### Législation")
         assert "JurisClasseur" in mcp.instructions and "question de fond" in mcp.instructions
-        assert list(mcp_server._TOOL_CATALOG)[0] == "doctrine"
+        assert next(iter(mcp_server._TOOL_CATALOG)) == "doctrine"
         assert any(o.startswith("doctrine_liee") for o in mcp_server._TOOL_CATALOG["doctrine"]["outils"])
 
 

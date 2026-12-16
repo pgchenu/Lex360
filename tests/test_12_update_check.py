@@ -7,7 +7,8 @@ import time
 
 import pytest
 
-from lex360 import mcp_server, update_check as uc
+from lex360 import mcp_server
+from lex360 import update_check as uc
 
 CURRENT = "0.4.0"
 

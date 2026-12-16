@@ -10,6 +10,7 @@ import re
 import sys
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, NoReturn
 
@@ -17,12 +18,14 @@ import certifi
 from curl_cffi.requests import Session
 from curl_cffi.requests.exceptions import CertificateVerifyError
 
+from lex360 import disk_cache, request_log
 from lex360.exceptions import (
-    Lex360Error,
     APIError,
     CertificateError,
     FingerprintBlockedError,
     GraphTimeoutError,
+    IncompleteResponseError,
+    Lex360Error,
     LexisHangError,
     NetworkError,
     NotFoundError,
@@ -30,13 +33,11 @@ from lex360.exceptions import (
     ServerError,
     TokenRejectedError,
     TransportError,
-    redact,
     debug_enabled,
+    redact,
     safe_path,
     useful_headers,
 )
-from lex360 import disk_cache, request_log
-from lex360.exceptions import IncompleteResponseError
 from lex360.transport import build_url
 
 logger = logging.getLogger(__name__)
@@ -349,8 +350,10 @@ class CurlCffiTransport:
         self._account_cache: tuple[str | None, str] | None = None  # (jeton, compte du cache)
         self._lock = threading.Lock()
         self._ca_bundle = ca_bundle()
-        self._session_factory = lambda: Session(impersonate=self._impersonate,
-                                                verify=self._ca_bundle)
+        # `verify` accepte aussi un chemin de bundle (passé tel quel à CURLOPT_CAINFO),
+        # mais curl_cffi ne l'annonce que comme `bool`.
+        self._session_factory: Callable[[], Session] = lambda: Session(
+            impersonate=self._impersonate, verify=self._ca_bundle)  # type: ignore[arg-type]
 
     def start(self, token: str) -> None:
         """Crée la session curl_cffi avec le token."""

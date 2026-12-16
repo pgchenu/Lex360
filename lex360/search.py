@@ -223,7 +223,4 @@ def _number_matches_hit(number: str, hit: SearchHit) -> bool:
         return True
     # Présent dans les signatures (ex: "3#2023-11-28|CJ_IJCASS|22-84.760")
     signatures = hit.source.document.get("signatures", [])
-    for sig in signatures:
-        if number in sig:
-            return True
-    return False
+    return any(number in sig for sig in signatures)

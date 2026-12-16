@@ -10,6 +10,7 @@ ACL du profil utilisateur. Les appels de droits sont donc tentés sans jamais le
 
 from __future__ import annotations
 
+import contextlib
 import os
 import threading
 from pathlib import Path
@@ -43,8 +44,6 @@ def write_private(path: Path, text: str) -> None:
         restrict(tmp)  # umask ou fichier temporaire préexistant
         os.replace(tmp, path)
     except OSError:
-        try:
+        with contextlib.suppress(OSError):
             tmp.unlink(missing_ok=True)
-        except OSError:
-            pass
         raise

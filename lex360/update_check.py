@@ -93,7 +93,7 @@ def fetch_latest(url: str = API_URL, timeout: float = TIMEOUT) -> dict | None:
             _debug("réponse ignorée (brouillon, préversion ou format inattendu)")
             return None
         tag = data.get("tag_name")
-        if parse_version(tag) is None:
+        if not isinstance(tag, str) or parse_version(tag) is None:
             _debug(f"tag illisible : {tag!r}")
             return None
         return {
@@ -140,7 +140,7 @@ def check() -> str | None:
     global _latest
     try:
         cached = _read_cache()
-        if cache_is_fresh(cached):
+        if cached is not None and cache_is_fresh(cached):
             latest = cached.get("latest_version")
         else:
             release = fetch_latest()

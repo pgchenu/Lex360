@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from lex360.models import NavigationSection, TimelineEntry, CodeTree
+from lex360.models import CodeTree, NavigationSection, TimelineEntry
 from lex360.transport import Transport
 
 

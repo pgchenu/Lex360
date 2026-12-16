@@ -44,6 +44,7 @@ import zlib
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from lex360.private_files import restrict, secure_dir
 from lex360.update_check import env_flag
@@ -260,19 +261,15 @@ def _open(path: Path) -> sqlite3.Connection:
 
 def _remove_files(path: Path) -> None:
     for suffix in ("", "-wal", "-shm", "-journal"):
-        try:
+        with contextlib.suppress(OSError):
             Path(f"{path}{suffix}").unlink(missing_ok=True)
-        except OSError:
-            pass
 
 
 def _close_locked() -> None:
     global _conn, _conn_path
     if _conn is not None:
-        try:
+        with contextlib.suppress(Exception):
             _conn.close()
-        except Exception:
-            pass
     _conn = _conn_path = None
 
 
@@ -451,16 +448,14 @@ def stale_note(served: list[float]) -> str:
 def stats() -> dict:
     """Statistiques sans réseau : entrées par type, taille, compteurs. Ne lève jamais."""
     path = Path(CACHE_PATH)
-    out = {"path": str(path), "exists": path.exists(), "entries": 0, "bytes": 0,
+    out: dict[str, Any] = {"path": str(path), "exists": path.exists(), "entries": 0, "bytes": 0,
            "file_bytes": 0, "by_kind": {}, "counters": {}, "disabled": disabled(),
            "max_bytes": max_bytes()}
     if not path.exists():
         return out
     for suffix in ("", "-wal"):
-        try:
+        with contextlib.suppress(OSError):
             out["file_bytes"] += Path(f"{path}{suffix}").stat().st_size
-        except OSError:
-            pass
 
     def fn(conn):
         now = _now()

@@ -4,13 +4,15 @@ import asyncio
 import inspect
 import threading
 import time
+from typing import ClassVar
 
 import anyio
 import pytest
 from curl_cffi.requests import Session
 from mcp.server.fastmcp.tools import Tool
 
-from lex360 import legis, mcp_server, update_check as uc
+from lex360 import legis, mcp_server
+from lex360 import update_check as uc
 from lex360.auth import TokenManager
 from lex360.transport_curl import CurlCffiTransport
 from tests.conftest import make_jwt, sse_stream, stub_client
@@ -334,7 +336,7 @@ def test_session_replacement_does_not_break_inflight_request(monkeypatch):
     class Resp:
         status_code = 200
         content = b'{"ok": true}'
-        headers = {}
+        headers: ClassVar[dict] = {}
 
     class FakeSession:
         def __init__(self):

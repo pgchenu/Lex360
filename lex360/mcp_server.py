@@ -25,14 +25,23 @@ from mcp.server.fastmcp import FastMCP
 from pydantic import Field
 
 from lex360 import disk_cache, legis, update_check
-from lex360.legis import format_codes
 from lex360.client import Lex360Client
-from lex360.text import parse_paragraph_spec
 from lex360.exceptions import (
-    APIError, CertificateError, FingerprintBlockedError, GraphTimeoutError,
-    IncompleteResponseError, Lex360Error, NetworkError, ServerError,
-    debug_enabled, full_traceback, redact, technical_details,
+    APIError,
+    CertificateError,
+    FingerprintBlockedError,
+    GraphTimeoutError,
+    IncompleteResponseError,
+    Lex360Error,
+    NetworkError,
+    ServerError,
+    debug_enabled,
+    full_traceback,
+    redact,
+    technical_details,
 )
+from lex360.legis import format_codes
+from lex360.text import parse_paragraph_spec
 
 logger = logging.getLogger(__name__)
 

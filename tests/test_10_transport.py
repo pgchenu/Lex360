@@ -10,13 +10,20 @@ import certifi
 import pytest
 from curl_cffi.requests.exceptions import CertificateVerifyError, Timeout
 
-from lex360 import mcp_server
+from lex360 import mcp_server, transport_curl
 from lex360.exceptions import (
-    CertificateError, FingerprintBlockedError, GraphTimeoutError, LexisHangError, NetworkError,
-    NotFoundError, RateLimitError, ServerError, TokenRejectedError, technical_details,
+    CertificateError,
+    FingerprintBlockedError,
+    GraphTimeoutError,
+    LexisHangError,
+    NetworkError,
+    NotFoundError,
+    RateLimitError,
+    ServerError,
+    TokenRejectedError,
+    technical_details,
 )
-from lex360 import transport_curl
-from lex360.transport_curl import CurlCffiTransport, IMPERSONATE
+from lex360.transport_curl import IMPERSONATE, CurlCffiTransport
 
 META = "/api/document/metadata/DOC_1"
 LINKS = "/api/navigation/links/DOC_1"

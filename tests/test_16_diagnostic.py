@@ -22,8 +22,14 @@ from lex360 import update_check as uc
 from lex360.auth import TokenManager
 from lex360.cli import main as cli_main
 from lex360.exceptions import (
-    APIError, CertificateError, ExpiredTokenError, GraphTimeoutError, LexisHangError,
-    NotFoundError, ServerError, TokenRejectedError,
+    APIError,
+    CertificateError,
+    ExpiredTokenError,
+    GraphTimeoutError,
+    LexisHangError,
+    NotFoundError,
+    ServerError,
+    TokenRejectedError,
 )
 from tests.conftest import _b64, stub_client
 
@@ -191,7 +197,7 @@ def _pem_without_r46(tmp_path) -> Path:
     path = tmp_path / "old.pem"
     for b in blocks:
         path.write_text(b + "\n")
-        n, has, err = diagnostic._bundle_roots(str(path), path.stat().st_mtime, path.stat().st_size)
+        n, has, _err = diagnostic._bundle_roots(str(path), path.stat().st_mtime, path.stat().st_size)
         if n == 1 and has is False:
             return path
     raise AssertionError("aucun certificat utilisable")  # pragma: no cover

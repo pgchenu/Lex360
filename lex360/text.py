@@ -4,10 +4,8 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Optional
 
 from bs4 import BeautifulSoup, NavigableString, Tag
-
 
 _SSE_LINE_RE = re.compile(r"\r\n|\r|\n")
 
@@ -436,14 +434,14 @@ class HeadingNode:
     uid: str
     title: str
     level: int  # 1..6
-    children: list["HeadingNode"] = field(default_factory=list)
-    parent: Optional["HeadingNode"] = field(default=None, repr=False)
+    children: list[HeadingNode] = field(default_factory=list)
+    parent: HeadingNode | None = field(default=None, repr=False)
 
     @property
     def breadcrumb(self) -> str:
         """Chaîne 'Parent > Enfant > Petit-enfant'."""
         chain: list[str] = []
-        node: Optional[HeadingNode] = self
+        node: HeadingNode | None = self
         while node is not None:
             chain.append(node.title)
             node = node.parent

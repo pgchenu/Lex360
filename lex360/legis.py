@@ -28,6 +28,7 @@ from bs4 import BeautifulSoup
 from lex360 import disk_cache
 from lex360.exceptions import GRAPH_UNCOMPUTABLE_THRESHOLD, APIError, IncompleteResponseError, Lex360Error, NotFoundError
 from lex360.models import LegisTarget, LegisVersion
+from lex360.text import document_html
 
 try:  # nouvelles classes du transport (peuvent arriver après ce module)
     from lex360.exceptions import GraphTimeoutError
@@ -648,15 +649,7 @@ def fetch_html(client, docid: str) -> str:
     # Pas de boucle ici : le transport rejoue déjà les requêtes ignorées par Lexis
     # (4 tentatives sous un budget de 25 s) ; rejouer encore doublait l'attente.
     raw = client.transport.get_text(f"/api/document/records/{docid}")
-    data = "".join(l[6:] for l in raw.split("\n") if l.startswith("data: "))
-    end = data.find("</html>")
-    html = data[: end + 7] if end >= 0 else data
-    if "<body" not in html:
-        raise IncompleteResponseError(
-            f"Lexis 360 a renvoyé le document « {docid} » sans son contenu (réponse "
-            "incomplète). Réessayez dans quelques secondes.",
-            status_code=200, body=raw[:300],
-        ).with_context(method="GET", path=f"/api/document/records/{docid}")
+    html = document_html(raw, docid)  # IncompleteResponseError sans contenu
     with _html_lock:
         _html_cache.pop(docid, None)  # deux threads ont pu charger le même document
         while len(_html_cache) >= _HTML_CACHE_MAX:

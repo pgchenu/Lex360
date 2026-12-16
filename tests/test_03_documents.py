@@ -2,7 +2,9 @@
 
 import pytest
 
+from lex360.exceptions import IncompleteResponseError
 from lex360.models import DocumentMetadata
+from lex360.text import document_html, parse_sse, sse_events
 from tests.conftest import (
     DOC_ID_FASCICULE, DOC_ID_JP_CASS, FIXTURES, sse_stream, stub_client,
 )
@@ -29,6 +31,47 @@ class TestGetDocumentFormats:
         assert c.get_document(DOC_ID_FASCICULE) == c.get_document(DOC_ID_FASCICULE, format="markdown")
         assert c.get_document(DOC_ID_JP_CASS) == c.get_document(DOC_ID_JP_CASS, format="text")
         assert c.transport.calls[0][1] == f"/api/document/records/{DOC_ID_FASCICULE}"
+
+
+class TestSSE:
+    """Flux `records` : spécification SSE, seul DOCVIEW gardé, document vide = erreur."""
+
+    def test_data_lines_of_one_event_joined_by_newline(self):
+        assert parse_sse("data: <p>le\ndata: contrat</p>") == "<p>le\ncontrat</p>"
+
+    def test_single_space_removed_and_crlf(self):
+        raw = "event: DOCVIEW\r\ndata:  <p>a</p>\r\ndata:<p>b</p>\r\n\r\n"
+        assert sse_events(raw) == [("DOCVIEW", " <p>a</p>\n<p>b</p>")]
+
+    def test_comments_and_default_event_type(self):
+        assert sse_events(": ping\ndata: x\n\ndata\n\n") == [("message", "x"), ("message", "")]
+
+    def test_only_docview_is_kept(self):
+        """Flux réel : DOCVIEW, EXTERNAL_LINKS, DIRECT_LINKS, COMPLETE (une ligne data chacun)."""
+        raw = ("id: D\nevent: DOCVIEW\ndata: <html><body><p>x</p></body></html>\n\n"
+               'id: D\nevent: EXTERNAL_LINKS\ndata: {"links": [1]}\n\n'
+               'id: D\nevent: DIRECT_LINKS\ndata: {"links": [2]}\n\n'
+               "id: D\nevent: COMPLETE\ndata: COMPLETE\n\n")
+        assert parse_sse(raw) == "<html><body><p>x</p></body></html>"
+        c = stub_client(get_text=raw)
+        assert c.get_document(DOC_ID_JP_CASS, format="html") == "<html><body><p>x</p></body></html>"
+
+    def test_cut_after_html_end(self):
+        raw = "data: <html><body>x</body></html>{\"queue\": 1}\n"
+        assert document_html(raw, "D") == "<html><body>x</body></html>"
+
+    @pytest.mark.parametrize("impl,doc_id", [
+        ("_lire_decision_impl", DOC_ID_JP_CASS),
+        ("_lire_doctrine_impl", DOC_ID_FASCICULE),
+        ("_lire_texte_impl", DOC_ID_FASCICULE),
+    ])
+    def test_document_without_body_raises(self, impl, doc_id):
+        from lex360 import mcp_server
+
+        c = stub_client(get_text="id: x\nevent: DOCVIEW\n")
+        with pytest.raises(IncompleteResponseError) as ei:
+            getattr(mcp_server, impl)(c, doc_id)
+        assert doc_id in str(ei.value)
 
 
 @pytest.mark.integration

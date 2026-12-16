@@ -14,7 +14,6 @@ from __future__ import annotations
 import datetime as dt
 import difflib
 import json
-import os
 import re
 import threading
 import time
@@ -22,12 +21,11 @@ import unicodedata
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
 from bs4 import BeautifulSoup
 
 from lex360 import disk_cache
-from lex360.exceptions import GRAPH_UNCOMPUTABLE_THRESHOLD, APIError, IncompleteResponseError, Lex360Error, NotFoundError
+from lex360.exceptions import GRAPH_UNCOMPUTABLE_THRESHOLD, Lex360Error, NotFoundError
 from lex360.models import LegisTarget, LegisVersion
 from lex360.private_files import write_private
 from lex360.text import document_html
@@ -903,7 +901,7 @@ def _contiguous(vs: dict[str, LegisVersion]) -> bool:
     """Vrai si les versions connues couvrent sans trou la période jusqu'à la version en vigueur."""
     ordered = sorted(vs.values(), key=lambda v: v.debut_ms or 0)
     return all(a.fin_ms is not None and b.debut_ms is not None and a.fin_ms == b.debut_ms
-               for a, b in zip(ordered, ordered[1:]))
+               for a, b in zip(ordered, ordered[1:], strict=False))
 
 
 def collect_versions(client, head: LegisTarget, branch_id: str | None, date_ms: int | None = None) -> VersionLookup:
@@ -1095,7 +1093,7 @@ def _read_code_article(client, t: LegisTarget, date, annotations, historique, ma
     parsed = parse_article_html(head_html)
     notes: list[str] = []
     vl: VersionLookup | None = None
-    use_id, use_parsed, use_label = t.id, parsed, t.label
+    use_id, use_parsed = t.id, parsed  # le libellé (t.label) est le même pour toutes les versions
     need_versions = bool(historique or (date and t.debut_ms and iso_to_ms(date) < t.debut_ms))
     if need_versions:
         branch = (parsed["meta"].get("lnf-branchversion") or parsed["meta"].get("id-groupe"))
@@ -1387,7 +1385,7 @@ def citing_decisions(client, *, code="", nature="", numero="", article="", nor="
     if t.kind == "article" and t.fin and t.fin_ms and t.fin_ms < 3e13:
         head += f"\n_Version abrogée le {t.fin} : seules les décisions visant cette version sont listées._"
     if capped:
-        head += (f"\n**≥ 10 000 décisions (plafond Lexis, liste NON exhaustive).** Cet article est cité par une très grande part de la "
+        head += ("\n**≥ 10 000 décisions (plafond Lexis, liste NON exhaustive).** Cet article est cité par une très grande part de la "
                  "jurisprudence : restreignez avec `juridiction`, `depuis`/`jusqua` et surtout un mot-clé `q` (ex. q=\"référé provision\").")
     else:
         head += f"\n{total} décision(s)" + (" — page " + str(page)) if total else "\nAucune décision."

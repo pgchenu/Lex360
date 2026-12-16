@@ -11,7 +11,7 @@ import sys
 import threading
 import time
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NoReturn
 
 import certifi
 from curl_cffi.requests import Session
@@ -37,7 +37,7 @@ from lex360.exceptions import (
 )
 from lex360 import disk_cache, request_log
 from lex360.exceptions import IncompleteResponseError
-from lex360.transport import BASE_URL, build_url
+from lex360.transport import build_url
 
 logger = logging.getLogger(__name__)
 
@@ -259,13 +259,15 @@ def check_status(result: dict, url: str) -> None:
     try:
         _check_status(result, url)
     except Lex360Error as e:
-        raise e.with_context(
+        # with_context complète l'exception elle-même : on la relance telle quelle.
+        e.with_context(
             method=result.get("method"),
             path=safe_path(url),
             status=result.get("status"),
             headers=useful_headers(result.get("headers") or {}),
             body=result.get("body"),
         )
+        raise
 
 
 def _check_status(result: dict, url: str) -> None:
@@ -521,7 +523,7 @@ class CurlCffiTransport:
         except Exception as e:
             logger.debug("journal des requêtes non écrit (%s)", type(e).__name__)
 
-    def _raise_final(self, method, url, log, exc, result, elapsed, kinds=()):
+    def _raise_final(self, method, url, log, exc, result, elapsed, kinds=()) -> NoReturn:
         ctx = dict(method=method.upper(), path=safe_path(url), attempts=log)
         if exc is not None:
             code = _curl_code(exc)

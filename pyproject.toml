@@ -41,6 +41,13 @@ dev = [
 lex360 = "lex360.cli:main"
 lex360-mcp = "lex360.mcp_server:main"
 
+[tool.ruff]
+target-version = "py311"
+
+[tool.ruff.lint]
+# Erreurs réelles seulement (Pyflakes, bugbear) ; vérifié en CI (tests.yml).
+select = ["F", "B"]
+
 [tool.pytest.ini_options]
 addopts = "-p no:asyncio -p no:anyio"
 markers = [

@@ -16,7 +16,7 @@ import pytest
 from click.testing import CliRunner
 from curl_cffi import CurlError, CurlInfo, CurlOpt
 
-from lex360 import __version__, auth, diagnostic, disk_cache, issue_report, mcp_server
+from lex360 import __version__, diagnostic, disk_cache, issue_report, mcp_server
 from lex360 import request_log as rl
 from lex360 import update_check as uc
 from lex360.auth import TokenManager

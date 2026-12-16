@@ -29,8 +29,8 @@ from lex360.legis import format_codes
 from lex360.client import Lex360Client
 from lex360.text import parse_paragraph_spec
 from lex360.exceptions import (
-    APIError, AuthError, CertificateError, FingerprintBlockedError, GraphTimeoutError,
-    IncompleteResponseError, Lex360Error, NetworkError, NotFoundError, ServerError,
+    APIError, CertificateError, FingerprintBlockedError, GraphTimeoutError,
+    IncompleteResponseError, Lex360Error, NetworkError, ServerError,
     debug_enabled, full_traceback, redact, technical_details,
 )
 
@@ -660,7 +660,7 @@ def _format_timeline(timeline: dict) -> str:
         return "Aucune frise chronologique disponible."
 
     parts = ["# Frise chronologique procédurale\n"]
-    for doc_id, entries in timeline.items():
+    for entries in timeline.values():
         if not entries:
             continue
         for entry in entries:

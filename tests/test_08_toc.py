@@ -7,7 +7,6 @@ import json
 import pytest
 
 from lex360.text import (
-    HeadingNode,
     build_toc,
     extract_sections,
     html_to_markdown,

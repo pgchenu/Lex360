@@ -5,6 +5,7 @@ aucun jeton ni donnée personnelle).
 """
 
 import json
+import os
 import re
 from pathlib import Path
 
@@ -571,7 +572,7 @@ class TestTreeCache:
         assert legis.code_tree(fc, self.TOC)["root"] != "ancien"  # fichier existant ignoré
         assert self._fetches(fc) == 2
 
-    @pytest.mark.skipif(legis.os.name == "nt", reason="droits POSIX")
+    @pytest.mark.skipif(os.name == "nt", reason="droits POSIX")
     def test_private_file_reused(self, fc, tmp_path, monkeypatch):
         import stat
         monkeypatch.delenv(legis.disk_cache.ENV_DISABLE, raising=False)

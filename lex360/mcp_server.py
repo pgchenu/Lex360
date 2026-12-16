@@ -11,6 +11,7 @@ import contextvars
 import functools
 import json
 import logging
+import re
 import sys
 import threading
 import time
@@ -26,6 +27,7 @@ from pydantic import Field
 from lex360 import disk_cache, legis, update_check
 from lex360.legis import format_codes
 from lex360.client import Lex360Client
+from lex360.text import parse_paragraph_spec
 from lex360.exceptions import (
     APIError, AuthError, CertificateError, FingerprintBlockedError, GraphTimeoutError,
     IncompleteResponseError, Lex360Error, NetworkError, NotFoundError, ServerError,
@@ -215,16 +217,20 @@ Cite le fascicule dans ta réponse (collection, n°, auteur, date de mise à jou
 ## Outils disponibles
 
 **Doctrine** — point de départ d'une question de fond :
-- `rechercher(type_doc="DOCTRINE")` — fascicules JurisClasseur et synthèses
-  (`type_doc="REVUES"` pour les revues).
+- `rechercher(type_doc="DOCTRINE")` — fascicules JurisClasseur et synthèses,
+  avec collection, n°, auteurs, date de mise à jour ; `collection="Travail Traité"`
+  restreint à une collection (`type_doc="REVUES"` pour les revues).
 - `doctrine_liee` — fascicules JurisClasseur (ou revues) qui commentent un
   article ou un texte.
 - `lire_doctrine` — fascicule ou article de revue. **ToC-first par défaut** :
   le premier appel renvoie une table des matières JSON (`uid`, `title`,
   `chars`) ; tu sélectionnes ensuite les sections utiles via
-  `sections=["s2", "s4.1"]`. Pour le document complet, passe `sections=["*"]`.
+  `sections=["s2", "s4.1"]`. Pour un fascicule, le plan donne aussi ses dates
+  (première publication, dernière mise à jour) et les § mis à jour ;
+  `paragraphes="16-18"` lit des § précis (renvois « V. n° 16 »). Sorties
+  paginées (`page=`). `sections=["*"]` (document entier) est à éviter.
 - `metadata_document` — métadonnées enrichies de tout document (collection,
-  auteurs, date).
+  n° de fascicule, auteurs, date de mise à jour).
 
 **Législation et réglementation** — on désigne le texte DIRECTEMENT, sans
 recherche préalable, avec des champs structurés (`code`, `nature`, `numero`,
@@ -502,22 +508,75 @@ def _wants_report_hint(e: Exception) -> bool:
 # ──────────────────────────────────────────────
 
 
-def _format_search_results(response) -> str:
-    """Formate les résultats de recherche en Markdown."""
+def _matricule(encyclo: dict | None, signatures: list | None) -> str:
+    """N° de fascicule : `encyclo.matricule`, sinon la signature « {codePublication}|{matricule} »."""
+    num = str((encyclo or {}).get("matricule") or "").strip()
+    if num:
+        return num
+    for sig in signatures or []:
+        head, sep, tail = str(sig).rpartition("|")
+        if sep and head.startswith("ENOI_") and tail.strip():
+            return tail.strip()
+    return ""
+
+
+def _authors(names: list | None, limit: int = 3) -> str:
+    names = [str(n) for n in names or [] if n]
+    return ", ".join(names[:limit]) + (" et al." if len(names) > limit else "")
+
+
+def _hit_source_line(hit) -> str:
+    """Ligne « Collection » (JurisClasseur : collection, n°, auteurs) ou « Revue » d'un résultat ; vide sinon."""
+    enc = hit.source.encyclo or {}
+    if enc:
+        num = _matricule(enc, hit.source.document.get("signatures"))
+        kind = "fasc." if str(enc.get("type") or "").upper() == "FASCICULE" else "n°"
+        bits = [enc.get("codePublicationLabel") or enc.get("codePublication") or "",
+                f"{kind} {num}" if num else "", _authors(enc.get("auteur"))]
+        bits = [b for b in bits if b]
+        return f"   Collection : {' — '.join(bits)}\n" if bits else ""
+    rev = hit.source.revue or {}
+    if rev.get("matiere"):
+        return f"   Revue : {rev['matiere']}" + (f", n° {rev['numeroLabel']}" if rev.get("numeroLabel") else "") + "\n"
+    return ""
+
+
+def _collection_counts(hits) -> list[tuple[str, int]]:
+    """Collections JurisClasseur présentes dans les résultats, les plus fréquentes d'abord."""
+    counts: dict[str, int] = {}
+    for h in hits:
+        label = (h.source.encyclo or {}).get("codePublicationLabel")
+        if label:
+            counts[label] = counts.get(label, 0) + 1
+    return sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+
+
+def _format_search_results(response, header: str | None = None) -> str:
+    """Formate les résultats de recherche en Markdown.
+
+    Doctrine : collection JurisClasseur, n° de fascicule et auteurs sous le titre, date
+    libellée « mise à jour » pour un fascicule, et les collections représentées en tête.
+    """
     hits = response.data.hits
     total = response.data.total
 
     if not hits:
-        return "Aucun résultat trouvé."
+        return header or "Aucun résultat trouvé."
 
-    parts = [f"**{total} résultats** (affichage des {len(hits)} premiers)\n"]
+    parts = [header or f"**{total} résultats** (affichage des {len(hits)} premiers)"]
+    collections = _collection_counts(hits)
+    if len(collections) > 1:
+        parts.append("Collections : " + " ; ".join(f"{k} ({n})" for k, n in collections[:6]))
+    parts[-1] += "\n"
     for i, hit in enumerate(hits, 1):
         date_str = ""
         if hit.date_dt:
-            date_str = f" — {hit.date_dt.strftime('%d/%m/%Y')}"
+            label = "mise à jour le " if hit.doc_type == "DOCTRINE_FASCICULE" else ""
+            date_str = f" — {label}{hit.date_dt.strftime('%d/%m/%Y')}"
         parts.append(
             f"{i}. **{hit.title}**\n"
             f"   Type : `{hit.doc_type}`{date_str}\n"
+            f"{_hit_source_line(hit)}"
             f"   ID : `{hit.id}`"
         )
 
@@ -529,10 +588,12 @@ def _format_metadata(meta) -> str:
     doc = meta.document
     parts = [f"# {doc.title}\n"]
 
+    date = datetime.fromtimestamp(doc.date / 1000).strftime("%d/%m/%Y") if doc.date else None
     pairs = [
         ("Type", doc.type),
         ("ID", doc.doc_id_stable or meta.id),
-        ("Date", datetime.fromtimestamp(doc.date / 1000).strftime("%d/%m/%Y") if doc.date else None),
+        # Fascicule : `document.date` est la date de dernière mise à jour affichée par Lexis.
+        ("Dernière mise à jour" if meta.encyclo else "Date", date),
         ("Thématique", doc.thematique),
     ]
 
@@ -548,8 +609,11 @@ def _format_metadata(meta) -> str:
 
     if meta.encyclo:
         enc = meta.encyclo
+        label, code = enc.code_publication_label, enc.code_publication
+        num = _matricule({"matricule": enc.matricule}, doc.signatures)
         pairs.extend([
-            ("Publication", enc.code_publication),
+            ("Collection", f"{label} ({code})" if label and code else label or code),
+            ("Fascicule n°" if enc.type.upper() == "FASCICULE" else "N°", num),
             ("Auteur(s)", ", ".join(enc.auteur) if enc.auteur else None),
             ("Type contribution", enc.type_contribution),
         ])
@@ -565,6 +629,9 @@ def _format_metadata(meta) -> str:
     for key, val in pairs:
         if val:
             parts.append(f"- **{key}** : {val}")
+    if meta.encyclo and date:
+        parts.append("\n_Le fascicule peut précéder une réforme ou des arrêts récents : vérifiez les textes cités "
+                     "(`lire_texte_legal`) et la jurisprudence postérieure à cette date._")
 
     return "\n".join(parts)
 
@@ -661,20 +728,63 @@ def _api_type_doc(type_doc: str) -> str:
     return _TYPE_DOC_ALIASES.get(key, type_doc.strip())
 
 
+_JCL_PREFIX = re.compile(r"^(juris[\s-]?classeur|jcl)\b\.?\s*")
+# Résultats examinés pour le filtre `collection` (filtre local : l'API n'a pas de filtre
+# documenté par code de publication d'encyclopédie, voir docs/api-lexis360.md).
+_COLLECTION_POOL = 50
+
+
+def _collection_key(s: str) -> str:
+    return _JCL_PREFIX.sub("", legis.norm(s or "")).strip()
+
+
+def _in_collection(hit, wanted: str) -> bool:
+    """Vrai si le résultat appartient à la collection demandée : code exact (ENOI_…) ou
+    libellé contenant la saisie (sans accents ni préfixe « JurisClasseur » / « JCl. »)."""
+    enc = hit.source.encyclo or {}
+    code, label = str(enc.get("codePublication") or ""), str(enc.get("codePublicationLabel") or "")
+    if not (code or label):
+        return False
+    if wanted.strip().upper() == code.upper():
+        return True
+    key = _collection_key(wanted)
+    return bool(key) and key in _collection_key(label)
+
+
 def _rechercher_impl(
     client: Lex360Client,
     requete: str,
     type_doc: str = "",
     limite: int = 10,
     tri: str = "pertinence",
+    collection: str = "",
 ) -> str:
-    """Implémentation de l'outil rechercher."""
+    """Implémentation de l'outil rechercher.
+
+    `collection` : filtre local (après la requête) sur la collection JurisClasseur ; implique
+    type_doc=DOCTRINE si aucun type n'est donné. Les _COLLECTION_POOL premiers résultats sont examinés.
+    """
     sort = "SCORE" if tri == "pertinence" else "DOCUMENT_DATE"
+    collection = collection.strip()
+    if collection and not type_doc:
+        type_doc = "DOCTRINE"
     filters = None
     if type_doc:
         filters = [{"name": "typeDoc", "values": [_api_type_doc(type_doc)]}]
-    response = client.search(requete, filters=filters, sort=sort, size=limite)
-    return _format_search_results(response)
+    if not collection:
+        response = client.search(requete, filters=filters, sort=sort, size=limite)
+        return _format_search_results(response)
+    response = client.search(requete, filters=filters, sort=sort, size=max(limite, _COLLECTION_POOL))
+    seen = response.data.hits
+    kept = [h for h in seen if _in_collection(h, collection)]
+    response.data.hits = kept[:limite]
+    header = (f"**{len(kept)} résultat(s) de la collection « {collection} »** parmi les {len(seen)} premiers "
+              f"examinés (sur {response.data.total}) — filtre local")
+    if not kept:
+        found = _collection_counts(seen)
+        return header + ".\n" + ("Collections présentes : " + " ; ".join(f"{k} ({n})" for k, n in found[:8])
+                                 if found else "Aucune collection JurisClasseur dans ces résultats.")
+    return _format_search_results(response, header=header)
 
 
 def _rechercher_decision_impl(
@@ -691,17 +801,26 @@ def _lire_doctrine_impl(
     client: Lex360Client,
     doc_id: str,
     sections: list[str] | None = None,
+    paragraphes: str = "",
+    page: int = 1,
+    max_car: int = legis.DEFAULT_CAP,
 ) -> str:
     """Implémentation de l'outil lire_doctrine.
 
-    - sections=None  : ToC JSON (économe en tokens, à appeler en premier)
+    - sections=None  : ToC JSON (économe en tokens, à appeler en premier ; non paginée)
     - sections=[uid] : markdown des sous-arbres demandés (avec breadcrumb)
     - sections=["*"] : markdown complet
+    - paragraphes="16-18" : paragraphes « § n » d'un fascicule (prioritaire sur `sections`)
+    Le markdown est paginé (~max_car caractères, `page=`).
     """
-    result = client.get_doctrine(doc_id, sections=sections)
+    if paragraphes.strip():
+        nums = parse_paragraph_spec(paragraphes)  # ValueError → message clair (voir l'outil)
+        result = client.get_doctrine(doc_id, sections=sections, paragraphs=nums)
+    else:
+        result = client.get_doctrine(doc_id, sections=sections)
     if isinstance(result, dict):
         return json.dumps(result, ensure_ascii=False, indent=2)
-    return result
+    return legis.paginate(result, max_car, page, hint=f"(même appel avec `page={page + 1}`)")
 
 
 def _lire_decision_impl(client: Lex360Client, doc_id: str) -> str:
@@ -1045,7 +1164,10 @@ def lister_codes(filtre: str = "") -> str:
         "CONVENTION_COLLECTIVE. Tri par 'pertinence' (défaut) ou 'date'. "
         "Exemples : rechercher(\"licenciement économique\", type_doc=\"DOCTRINE\") ; "
         "rechercher(\"IDCC 1486\", type_doc=\"CONVENTION_COLLECTIVE\"). "
-        "Question de fond : commencez par type_doc=\"DOCTRINE\" pour trouver le fascicule JurisClasseur. "
+        "Question de fond : commencez par type_doc=\"DOCTRINE\" pour trouver le fascicule JurisClasseur ; chaque "
+        "résultat de doctrine donne sa collection, son n° de fascicule, ses auteurs et sa date de mise à jour. "
+        "`collection` (ex. \"Travail Traité\", \"JCl. Civil Code\" ou un code ENOI_…) ne garde que cette collection "
+        "(filtre local sur les 50 premiers résultats). "
         "Pour lire un article de code ou un texte de loi déjà identifié, préférez lire_texte_legal (pas de recherche préalable)."
     ),
 )
@@ -1054,13 +1176,14 @@ def rechercher(
     type_doc: str = "",
     limite: int = 10,
     tri: str = "pertinence",
+    collection: Annotated[str, Field(description="Collection JurisClasseur (libellé, même partiel, ou code ENOI_…) ; implique type_doc=DOCTRINE.")] = "",
 ) -> str:
     """Recherche full-text sur Lexis 360."""
     try:
         client = _get_client()
-        return _rechercher_impl(client, requete, type_doc=type_doc, limite=limite, tri=tri)
+        return _rechercher_impl(client, requete, type_doc=type_doc, limite=limite, tri=tri, collection=collection)
     except Exception as e:
-        return _handle_error(e, doctrine=_api_type_doc(type_doc).strip().upper() == "DOCTRINE")
+        return _handle_error(e, doctrine=bool(collection.strip()) or _api_type_doc(type_doc).strip().upper() == "DOCTRINE")
 
 
 @_tool(
@@ -1089,16 +1212,29 @@ def rechercher_decision(numero: str, strict: bool = True) -> str:
         "Avec `sections=[\"s2\",\"s4.1\"]` : retourne le markdown des "
         "sous-arbres demandés (chaque section inclut ses descendants et est "
         "préfixée par un commentaire breadcrumb). "
-        "Avec `sections=[\"*\"]` : retourne le document entier en Markdown. "
-        "Fast-path : un document court ou sans titres retourne directement "
+        "Avec `sections=[\"*\"]` : retourne le document entier en Markdown (à éviter : un fascicule dépasse "
+        "souvent 100 000 caractères). Pour un fascicule, la table des matières indique aussi la première "
+        "publication, la dernière mise à jour, la plage des paragraphes et les § mis à jour ; "
+        "`paragraphes=\"16-18\"` (ou \"16,22\") lit des § précis, avec leurs notes de mise à jour "
+        "(utile pour un renvoi « V. n° 16 »). Markdown paginé : ~8 000 caractères (`max_car`), "
+        "`page=2` pour la suite. Fast-path : un document court ou sans titres retourne directement "
         "le markdown complet."
     ),
 )
-def lire_doctrine(doc_id: str, sections: list[str] | None = None) -> str:
-    """ToC JSON par défaut, ou markdown des sections demandées."""
+def lire_doctrine(
+    doc_id: str,
+    sections: list[str] | None = None,
+    paragraphes: Annotated[str, Field(description="Paragraphes « § » d'un fascicule : « 16 », « 16-18 », « 16,22 » (40 au plus).")] = "",
+    page: int = 1,
+    max_car: Annotated[int, Field(description="Taille de page en caractères (défaut 8000).")] = 8000,
+) -> str:
+    """ToC JSON par défaut, ou markdown des sections ou paragraphes demandés."""
     try:
         client = _get_client()
-        return _lire_doctrine_impl(client, doc_id, sections=sections)
+        return _lire_doctrine_impl(client, doc_id, sections=sections, paragraphes=paragraphes,
+                                   page=page, max_car=max_car)
+    except ValueError as e:
+        return f"❌ {e}"
     except Exception as e:
         return _handle_error(e)
 
@@ -1122,8 +1258,8 @@ def lire_decision(doc_id: str) -> str:
 @_tool(
     description=(
         "Métadonnées enrichies d'un document : titre, type, date, auteur, "
-        "juridiction, solution, thématique. "
-        "Fonctionne pour tous types de documents."
+        "juridiction, solution, thématique ; pour un fascicule JurisClasseur : collection, n° de fascicule, "
+        "auteurs, date de dernière mise à jour. Fonctionne pour tous types de documents."
     ),
 )
 def metadata_document(doc_id: str) -> str:

@@ -234,3 +234,90 @@ class TestLireDoctrineImpl:
         assert "Quelques mots." in out
         with pytest.raises(json.JSONDecodeError):
             json.loads(out)
+
+
+# ──────────────────────────────────────────────
+# Fascicule JurisClasseur : dates, paragraphes « § », pagination
+# ──────────────────────────────────────────────
+
+# Forme du HTML Lexis d'un fascicule (contenu fictif) : en-tête `dateDoc`, accès aux mises à jour,
+# paragraphes `<span class="pnum">§ n </span>`, bloc de mise à jour titré « § n… » après le paragraphe.
+FASCICULE_HTML = (
+    '<html><body><div class="bold fascInfos">JurisClasseur Exemple</div>'
+    '<div class="dateDoc"><span>Première publication : 15 février 2023</span><br/>'
+    '<span>Dernière mise à jour : 1er mars 2026</span></div>'
+    '<div><p>Accès direct aux sections mises à jour</p>'
+    '<p>Mise à jour du 1er mars 2026 - § 2 Régime. Conditions</p></div>'
+    '<h2>Introduction</h2>'
+    '<div><a class="noColor paraNum" name="PNUM_1"><span class="pnum">§ 1 </span></a>'
+    '<span>Notion. ' + "Texte du premier paragraphe. " * 40 + '</span></div>'
+    '<h2>I. Régime</h2>'
+    '<div><a class="noColor paraNum" name="PNUM_2"><span class="pnum">§ 2 </span></a>'
+    '<span>Conditions. ' + "Texte du deuxième paragraphe. " * 40 + '</span>'
+    '<p>Suite du deuxième paragraphe.</p></div>'
+    '<h3>§ 2 Régime. Conditions</h3><p>Note de mise à jour : arrêt récent.</p>'
+    '<div><a class="noColor paraNum" name="PNUM_3"><span class="pnum">§ 3 </span></a>'
+    '<span>Effets. ' + "Texte du troisième paragraphe. " * 40 + '</span></div>'
+    '<h2>II. Sanctions</h2>'
+    '<div><a class="noColor paraNum" name="PNUM_12"><span class="pnum">§ 12 </span></a>'
+    '<span>Sanctions. ' + "Texte du douzième paragraphe. " * 40 + '</span></div>'
+    '</body></html>'
+)
+
+
+def _fascicule_client():
+    from tests.conftest import sse_stream, stub_client
+    return stub_client(get_text=sse_stream(FASCICULE_HTML))
+
+
+class TestFascicule:
+
+    def test_toc_carries_dates_and_paragraph_range(self):
+        from lex360.mcp_server import _lire_doctrine_impl
+        data = json.loads(_lire_doctrine_impl(_fascicule_client(), "EN_TEST"))
+        assert data["premiere_publication"] == "15 février 2023"
+        assert data["derniere_mise_a_jour"] == "1er mars 2026"
+        assert data["paragraphes"] == "§ 1 à § 12"
+        assert data["paragraphes_mis_a_jour"] == [2]
+        assert list(data)[-1] == "sections" and data["sections"][0]["title"] == "Introduction"
+
+    def test_paragraph_with_its_update_block(self):
+        from lex360.mcp_server import _lire_doctrine_impl
+        out = _lire_doctrine_impl(_fascicule_client(), "EN_TEST", paragraphes="2")
+        assert out.startswith("<!-- § 2 — I. Régime -->\n§ 2")
+        assert "Suite du deuxième paragraphe." in out
+        assert "Note de mise à jour : arrêt récent." in out  # bloc « § 2 » rattaché
+        assert "premier paragraphe" not in out and "troisième" not in out
+
+    def test_paragraph_ranges_and_missing(self):
+        from lex360.mcp_server import _lire_doctrine_impl
+        out = _lire_doctrine_impl(_fascicule_client(), "EN_TEST", paragraphes="§ 1 à 3, 12, 99")
+        for n in (1, 2, 3, 12):
+            assert f"<!-- § {n} — " in out
+        assert "<!-- § 99 not found -->" in out
+        assert out.count("\n\n---\n\n") == 4
+        assert "<!-- § 12 — II. Sanctions -->" in out
+
+    @pytest.mark.parametrize("spec, expected", [
+        ("16", [16]), ("16-18", [16, 17, 18]), ("16 à 18", [16, 17, 18]), ("18-16", [16, 17, 18]),
+        ("16,22 ; 30–31", [16, 22, 30, 31]), ("§ 5", [5]), ("1-500", list(range(1, 41))),
+    ])
+    def test_parse_paragraph_spec(self, spec, expected):
+        from lex360.text import parse_paragraph_spec
+        assert parse_paragraph_spec(spec) == expected
+
+    @pytest.mark.parametrize("spec", ["abc", "", "16-x"])
+    def test_parse_paragraph_spec_rejects(self, spec):
+        from lex360.text import parse_paragraph_spec
+        with pytest.raises(ValueError):
+            parse_paragraph_spec(spec)
+
+    def test_markdown_is_paginated(self):
+        from lex360.mcp_server import _lire_doctrine_impl
+        c = _fascicule_client()
+        p1 = _lire_doctrine_impl(c, "EN_TEST", sections=["*"], max_car=1000)
+        assert "_[page 1/" in p1 and "`page=2` pour la suite" in p1
+        p2 = _lire_doctrine_impl(c, "EN_TEST", sections=["*"], max_car=1000, page=2)
+        assert "_[page 2/" in p2 and p2 != p1
+        # défaut 8000 : sections courtes non paginées
+        assert "_[page" not in _lire_doctrine_impl(c, "EN_TEST", sections=["s1"])

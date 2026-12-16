@@ -22,6 +22,50 @@ EXPECTED_TOOLS = {
     "jurisprudence_citant", "doctrine_liee", "lister_codes", "diagnostic", "signaler_probleme",
 }
 
+# Métadonnées d'un fascicule (structure de docs/api-lexis360.md, « metadata d'encyclopédie »).
+FASCICULE_META = {
+    "_id": "EN_KEJC-238100_0KR8",
+    "doctrine": {"thematique": "Public"},
+    "document": {
+        "date": 1719792000000, "docIdStable": "EN_KEJC-238100_0KR8", "id": "EN_KEJC-238100_0KR8",
+        "title": "Fasc. 212 : Droit de l'eau en Alsace-Moselle", "type": "DOCTRINE_FASCICULE",
+        "signatures": ["ENOI_ELNFAL0|212"],
+    },
+    "encyclo": {
+        "type": "FASCICULE", "codePublication": "ENOI_ELNFAL0",
+        "codePublicationLabel": "JurisClasseur Alsace-Moselle", "matricule": "212",
+        "auteur": ["Elsa WOELFLI", "Jean-Materne STAUB"], "typeContribution": "COMMENTAIRE",
+    },
+    "from": "rdf",
+}
+
+
+def _hit(id_, type_, title, encyclo=None, revue=None, signatures=()):
+    src = {"document": {"id": id_, "type": type_, "title": title, "date": 1771372800000,
+                        "signatures": list(signatures)}}
+    if encyclo:
+        src["encyclo"] = encyclo
+    if revue:
+        src["revue"] = revue
+    return {"id": id_, "score": 1.0, "source": src}
+
+
+def doctrine_search_response() -> dict:
+    """Réponse de /search typeDoc=DOCTRINE (forme observée : clés encyclo / revue des hits, sans agrégats)."""
+    tt = {"codePublication": "ENOI_ELNFTT0", "codePublicationLabel": "JurisClasseur Travail Traité"}
+    return {"data": {"total": 1234, "hits": [
+        _hit("EN_TT_1", "DOCTRINE_FASCICULE", "Fasc. 18-40 : Droit disciplinaire",
+             {**tt, "matricule": "18-40", "type": "FASCICULE", "auteur": ["Jeanne DUPONT"]}),
+        _hit("EF_TT_2", "DOCTRINE_SYNTHESE", "Synthèse - Exécution du contrat de travail",
+             {**tt, "type": "SYNTHESE"}, signatures=["ENOI_ELNFTT0|100"]),
+        _hit("EN_CC_3", "DOCTRINE_FASCICULE", "Fasc. 10 : Responsabilité",
+             {"codePublication": "ENOI_ELNFCC0", "codePublicationLabel": "JurisClasseur Civil Code",
+              "matricule": "10", "type": "FASCICULE",
+              "auteur": ["Paul MARTIN", "Anne PETIT", "Luc ROUX", "Marc BLANC"]}),
+        _hit("PS_REV_4", "DOCTRINE_REVUE", "Être ou ne pas être une sanction disciplinaire",
+             revue={"matiere": "La Semaine Juridique - Social (JCP S)", "numeroLabel": "46"}),
+    ]}}
+
 
 # ──────────────────────────────────────────────
 # Déclaration des outils
@@ -71,6 +115,12 @@ class TestToolDeclarations:
         nature = TOOLS["lire_texte_legal"].parameters["properties"]["nature"]
         enum = next(x["enum"] for x in nature["anyOf"] if "enum" in x)
         assert {"loi", "ordonnance", "décret", "arrêté", "circulaire", "convention collective"} <= set(enum)
+
+    def test_doctrine_tools_parameters(self):
+        assert "collection" in TOOLS["rechercher"].parameters["properties"]
+        props = TOOLS["lire_doctrine"].parameters["properties"]
+        assert {"sections", "paragraphes", "page", "max_car"} <= set(props)
+        assert TOOLS["lire_doctrine"].parameters["required"] == ["doc_id"]
 
     def test_deprecated_alias_says_so(self):
         desc = TOOLS["lire_article_code"].description
@@ -144,6 +194,51 @@ class TestToolsOffline:
         meta = json.loads((FIXTURES / "metadata_cpc700.json").read_text(encoding="utf-8"))
         out = mcp_server._metadata_document_impl(stub_client(get=meta["LG_SLD-LEGIARTI000045268436_0WJN"]), "X")
         assert "titre" in out.lower() or "type" in out.lower()
+        assert "Dernière mise à jour" not in out and "Collection" not in out
+
+    def test_metadata_fascicule_shows_collection_number_and_update_date(self):
+        """Structure documentée dans docs/api-lexis360.md (« metadata d'encyclopédie »)."""
+        out = mcp_server._metadata_document_impl(stub_client(get=FASCICULE_META), "X")
+        assert "- **Collection** : JurisClasseur Alsace-Moselle (ENOI_ELNFAL0)" in out
+        assert "- **Fascicule n°** : 212" in out
+        assert "- **Auteur(s)** : Elsa WOELFLI, Jean-Materne STAUB" in out
+        assert "- **Dernière mise à jour** : 01/07/2024" in out or "- **Dernière mise à jour** : 30/06/2024" in out
+        assert "lire_texte_legal" in out  # rappel : vérifier le droit positif postérieur
+        # matricule absent : repris de document.signatures
+        meta = json.loads(json.dumps(FASCICULE_META))
+        meta["encyclo"]["matricule"] = ""
+        assert "- **Fascicule n°** : 212" in mcp_server._metadata_document_impl(stub_client(get=meta), "X")
+
+    def test_rechercher_doctrine_shows_collection_number_authors(self):
+        c = stub_client(post=doctrine_search_response())
+        out = mcp_server._rechercher_impl(c, "sanction disciplinaire", type_doc="DOCTRINE", limite=10)
+        assert c.transport.calls[0][2]["size"] == 10
+        assert "Collections : JurisClasseur Travail Traité (2) ; JurisClasseur Civil Code (1)" in out
+        assert "Collection : JurisClasseur Travail Traité — fasc. 18-40 — Jeanne DUPONT" in out
+        assert "Paul MARTIN, Anne PETIT, Luc ROUX et al." in out  # 3 auteurs au plus
+        assert "`DOCTRINE_FASCICULE` — mise à jour le " in out
+        assert "Collection : JurisClasseur Travail Traité — n° 100" in out  # synthèse, matricule en signature
+        assert "Revue : La Semaine Juridique - Social (JCP S), n° 46" in out
+        assert "1. **Fasc. 18-40 : Droit disciplinaire**" in out
+
+    @pytest.mark.parametrize("collection, ids", [
+        ("travail traite", ["EN_TT_1", "EF_TT_2"]),             # libellé partiel, sans accent
+        ("JCl. Civil Code", ["EN_CC_3"]),                         # préfixe « JCl. »
+        ("ENOI_ELNFTT0", ["EN_TT_1", "EF_TT_2"]),                 # code exact
+    ])
+    def test_rechercher_collection_filter(self, collection, ids):
+        c = stub_client(post=doctrine_search_response())
+        out = mcp_server._rechercher_impl(c, "q", collection=collection, limite=5)
+        body = c.transport.calls[0][2]
+        assert body["size"] == mcp_server._COLLECTION_POOL
+        assert body["filters"] == [{"name": "typeDoc", "values": ["DOCTRINE"]}]  # implicite
+        assert f"**{len(ids)} résultat(s) de la collection « {collection} »**" in out and "filtre local" in out
+        assert [i for i in ("EN_TT_1", "EF_TT_2", "EN_CC_3", "PS_REV_4") if f"`{i}`" in out] == ids
+
+    def test_rechercher_collection_without_match_lists_collections(self):
+        out = mcp_server._rechercher_impl(stub_client(post=doctrine_search_response()), "q", collection="Alsace")
+        assert "**0 résultat(s)" in out
+        assert "Collections présentes : JurisClasseur Travail Traité (2) ; JurisClasseur Civil Code (1)" in out
 
     def test_lire_decision_and_texte_return_plain_content(self):
         html = (FIXTURES / "article_1240.html").read_text(encoding="utf-8")

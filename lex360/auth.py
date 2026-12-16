@@ -19,6 +19,7 @@ from lex360.exceptions import (
     MalformedTokenError,
     MissingTokenError,
 )
+from lex360.private_files import restrict, write_private
 
 logger = logging.getLogger(__name__)
 
@@ -232,6 +233,7 @@ class TokenManager:
         self._file_state = "absent"
         if self._token_path.exists():
             self._file_state = "illisible"
+            restrict(self._token_path)  # jeton écrit en 0644 par une version antérieure
             try:
                 data = json.loads(self._token_path.read_text(encoding="utf-8"))
                 at = data.get("access_token")
@@ -261,7 +263,6 @@ class TokenManager:
         if refresh_token:
             self._refresh_token = _strip_token(refresh_token)
 
-        self._token_path.parent.mkdir(parents=True, exist_ok=True)
         data = {"access_token": access_token}
         if self._refresh_token:
             data["refresh_token"] = self._refresh_token
@@ -271,10 +272,9 @@ class TokenManager:
         if exp:
             data["expires_at"] = exp
 
-        self._token_path.write_text(
-            json.dumps(data, indent=2, ensure_ascii=False),
-            encoding="utf-8",
-        )
+        # Dossier 0700, fichier 0600 écrit atomiquement : le jeton n'est jamais lisible
+        # par un autre compte, ni à moitié écrit pour un lecteur parallèle.
+        write_private(self._token_path, json.dumps(data, indent=2, ensure_ascii=False))
         logger.info("Token sauvegardé dans %s", self._token_path)
 
     def set_token(self, token: str) -> None:

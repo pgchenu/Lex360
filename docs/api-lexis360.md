@@ -1299,3 +1299,9 @@ GET /api/document/metadata/EN_KEJC-238100_0KR8
 > - `from` vaut `"rdf"` pour les encyclopédies (vs `"countRenvois"` pour la jurisprudence Cass.).
 > - `document.signatures` : format `"{codePublication}|{matricule}"`.
 
+> **Hits de recherche doctrine** (observé en décembre 2026 sur une réponse `/search` conservée dans le cache local, sans nouvelle requête) :
+> - Les hits `DOCTRINE_FASCICULE` et `DOCTRINE_SYNTHESE` portent une clé `encyclo` de même forme (`codePublication`, `codePublicationLabel`, `matricule`, `type` = `FASCICULE`/`SYNTHESE`, `typeContribution`, `auteur`) ; une synthèse peut n’avoir le numéro que dans `document.signatures`. Les `DOCTRINE_REVUE` portent `revue` (`matiere`, `numeroLabel`…).
+> - `document.date` d’un fascicule = « Dernière mise à jour » affichée en tête du document (`<div class="dateDoc">`) ; `taxo.contrib_date` = « Première publication ». `taxo.author_name` ne contient que des codes (`lnf:dsc#APP_…`) : les noms sont dans `encyclo.auteur`.
+> - La réponse de `/search` ne contient **pas** les agrégats demandés dans `aggregations` (clés `total`, `totalText`, `maxScore`, `hits`, `combining`, `ner_service` seulement) : les facettes passent par `/aggregate`. Le nom du **filtre** par collection d’encyclopédie (pendant de l’agrégat `CODEPUBLICATIONENCYCLO`) n’a pas été établi ; `rechercher(collection=…)` filtre donc côté client.
+> - Dans le HTML d’un fascicule, chaque paragraphe numéroté commence par `<span class="pnum">§ n </span>` ; les notes de mise à jour sont des blocs titrés « § n … » placés après le paragraphe, listés en tête (« Mise à jour du … - § n … »).
+

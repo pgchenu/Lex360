@@ -118,8 +118,8 @@ Les outils de législation (`lex360/legis.py`) sont conçus pour un agent : le t
 
 | Outil | Paramètres | Description |
 |-------|-----------|-------------|
-| `guide` | `contexte_juridique: str = ""` | Recommande les outils selon le contexte juridique (à appeler en premier). Sans argument : panorama général. |
-| `rechercher` | `requete: str`, `type_doc: str = ""`, `limite: int = 10`, `tri: str = "pertinence"` | Recherche full-text. `type_doc` : `JURISPRUDENCE`, `DOCTRINE`, `REVUES`, `FICHES_PRATIQUES`, `CODES`, `LEGISLATION_FRANCAISE`, `JORF`, `CONVENTION_COLLECTIVE` (les anciens `SOURCES_CODE`, `SOURCES_LEGISLATION` sont convertis). Tri par `pertinence` ou `date`. Retourne titre, type, date et `doc_id`. |
+| `guide` | `contexte_juridique: str = ""` | Recommande les outils selon le contexte juridique (à appeler en premier) et rappelle la méthode « JurisClasseur d’abord » (fascicule, puis textes en vigueur, jurisprudence, revues). Sans argument : panorama général. |
+| `rechercher` | `requete: str`, `type_doc: str = ""`, `limite: int = 10`, `tri: str = "pertinence"`, `collection: str = ""` | Recherche full-text. `type_doc` : `JURISPRUDENCE`, `DOCTRINE`, `REVUES`, `FICHES_PRATIQUES`, `CODES`, `LEGISLATION_FRANCAISE`, `JORF`, `CONVENTION_COLLECTIVE` (les anciens `SOURCES_CODE`, `SOURCES_LEGISLATION` sont convertis). Tri par `pertinence` ou `date`. Retourne titre, type, date et `doc_id` ; pour la doctrine, aussi la collection (`encyclo.codePublicationLabel`), le n° de fascicule (`encyclo.matricule`, sinon `document.signatures`), les auteurs (3 au plus), la date libellée « mise à jour » pour un fascicule, la revue et son numéro pour un article de revue, et en tête les collections représentées. `collection` (libellé même partiel, sans accents ni préfixe « JurisClasseur »/« JCl. », ou code `ENOI_…`) : **filtre local** sur les 50 premiers résultats (implique `type_doc=DOCTRINE`) — aucun filtre API par collection d’encyclopédie n’est documenté, et la réponse de `/search` ne contient pas les agrégats demandés (`CODEPUBLICATIONENCYCLO` reste inexploité). |
 | `rechercher_decision` | `numero: str`, `strict: bool = True` | Recherche par numéro : pourvoi (`22-84.760`), JurisData (`2025-017611`), RG (`19/01466`). `strict=True` ne garde que les décisions portant ce numéro ; `False` inclut celles qui le citent. |
 
 ### Législation et réglementation
@@ -144,9 +144,9 @@ Champs communs de ciblage (tous optionnels, aucun obligatoire individuellement) 
 
 | Outil | Paramètres | Description |
 |-------|-----------|-------------|
-| `lire_doctrine` | `doc_id: str`, `sections: list[str] \| None = None` | Fascicule JurisClasseur ou article de revue (`EN_*`, `PS_*`, `FP_*`). Sans `sections` : table des matières JSON (uid hiérarchiques `s1`, `s1.1`, `s2`…) économe en jetons. Avec `sections=["s2","s4.1"]` : Markdown des sous-arbres demandés. Avec `["*"]` : document entier. Un document court ou sans titres est renvoyé en entier. |
+| `lire_doctrine` | `doc_id: str`, `sections: list[str] \| None = None`, `paragraphes: str = ""`, `page: int = 1`, `max_car: int = 8000` | Fascicule JurisClasseur ou article de revue (`EN_*`, `PS_*`, `FP_*`). Sans `sections` : table des matières JSON (uid hiérarchiques `s1`, `s1.1`, `s2`…) économe en jetons, non paginée ; pour un fascicule, elle porte aussi `premiere_publication`, `derniere_mise_a_jour` (lues dans l’en-tête `dateDoc`), `paragraphes` (« § 1 à § 148 ») et `paragraphes_mis_a_jour`. Avec `sections=["s2","s4.1"]` : Markdown des sous-arbres demandés. Avec `["*"]` : document entier. `paragraphes="16-18"` (ou `"16,22"`, 40 au plus, prioritaire sur `sections`) : les paragraphes `§ n` (rendus en début de ligne depuis `<span class="pnum">`), chacun avec ses blocs de mise à jour (titres « § n… ») et précédé de sa section. Tout Markdown est paginé comme `lire_texte_legal` (`page=`). Un document court ou sans titres est renvoyé en entier. |
 | `lire_decision` | `doc_id: str` | Texte brut d’une décision : cassation (`JP_*`), cours d’appel (`JU_*`), autres juridictions (`JK_*`). |
-| `metadata_document` | `doc_id: str` | Titre, type, date, auteur, juridiction, solution, thématique. Tous types de documents. |
+| `metadata_document` | `doc_id: str` | Titre, type, date, auteur, juridiction, solution, thématique. Pour un fascicule : collection (libellé et code `ENOI_…`), n° de fascicule, auteurs, et `document.date` libellée « Dernière mise à jour » (même valeur que l’en-tête « Dernière mise à jour » du fascicule). Tous types de documents. |
 
 ### Navigation inter-documents
 

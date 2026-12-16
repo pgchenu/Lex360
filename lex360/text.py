@@ -487,6 +487,88 @@ def extract_sections(
     return "\n\n---\n\n".join(parts)
 
 
+# --- Fascicules JurisClasseur : paragraphes numérotés (§) et dates ---
+
+# Un paragraphe de fascicule est rendu en début de ligne « § 16 Diversité des sanctions… »
+# (`<span class="pnum">§ 16 </span>` dans le HTML de Lexis). Les blocs « Mise à jour » propres
+# à un paragraphe sont des titres « ## § 16Exercice du pouvoir… » placés après lui.
+_PNUM_RE = re.compile(r"^(#{1,6}\s+)?§\s*(\d+)(?!\d)")
+_MAX_PARAGRAPHS = 40
+
+
+def parse_paragraph_spec(spec: str) -> list[int]:
+    """« 16 », « 16-18 », « 16, 22, 30-31 » → numéros triés (au plus 40). ValueError si illisible."""
+    out: set[int] = set()
+    spec = re.sub(r"\s*(?:-|–|\bà\b)\s*", "-", (spec or "").replace("§", " ").strip())
+    for part in re.split(r"[,;\s]+", spec):
+        if not part:
+            continue
+        m = re.fullmatch(r"(\d+)(?:[-–à](\d+))?", part)
+        if not m:
+            raise ValueError(f"Paragraphe illisible : « {part} » (ex. « 16 », « 16-18 », « 16,22 »).")
+        a, b = int(m.group(1)), int(m.group(2) or m.group(1))
+        if b < a:
+            a, b = b, a
+        out.update(range(a, min(b, a + _MAX_PARAGRAPHS) + 1))
+    if not out:
+        raise ValueError("Indiquez au moins un numéro de paragraphe (ex. « 16 » ou « 16-18 »).")
+    return sorted(out)[:_MAX_PARAGRAPHS]
+
+
+def extract_paragraphs(full_markdown: str, numbers: list[int]) -> str:
+    """Markdown des paragraphes « § n » demandés (avec leurs blocs de mise à jour).
+
+    Un paragraphe court de sa ligne « § n » jusqu'au prochain « § m » ou au prochain titre
+    qui n'est pas un bloc de mise à jour de ce même paragraphe. Chaque groupe est précédé
+    du dernier titre de section rencontré. Numéros absents : `<!-- § n not found -->`.
+    """
+    wanted = set(numbers)
+    blocks: dict[int, list[str]] = {}
+    heading = ""
+    current: int | None = None
+    for line in full_markdown.split("\n"):
+        m = _PNUM_RE.match(line)
+        if m:
+            current = int(m.group(2))
+            if current in wanted and current not in blocks:
+                blocks[current] = [f"<!-- § {current}" + (f" — {heading}" if heading else "") + " -->"]
+        elif _HEADING_LINE_RE.match(line):
+            current = None
+            heading = line.lstrip("#").strip()
+        if current in wanted:
+            blocks[current].append(line)
+    parts = []
+    for n in sorted(wanted):
+        parts.append("\n".join(blocks[n]).rstrip() if n in blocks else f"<!-- § {n} not found -->")
+    return "\n\n---\n\n".join(parts)
+
+
+_DATE_FR = r"(\d{1,2}(?:er)?\s+[^\W\d_]+\s+\d{4})"
+
+
+def fascicule_info(full_markdown: str) -> dict:
+    """Dates (première publication, dernière mise à jour), plage des § et § mis à jour d'un fascicule.
+
+    Lues dans l'en-tête rendu (« Première publication : 15 février 2023 Dernière mise à jour :
+    18 février 2026 », « Mise à jour du … - § 16 … »). Clés absentes si l'information manque.
+    """
+    info: dict = {}
+    head = full_markdown[:6000]
+    for key, label in (("premiere_publication", "Première publication"),
+                       ("derniere_mise_a_jour", "Dernière mise à jour")):
+        m = re.search(label + r"\s*:\s*" + _DATE_FR, head)
+        if m:
+            info[key] = m.group(1)
+    nums = [int(m.group(2)) for line in full_markdown.split("\n")
+            if (m := _PNUM_RE.match(line)) and not m.group(1)]
+    if nums:
+        info["paragraphes"] = f"§ {min(nums)} à § {max(nums)}"
+    updated = sorted({int(n) for n in re.findall(r"^Mise à jour du [^\n]*? - §\s*(\d+)", full_markdown, re.M)})
+    if updated:
+        info["paragraphes_mis_a_jour"] = updated
+    return info
+
+
 # --- Rendu Markdown des tableaux ---
 
 def _table_to_markdown(table: Tag) -> str:

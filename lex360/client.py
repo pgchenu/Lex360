@@ -166,12 +166,16 @@ class Lex360Client:
         doc_id: str,
         *,
         sections: list[str] | None = None,
+        paragraphs: list[int] | None = None,
     ) -> str | dict:
         """
         Lecture ToC-first d'un document de doctrine.
 
         - sections=None : retourne la ToC sous forme de dict
-          ({"doc_id", "title", "char_count_total", "sections": [...]}).
+          ({"doc_id", "title", "char_count_total", "sections": [...]}), complétée pour un
+          fascicule des dates de publication / mise à jour et de la plage des paragraphes.
+        - paragraphs=[16, 17] : markdown des paragraphes « § n » d'un fascicule (prioritaire
+          sur `sections`).
         - sections=["*"] : retourne le markdown complet.
         - sections=[uid, ...] : retourne le markdown des sous-arbres demandés,
           chacun préfixé par un commentaire breadcrumb. Les UIDs inconnus sont
@@ -187,14 +191,20 @@ class Lex360Client:
             build_toc,
             toc_to_dict,
             extract_sections,
+            extract_paragraphs,
+            fascicule_info,
         )
 
         html = get_content(self.transport, doc_id)
         markdown = html_to_markdown(html)
-        roots, by_uid = build_toc(html)
+
+        if paragraphs:
+            return extract_paragraphs(markdown, paragraphs)
 
         if sections == ["*"]:
             return markdown
+
+        roots, by_uid = build_toc(html)
 
         if sections:
             return extract_sections(markdown, sections, roots, by_uid)
@@ -202,7 +212,13 @@ class Lex360Client:
         if not roots or len(markdown) < _TOC_FALLBACK_THRESHOLD:
             return markdown
 
-        return toc_to_dict(roots, markdown, doc_id=doc_id)
+        toc = toc_to_dict(roots, markdown, doc_id=doc_id)
+        info = fascicule_info(markdown)
+        if info:
+            # Après l'en-tête, avant la liste des sections (plus lisible dans le JSON).
+            toc = {**{k: toc[k] for k in ("doc_id", "title", "char_count_total")}, **info,
+                   "sections": toc["sections"]}
+        return toc
 
     # ──────────────────────────────────────────────
     # Navigation / liens (→ JSON)

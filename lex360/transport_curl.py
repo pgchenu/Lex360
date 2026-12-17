@@ -58,6 +58,10 @@ RETRYABLE_CURL_CODES = frozenset({7, 16, 18, 28, 35, 52, 55, 56, 92})
 RETRYABLE_STATUS = frozenset({502, 503, 504})
 MAX_RETRY_AFTER = 2.0  # secondes : au-delà, on n'attend pas un 429
 MIN_USEFUL_ATTEMPT = 0.4  # secondes de budget restant en dessous desquelles on abandonne
+# Une tentative n'est « écourtée par le budget » que si son plafond a perdu plus de cette
+# fraction : quelques ms rognées (machine lente, reprises qui débordent un peu) ne changent
+# pas la nature de l'expiration, qui reste « aucun octet reçu » ou « bloqué ».
+BUDGET_CLIP_FRACTION = 0.1
 CURL_CERT_VERIFY_FAILED = 60  # « unable to get local issuer certificate », etc.
 
 # Variables d'environnement désignant un fichier de certificats racines, par priorité.
@@ -196,7 +200,7 @@ def _timeout_kind(e: BaseException, clipped: bool) -> tuple[str, int | None]:
 
     connect : connexion (DNS, TCP, TLS) non établie dans le délai ; no_byte : aucun
     octet de corps ; stall : des octets reçus, puis plus rien ; budget : délai de la
-    tentative réduit au reste du budget de l'appel.
+    tentative nettement réduit (voir BUDGET_CLIP_FRACTION) au reste du budget de l'appel.
     """
     msg = str(e)
     m = _BYTES_RE.search(msg)
@@ -442,7 +446,8 @@ class CurlCffiTransport:
                 dt = time.monotonic() - t0
                 kind = None
                 if _is_timeout(e):
-                    kind, nbytes = _timeout_kind(e, clipped=timeout < attempt - 1e-6)
+                    clipped = timeout < attempt * (1 - BUDGET_CLIP_FRACTION)
+                    kind, nbytes = _timeout_kind(e, clipped=clipped)
                     kinds.append(kind)
                     outcome = f"{_timeout_label(kind, nbytes)} (curl 28)"
                 else:

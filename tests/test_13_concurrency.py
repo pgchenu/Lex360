@@ -99,7 +99,9 @@ def test_event_loop_stays_responsive_during_a_slow_call(slow_decision):
         return lags
 
     lags = asyncio.run(main())
-    assert len(lags) >= 20 and max(lags) < 0.1 * TIME_SLACK, (len(lags), max(lags))
+    # ≤ 50 tours de 10 ms en 0,5 s ; le nombre baisse si asyncio.sleep déborde (runners
+    # macOS : +70 ms observés), d'où la borne basse divisée par la marge.
+    assert len(lags) >= 20 / TIME_SLACK and max(lags) < 0.1 * TIME_SLACK, (len(lags), max(lags))
 
 
 def test_limiter_caps_simultaneous_network_calls(slow_decision):

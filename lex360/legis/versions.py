@@ -99,8 +99,13 @@ def _fill_missing_dates(client, v: LegisVersion) -> None:
 def version_at(vl: VersionLookup, date_iso: str) -> tuple[LegisVersion | None, str]:
     """Version en vigueur à `date_iso` parmi les versions connues, ou (None, explication)."""
     ms = iso_to_ms(date_iso)
-    for v in vl.versions:
-        if (v.debut_ms or 0) <= ms < (v.fin_ms or 4e13):
+    for v, following in itertools.zip_longest(vl.versions, vl.versions[1:]):
+        # Fin inconnue : « en vigueur » pour la dernière version ; pour une autre, elle prend fin
+        # au plus tard au début de la suivante, sans certitude (une version peut manquer entre les deux).
+        end = v.fin_ms or (following.debut_ms if following else None) or 4e13
+        if (v.debut_ms or 0) <= ms < end:
+            if v.fin_ms is None and following:
+                return None, f"la date de fin de la version du {ms_date(v.debut_ms) or '?'} (`{v.id}`) est inconnue"
             return v, ""
     first = vl.versions[0].debut_ms if vl.versions else None
     if first and ms < first:

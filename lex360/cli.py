@@ -5,6 +5,7 @@ La recherche et la lecture passent par le serveur MCP (`lex360-mcp`).
 
 from __future__ import annotations
 
+import getpass
 import sys
 
 import click
@@ -26,13 +27,17 @@ def main():
 
 
 @main.command()
-@click.option("--token", "-t", help="Token JWT à sauvegarder")
+@click.option("--token", "-t", help="Token JWT à sauvegarder (reste dans l'historique du terminal : "
+                                    "préférez la saisie masquée, sans cette option)")
 def login(token):
     """Sauvegarde un token JWT pour l'authentification."""
     tm = TokenManager()
     if token is None:
-        click.echo("Collez votre access_token (depuis le localStorage du navigateur) :")
-        token = sys.stdin.readline().strip()
+        invite = "Collez votre access_token (depuis le localStorage du navigateur)"
+        if sys.stdin.isatty():
+            token = getpass.getpass(f"{invite}, il ne s'affichera pas : ")
+        else:  # jeton envoyé par un tube : `pbpaste | lex360 login`
+            token = sys.stdin.readline()
 
     token = _strip_token(token or "")
     if not token or is_placeholder(token):

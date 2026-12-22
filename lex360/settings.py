@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 from pathlib import Path
 
@@ -18,6 +19,7 @@ def env_flag(name: str) -> bool:
 def env_float(name: str, default: float, lo: float, hi: float) -> float:
     """Valeur numérique bornée à [lo, hi] ; `default` si la variable est absente ou illisible."""
     try:
-        return min(hi, max(lo, float(os.environ.get(name, "") or default)))
+        value = float(os.environ.get(name, "") or default)
     except ValueError:
         return default
+    return default if math.isnan(value) else min(hi, max(lo, value))

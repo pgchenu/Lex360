@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 # --- Utilitaires ---
 
@@ -21,11 +21,21 @@ def ms_to_datetime(ms: int | None) -> datetime | None:
     return datetime.fromtimestamp(ms / 1000, UTC)
 
 
+class LexisModel(BaseModel):
+    """Objet renvoyé par Lexis : champs inconnus gardés, `null` traité comme un champ absent (sinon
+    un seul `null` ferait rejeter toute une page de résultats)."""
+    model_config = ConfigDict(extra="allow")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _null_is_absent(cls, data: Any) -> Any:
+        return {k: v for k, v in data.items() if v is not None} if isinstance(data, dict) else data
+
+
 # --- Documents : métadonnées ---
 
-class DocumentInfo(BaseModel):
+class DocumentInfo(LexisModel):
     """Informations du document (clé 'document' dans les metadata)."""
-    model_config = ConfigDict(extra="allow")
 
     id: str = ""
     kid: str = ""
@@ -49,9 +59,8 @@ class DocumentInfo(BaseModel):
         return ms_to_datetime(self.date)
 
 
-class JurisprudenceInfo(BaseModel):
+class JurisprudenceInfo(LexisModel):
     """Informations jurisprudence (clé 'jurisprudence')."""
-    model_config = ConfigDict(extra="allow")
 
     annee: int | None = None
     classe_juridiction: str = Field(default="", alias="classeJuridiction")
@@ -71,9 +80,8 @@ class JurisprudenceInfo(BaseModel):
     legi_ref: dict[str, Any] | None = Field(default=None, alias="legiRef")
 
 
-class EncycloInfo(BaseModel):
+class EncycloInfo(LexisModel):
     """Informations encyclopédie (clé 'encyclo')."""
-    model_config = ConfigDict(extra="allow")
 
     type: str = ""
     code_publication: str = Field(default="", alias="codePublication")
@@ -83,9 +91,8 @@ class EncycloInfo(BaseModel):
     type_contribution: str = Field(default="", alias="typeContribution")
 
 
-class RevueInfo(BaseModel):
+class RevueInfo(LexisModel):
     """Informations revue (clé 'revue')."""
-    model_config = ConfigDict(extra="allow")
 
     date: int | None = None
     matiere_code: str = Field(default="", alias="matiereCode")
@@ -99,14 +106,13 @@ class RevueInfo(BaseModel):
     has_pdf: bool = Field(default=False, alias="hasPdf")
 
 
-class DoctrineInfo(BaseModel):
+class DoctrineInfo(LexisModel):
     """Informations doctrine (clé 'doctrine')."""
-    model_config = ConfigDict(extra="allow")
 
     thematique: str = ""
 
 
-class DocumentMetadata(BaseModel):
+class DocumentMetadata(LexisModel):
     """Métadonnées complètes d'un document (/api/document/metadata/{docId})."""
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
@@ -122,9 +128,8 @@ class DocumentMetadata(BaseModel):
 
 # --- Recherche ---
 
-class SearchHitSource(BaseModel):
+class SearchHitSource(LexisModel):
     """Contenu source d'un résultat de recherche."""
-    model_config = ConfigDict(extra="allow")
 
     document: dict[str, Any] = Field(default_factory=dict)
     jurisprudence: dict[str, Any] | None = None
@@ -135,9 +140,8 @@ class SearchHitSource(BaseModel):
     encyclo: dict[str, Any] | None = None
 
 
-class SearchHit(BaseModel):
+class SearchHit(LexisModel):
     """Un résultat de recherche."""
-    model_config = ConfigDict(extra="allow")
 
     id: str
     score: float = 0
@@ -146,11 +150,11 @@ class SearchHit(BaseModel):
 
     @property
     def title(self) -> str:
-        return self.source.document.get("title", "")
+        return self.source.document.get("title") or ""
 
     @property
     def doc_type(self) -> str:
-        return self.source.document.get("type", "")
+        return self.source.document.get("type") or ""
 
     @property
     def date(self) -> int | None:
@@ -161,9 +165,8 @@ class SearchHit(BaseModel):
         return ms_to_datetime(self.date)
 
 
-class CombiningInfo(BaseModel):
+class CombiningInfo(LexisModel):
     """Informations de combining dans la réponse de recherche."""
-    model_config = ConfigDict(extra="allow")
 
     last_combining_offset: int = Field(default=0, alias="lastCombiningOffset")
     nb_hits_collected: int = Field(default=0, alias="nbHitsCollected")
@@ -171,9 +174,8 @@ class CombiningInfo(BaseModel):
     has_combined: bool = Field(default=False, alias="hasCombined")
 
 
-class SearchData(BaseModel):
+class SearchData(LexisModel):
     """Données de la réponse de recherche."""
-    model_config = ConfigDict(extra="allow")
 
     total: int = 0
     total_text: str = Field(default="", alias="totalText")
@@ -183,18 +185,16 @@ class SearchData(BaseModel):
     ner_service: dict[str, Any] | None = Field(default=None, alias="ner_service")
 
 
-class SearchResponse(BaseModel):
+class SearchResponse(LexisModel):
     """Réponse complète de /api/recherche//search."""
-    model_config = ConfigDict(extra="allow")
 
     data: SearchData = Field(default_factory=SearchData)
 
 
 # --- Navigation ---
 
-class NavigationLinkMeta(BaseModel):
+class NavigationLinkMeta(LexisModel):
     """Métadonnées d'un lien de navigation."""
-    model_config = ConfigDict(extra="allow")
 
     document: dict[str, Any] = Field(default_factory=dict)
     jurisprudence: dict[str, Any] | None = None
@@ -202,9 +202,8 @@ class NavigationLinkMeta(BaseModel):
     revue: dict[str, Any] | None = None
 
 
-class NavigationLink(BaseModel):
+class NavigationLink(LexisModel):
     """Un lien dans le volet droit (navigation)."""
-    model_config = ConfigDict(extra="allow")
 
     doc_id: str = Field(default="", alias="docId")
     title: str = ""
@@ -217,9 +216,8 @@ class NavigationLink(BaseModel):
         return ms_to_datetime(self.date)
 
 
-class NavigationSection(BaseModel):
+class NavigationSection(LexisModel):
     """Section du volet droit (liens groupés par type)."""
-    model_config = ConfigDict(extra="allow")
 
     title: str = ""
     qualif: str | None = None
@@ -228,9 +226,8 @@ class NavigationSection(BaseModel):
     links: list[NavigationLink] = Field(default_factory=list)
 
 
-class TimelineEntry(BaseModel):
+class TimelineEntry(LexisModel):
     """Une entrée de la frise chronologique."""
-    model_config = ConfigDict(extra="allow")
 
     doc_id: str | None = Field(default=None, alias="docId")
     doc_id_source: str | None = Field(default=None, alias="docIdSource")

@@ -156,6 +156,28 @@ def test_decision_by_number(mcp, lexis, pourvoi):
     assert lexis.last_search.filters == {"typeDoc": ["JURISPRUDENCE"]}
 
 
+def test_decision_count_is_that_of_the_matching_decisions(mcp, pourvoi):
+    assert mcp.call("rechercher_decision", numero="22-84.760").startswith("**2 résultats**")  # et non 3
+
+
+def test_decision_number_without_its_dot(mcp, pourvoi):
+    assert ids(mcp.call("rechercher_decision", numero="22-84760")) == ["JP_TITRE", "JP_SIGNATURE"]
+
+
+def test_partial_decision_number_does_not_match(mcp, lexis):
+    lexis.index("JURISPRUDENCE", [decision("JP_TITRE", "Cour de cassation – n° 22-84.760", "2024-06-28")])
+    assert mcp.call("rechercher_decision", numero="22-84.76") == "Aucun résultat trouvé."
+
+
+def test_null_fields_do_not_reject_the_results(mcp, lexis):
+    broken = decision("JP_NUL", "Arrêt", "2024-06-28")
+    broken["highlights"] = None
+    broken["source"]["document"]["signatures"] = None
+    untitled = {"id": "JP_SANS_TITRE", "source": {"document": {"title": None, "type": None}}, "score": None}
+    lexis.index("JURISPRUDENCE", [broken, untitled])
+    assert ids(mcp.call("rechercher", requete="arrêt", type_doc="JURISPRUDENCE")) == ["JP_NUL", "JP_SANS_TITRE"]
+
+
 def test_decision_by_number_not_strict_adds_citing_decisions(mcp, pourvoi):
     assert ids(mcp.call("rechercher_decision", numero="22-84.760", strict=False)) == [
         "JP_CITANTE", "JP_TITRE", "JP_SIGNATURE"]

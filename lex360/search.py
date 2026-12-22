@@ -13,15 +13,6 @@ from lex360.transport import Transport
 
 _POURVOI_RE = re.compile(r"^(\d{2})-(\d{2})(\d{3})$")  # n° de pourvoi écrit sans son point
 
-# Agrégations par défaut (toutes les facettes)
-DEFAULT_AGGREGATIONS = [
-    "TYPELITIGES", "CLASSEJURIDICTION", "ANNEE", "THEMATIQUE",
-    "CODEPUBLICATIONENCYCLO", "CODEPUBLICATIONJP", "MATIERE", "CODE",
-    "TYPEDOC", "NEWSTHEMATIQUE", "PARTIE", "OFFICIALPUBLICATIONS",
-    "CRITERESSELECTION", "COMMENTEDBY", "FILTRECONCLUSIONS",
-    "SOLUTIONJURIDIQUE", "LEGIREFDE", "LEGIFILTRE",
-]
-
 
 @dataclass(frozen=True)
 class TypeDoc:
@@ -85,8 +76,6 @@ def search(
     size: int = 10,
     date_from: str = "0",
     date_to: str | None = None,
-    aggregations: list[str] | None = None,
-    highlight: bool = True,
     relevance_profile: str | None = None,
     fields: list[str] | None = None,
 ) -> SearchResponse:
@@ -105,17 +94,19 @@ def search(
     # Demander plus de résultats si l'on doit en écarter
     api_size = size * 3 if keep else size
 
+    # Ni surlignage ni agrégations : inutilisés par Lex360, et `/search` ne renvoie jamais les
+    # agrégations (docs/api-lexis360.md) ; les facettes passent par `/aggregate`.
     body = {
         "q": query,
         "project": "all",
-        "highlight": highlight,
+        "highlight": False,
         "offset": offset,
         "size": api_size,
         "from": date_from,
         "to": date_to,
         "filters": api_filters,
         "sorts": [{"field": sort, "order": sort_order}],
-        "aggregations": aggregations if aggregations is not None else DEFAULT_AGGREGATIONS,
+        "aggregations": [],
         "relevanceProfile": relevance_profile,
         "combining": None,
         "fields": fields,
@@ -156,8 +147,6 @@ def search_by_number(
         filters=[{"name": "typeDoc", "values": ["JURISPRUDENCE"]}],
         sort="SCORE",
         size=api_size,
-        highlight=False,
-        aggregations=[],
     )
 
     if strict:

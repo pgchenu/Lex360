@@ -146,7 +146,6 @@ class SearchHit(LexisModel):
     id: str
     score: float = 0
     source: SearchHitSource = Field(default_factory=SearchHitSource)
-    highlights: dict[str, list[str]] = Field(default_factory=dict)
 
     @property
     def title(self) -> str:

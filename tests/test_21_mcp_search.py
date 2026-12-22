@@ -25,6 +25,21 @@ def doctrine(lexis):
     lexis.index("FICHES_PRATIQUES", [samples.PRATIQUE_HIT], q="sanction")
 
 
+@pytest.mark.parametrize("tool, args", [
+    ("rechercher", {"requete": "sanction"}),
+    ("rechercher", {"requete": "sanction", "type_doc": "fascicule", "tri": "date"}),
+    ("rechercher", {"requete": "sanction", "collection": "Travail"}),
+    ("rechercher_decision", {"numero": "22-84.760"}),
+    ("jurisprudence_citant", {"code": "Code civil", "article": "1240"}),
+    ("doctrine_liee", {"code": "Code civil", "article": "1240"}),
+])
+def test_searches_ask_for_nothing_unused(mcp, lexis, doctrine, tool, args):
+    """Lexis calculerait pour rien les agrégations (jamais renvoyées par /search) et le surlignage."""
+    mcp.call(tool, **args)
+    bodies = [r.body for r in lexis.requests if r.path.endswith("/search")]
+    assert bodies and all(b["aggregations"] == [] and b["highlight"] is False for b in bodies)
+
+
 def test_numbered_list_with_type_date_and_id(mcp):
     out = mcp.call("rechercher", requete="responsabilité Code civil", type_doc="CODES", limite=3)
     assert out.startswith("**2700 résultats** (affichage des 3 premiers)\n")
@@ -178,7 +193,6 @@ def test_partial_decision_number_does_not_match(mcp, lexis):
 
 def test_null_fields_do_not_reject_the_results(mcp, lexis):
     broken = decision("JP_NUL", "Arrêt", "2024-06-28")
-    broken["highlights"] = None
     broken["source"]["document"]["signatures"] = None
     untitled = {"id": "JP_SANS_TITRE", "source": {"document": {"title": None, "type": None}}, "score": None}
     lexis.index("JURISPRUDENCE", [broken, untitled])

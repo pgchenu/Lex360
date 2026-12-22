@@ -16,7 +16,14 @@ import pytest
 from click.testing import CliRunner
 from curl_cffi import CurlError, CurlInfo, CurlOpt
 
-from lex360 import __version__, diagnostic, disk_cache, issue_report, mcp_server
+from lex360 import (
+    __version__,
+    diagnostic,
+    disk_cache,
+    issue_report,
+    mcp_server,
+    settings,
+)
 from lex360 import request_log as rl
 from lex360 import update_check as uc
 from lex360.auth import TokenManager
@@ -415,11 +422,10 @@ class TestToolAndCli:
         _log()
         _log()
         disk_cache.store("k", "decision", "<body>x</body>")
-        from lex360 import legis
-        tree = iso / "lex360" / "cache" / "tree_X.json"
+        tree =iso / "lex360" / "cache" / "tree_X.json"
         tree.parent.mkdir(parents=True)
         tree.write_text("{}", encoding="utf-8")
-        monkeypatch.setattr(legis, "USER_DIR", iso / "lex360")
+        monkeypatch.setattr(settings, "USER_DIR", iso / "lex360")
         out = asyncio.run(_call("diagnostic", {"vider_cache": True, "effacer_journal": True}))
         assert "Journal effacé : 2 entrée(s)" in out and "Cache vidé : 1 entrée(s)" in out
         assert "Arbres de codes supprimés : 1 fichier(s)" in out and not tree.exists()

@@ -347,7 +347,7 @@ class TestFascicule:
 
     def test_paragraph_header_never_ends_a_page(self):
         """`<!-- § n — … -->` reporté avec son texte sur la page suivante."""
-        from lex360.legis import paginate
+        from lex360.pagination import paginate
         blocks = [f"<!-- § {n} — Section -->\n§ {n} " + "Texte. " * 60 for n in range(1, 8)]
         text = "\n\n---\n\n".join(blocks)
         page, pages = 1, []

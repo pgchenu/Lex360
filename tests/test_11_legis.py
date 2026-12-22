@@ -11,8 +11,18 @@ from pathlib import Path
 
 import pytest
 
-from lex360 import legis
+from lex360 import disk_cache, legis, settings
 from lex360.exceptions import APIError, GraphTimeoutError, LexisHangError, NotFoundError
+from lex360.legis import fetch, links_graph, tree
+from lex360.legis.annotations import format_annotations
+from lex360.legis.article import parse_article_html
+from lex360.legis.citing import juridiction_label
+from lex360.legis.codes import ABBR, find_code, load_codes
+from lex360.legis.ids import kind_of_id, legi_of, lexis_id_from_legi, normalize_id
+from lex360.legis.normalize import norm_article
+from lex360.legis.reference import parse_reference
+from lex360.legis.uncodified import find_article
+from lex360.pagination import paginate
 
 FX = Path(__file__).parent / "fixtures"
 ID_1240 = "LG_SLD-LEGIARTI000032041571_0WJN"
@@ -108,11 +118,11 @@ class FakeClient:
 
 @pytest.fixture(autouse=True)
 def isolated(tmp_path, monkeypatch):
-    monkeypatch.setattr(legis, "USER_DIR", tmp_path)
-    legis._tree_mem.clear()
-    legis._html_cache.clear()
-    legis._links_failed.clear()
-    legis._links_permanent.clear()
+    monkeypatch.setattr(settings, "USER_DIR", tmp_path)
+    tree._tree_mem.clear()
+    fetch._html_cache.clear()
+    links_graph._links_failed.clear()
+    links_graph._links_permanent.clear()
 
 
 @pytest.fixture
@@ -126,30 +136,30 @@ def fc():
 
 class TestIds:
     def test_lexis_from_legi(self):
-        assert legis.lexis_id_from_legi("LEGIARTI000032041571") == ID_1240
-        assert legis.lexis_id_from_legi("LEGISCTA000032227021") == "LG_SLD-LEGISCTA000032227021_0WJN"
-        assert legis.lexis_id_from_legi("JORFTEXT000033558528") == ID_SAPIN
-        assert legis.lexis_id_from_legi("LEGITEXT000006069565") == "SLD-LEGITEXT000006069565"
-        assert legis.lexis_id_from_legi("FOO") is None
+        assert lexis_id_from_legi("LEGIARTI000032041571") == ID_1240
+        assert lexis_id_from_legi("LEGISCTA000032227021") == "LG_SLD-LEGISCTA000032227021_0WJN"
+        assert lexis_id_from_legi("JORFTEXT000033558528") == ID_SAPIN
+        assert lexis_id_from_legi("LEGITEXT000006069565") == "SLD-LEGITEXT000006069565"
+        assert lexis_id_from_legi("FOO") is None
 
     def test_legi_of_roundtrip(self):
-        assert legis.legi_of(ID_1240) == "LEGIARTI000032041571"
-        assert legis.legi_of(ID_SAPIN) == "JORFTEXT000033558528"
-        assert legis.legi_of("SLD-LEGITEXT000006069565") == "LEGITEXT000006069565"
-        assert legis.legi_of("JP_KODCASS-0519779_0KRH") is None
+        assert legi_of(ID_1240) == "LEGIARTI000032041571"
+        assert legi_of(ID_SAPIN) == "JORFTEXT000033558528"
+        assert legi_of("SLD-LEGITEXT000006069565") == "LEGITEXT000006069565"
+        assert legi_of("JP_KODCASS-0519779_0KRH") is None
 
     def test_normalize_id(self):
-        assert legis.normalize_id("LEGIARTI000032041571") == ID_1240
-        assert legis.normalize_id(ID_1240) == ID_1240
-        assert legis.normalize_id("https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000032041571") == ID_1240
-        assert legis.normalize_id("n'importe quoi") is None
-        assert legis.normalize_id("") is None
+        assert normalize_id("LEGIARTI000032041571") == ID_1240
+        assert normalize_id(ID_1240) == ID_1240
+        assert normalize_id("https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000032041571") == ID_1240
+        assert normalize_id("n'importe quoi") is None
+        assert normalize_id("") is None
 
     def test_kind_of_id(self):
-        assert legis.kind_of_id(ID_1240) == "article"
-        assert legis.kind_of_id(ID_SAPIN) == "texte"
-        assert legis.kind_of_id("CC_SCC-301800_0_0QCZ") == "convention"
-        assert legis.kind_of_id("SLD-LEGITEXT000006069565") == "code"
+        assert kind_of_id(ID_1240) == "article"
+        assert kind_of_id(ID_SAPIN) == "texte"
+        assert kind_of_id("CC_SCC-301800_0_0QCZ") == "convention"
+        assert kind_of_id("SLD-LEGITEXT000006069565") == "code"
 
 
 # ──────────────────────────────────────────────
@@ -158,17 +168,17 @@ class TestIds:
 
 class TestCodes:
     def test_snapshot_loaded(self):
-        codes = legis.load_codes()
+        codes = load_codes()
         assert len(codes) >= 70
         assert all(c["nc"].startswith("NC_") and c["label"] and c["toc"].startswith("SLD-LEGITEXT") for c in codes)
 
     def test_every_abbreviation_points_to_a_known_code(self):
-        known = {c["nc"] for c in legis.load_codes()}
-        assert {nc for nc in legis.ABBR.values()} <= known
+        known = {c["nc"] for c in load_codes()}
+        assert {nc for nc in ABBR.values()} <= known
 
     def test_every_label_resolves_to_itself(self):
-        for c in legis.load_codes():
-            got, _ = legis.find_code(c["label"])
+        for c in load_codes():
+            got, _ = find_code(c["label"])
             assert got and got["nc"] == c["nc"], c["label"]
 
     @pytest.mark.parametrize("txt,label", [
@@ -178,11 +188,11 @@ class TestCodes:
         ("LPF", "Livre des procédures fiscales"), ("code de la conso", "Code de la consommation"),
     ])
     def test_aliases(self, txt, label):
-        got, _ = legis.find_code(txt)
+        got, _ = find_code(txt)
         assert got and got["label"] == label
 
     def test_unknown_code_gives_close_candidates(self):
-        got, cands = legis.find_code("code du travial")
+        got, cands = find_code("code du travial")
         assert got is None and any(c["label"] == "Code du travail" for c in cands)
 
     def test_format_codes(self):
@@ -203,7 +213,7 @@ class TestParse:
         ("R 1454-14", "R. 1454-14"), ("700", "700"), ("D.441-1", "D. 441-1"),
     ])
     def test_norm_article(self, raw, exp):
-        assert legis.norm_article(raw) == exp
+        assert norm_article(raw) == exp
 
     @pytest.mark.parametrize("text,exp", [
         ("art. 1240 C. civ.", {"code": "c civ", "article": "1240"}),
@@ -218,7 +228,7 @@ class TestParse:
         ("arrêté du 8 octobre 2020 relatif aux masques", {"nature": "arrêté"}),
     ])
     def test_parse_reference(self, text, exp):
-        got = legis.parse_reference(text)
+        got = parse_reference(text)
         for k, v in exp.items():
             assert got.get(k) == v, (text, got)
 
@@ -295,7 +305,7 @@ class TestResolve:
 
 class TestContent:
     def test_fetch_html_drops_trailing_link_json(self, fc):
-        html = legis.fetch_html(fc, ID_1240)
+        html = fetch.fetch_html(fc, ID_1240)
         assert html.rstrip().endswith("</html>") and "JP_X" not in html and len(html) < 20000
 
     def test_fetch_html_does_not_retry_on_top_of_transport(self, fc, monkeypatch):
@@ -307,7 +317,7 @@ class TestContent:
             raise LexisHangError(4, 24.5, ["no_byte"] * 4)
         monkeypatch.setattr(fc.transport, "get_text", hang)
         with pytest.raises(LexisHangError):
-            legis.fetch_html(fc, ID_1240)
+            fetch.fetch_html(fc, ID_1240)
         assert len(calls) == 1
 
     @pytest.mark.parametrize("raw", ["", "id: x\nevent: DOCVIEW\ndata: <html><head></head>\n"])
@@ -316,12 +326,12 @@ class TestContent:
         monkeypatch.setattr(fc.transport, "get_text", lambda path: calls.append(path) or raw)
         for _ in range(2):
             with pytest.raises(APIError, match="sans son contenu") as ei:
-                legis.fetch_html(fc, ID_1240)
+                fetch.fetch_html(fc, ID_1240)
         assert ID_1240 in str(ei.value) and len(calls) == 2  # jamais mis en cache
-        assert ID_1240 not in legis._html_cache
+        assert ID_1240 not in fetch._html_cache
 
     def test_parse_article(self):
-        p = legis.parse_article_html((FX / "article_1240.html").read_text(encoding="utf-8"))
+        p = parse_article_html((FX / "article_1240.html").read_text(encoding="utf-8"))
         assert p["corps"].startswith("Tout fait quelconque de l'homme")
         assert "Article 1240" not in p["corps"] and "Direction légale" not in p["corps"]
         assert any("Version en vigueur depuis le 1 octobre 2016" in b for b in p["banner"])
@@ -330,7 +340,7 @@ class TestContent:
 
     @pytest.fixture
     def cpc(self):
-        return legis.parse_article_html((FX / "article_700_trimmed.html").read_text(encoding="utf-8"))
+        return parse_article_html((FX / "article_700_trimmed.html").read_text(encoding="utf-8"))
 
     def test_annotation_sections_and_paths(self, cpc):
         secs = cpc["annotations"]
@@ -339,32 +349,32 @@ class TestContent:
         assert all(s["text"] or s["level"] in (1, 2) for s in secs)
 
     def test_annotations_plan_is_compact(self, cpc):
-        out = legis.format_annotations(cpc["annotations"], "plan", cpc["ann_updated"], cpc["ann_author"])
+        out = format_annotations(cpc["annotations"], "plan", cpc["ann_updated"], cpc["ann_author"])
         total = sum(s["chars"] for s in cpc["annotations"])
         assert len(out) < total / 3 and "- s1 Bibliographie" in out and "annotations=" in out
 
     def test_annotations_tout_non_section_keyword(self, cpc):
         secs = cpc["annotations"]
-        assert legis.format_annotations(secs, "non") == ""
-        full = legis.format_annotations(secs, "tout")
+        assert format_annotations(secs, "non") == ""
+        full = format_annotations(secs, "tout")
         assert len(full) > sum(s["chars"] for s in secs)
-        one = legis.format_annotations(secs, "s1")
+        one = format_annotations(secs, "s1")
         assert "Bibliographie" in one and len(one) < len(full)
-        kw = legis.format_annotations(secs, "référés")
+        kw = format_annotations(secs, "référés")
         assert "filtre « référés »" in kw and len(kw) < len(full)
-        assert "Aucune section" in legis.format_annotations(secs, "zzzzqqq")
+        assert "Aucune section" in format_annotations(secs, "zzzzqqq")
 
     def test_no_annotations_message(self):
-        assert "Pas d'annotation" in legis.format_annotations([], "plan")
+        assert "Pas d'annotation" in format_annotations([], "plan")
 
     def test_paginate(self):
         text = "\n".join(f"ligne {i} " + "x" * 80 for i in range(200))
-        p1 = legis.paginate(text, 3000, 1)
-        p2 = legis.paginate(text, 3000, 2)
+        p1 = paginate(text, 3000, 1)
+        p2 = paginate(text, 3000, 2)
         assert "page 1/" in p1 and "`page=2`" in p1 and p1 != p2
         assert len(p1) < 3300
-        assert legis.paginate("court", 3000, 1) == "court"
-        assert "page 99" not in legis.paginate(text, 3000, 99)  # page hors bornes ramenée à la dernière
+        assert paginate("court", 3000, 1) == "court"
+        assert "page 99" not in paginate(text, 3000, 99)  # page hors bornes ramenée à la dernière
 
 
 # ──────────────────────────────────────────────
@@ -407,14 +417,14 @@ class TestReadCode:
         assert "limite connue de Lexis" in out
         legis.read_legal(fc, code="CPC", article="700", date="2019-01-01")  # mémorisé : plus de compte non plus
         assert not any("/links/" in p for _, p in fc.transport.calls)
-        assert ID_700 in legis._links_permanent
+        assert ID_700 in links_graph._links_permanent
 
     def test_under_a_million_citations_still_calls_links(self):
         fc = FakeClient(citing_total=999_999)
         out = legis.read_legal(fc, code="CPC", article="700", date="2019-01-01")
         assert sum(1 for _, p in fc.transport.calls if "/links/" in p) == 1
         assert "plus d’un million" not in out and "très cité" in out
-        assert ID_700 not in legis._links_permanent and ID_700 in legis._links_failed
+        assert ID_700 not in links_graph._links_permanent and ID_700 in links_graph._links_failed
 
     def test_date_after_head_start_is_plain_current(self, fc):
         out = legis.read_legal(fc, code="CPC", article="700", date="2024-05-01")
@@ -476,7 +486,7 @@ class TestLinksGuard:
         legis.guard_links(fc, ID_700)
 
     def test_citing_count_is_exact_beyond_search_cap(self):
-        assert legis.citing_count(FakeClient(citing_total=2_305_745), ID_700) == 2_305_745
+        assert links_graph.citing_count(FakeClient(citing_total=2_305_745), ID_700) == 2_305_745
 
     def test_messages(self):
         t, p = GraphTimeoutError(), GraphTimeoutError(permanent=True)
@@ -514,11 +524,11 @@ class TestReadText:
 
     def test_find_article_variants(self):
         arts = {"1": "a", "L. 12": "b", "3-1": "c"}
-        assert legis._find_article(arts, "1")[1] == "a"
-        assert legis._find_article(arts, "premier")[1] == "a"
-        assert legis._find_article(arts, "L12")[1] == "b"
-        assert legis._find_article(arts, "3-1")[1] == "c"
-        assert legis._find_article(arts, "7")[1] is None
+        assert find_article(arts, "1")[1] == "a"
+        assert find_article(arts, "premier")[1] == "a"
+        assert find_article(arts, "L12")[1] == "b"
+        assert find_article(arts, "3-1")[1] == "c"
+        assert find_article(arts, "7")[1] is None
 
 
 # ──────────────────────────────────────────────
@@ -563,78 +573,78 @@ class TestTreeCache:
         return sum(1 for _, p in fc.transport.calls if "/navigation/codes/" in p)
 
     def test_no_file_when_cache_disabled(self, fc, tmp_path, monkeypatch):
-        monkeypatch.setenv(legis.disk_cache.ENV_DISABLE, "1")
-        assert legis.code_tree(fc, self.TOC).get("root")
+        monkeypatch.setenv(disk_cache.ENV_DISABLE, "1")
+        assert tree.code_tree(fc, self.TOC).get("root")
         assert not (tmp_path / "cache").exists()
-        legis._tree_mem.clear()
+        tree._tree_mem.clear()
         (tmp_path / "cache").mkdir()
         (tmp_path / "cache" / f"tree_{self.TOC}.json").write_text('{"root": "ancien"}', encoding="utf-8")
-        assert legis.code_tree(fc, self.TOC)["root"] != "ancien"  # fichier existant ignoré
+        assert tree.code_tree(fc, self.TOC)["root"] != "ancien"  # fichier existant ignoré
         assert self._fetches(fc) == 2
 
     @pytest.mark.skipif(os.name == "nt", reason="droits POSIX")
     def test_private_file_reused(self, fc, tmp_path, monkeypatch):
         import stat
-        monkeypatch.delenv(legis.disk_cache.ENV_DISABLE, raising=False)
-        legis.code_tree(fc, self.TOC)
+        monkeypatch.delenv(disk_cache.ENV_DISABLE, raising=False)
+        tree.code_tree(fc, self.TOC)
         f = tmp_path / "cache" / f"tree_{self.TOC}.json"
         assert stat.S_IMODE(f.stat().st_mode) == 0o600
         assert stat.S_IMODE(f.parent.stat().st_mode) == 0o700
-        legis._tree_mem.clear()
-        legis.code_tree(fc, self.TOC)
+        tree._tree_mem.clear()
+        tree.code_tree(fc, self.TOC)
         assert self._fetches(fc) == 1
 
     @pytest.mark.skipif(os.name == "nt", reason="droits POSIX")
     def test_old_world_readable_file_restricted_on_read(self, fc, tmp_path, monkeypatch):
         import stat
-        monkeypatch.delenv(legis.disk_cache.ENV_DISABLE, raising=False)
+        monkeypatch.delenv(disk_cache.ENV_DISABLE, raising=False)
         d = tmp_path / "cache"
         d.mkdir(mode=0o755)
         os.chmod(d, 0o755)
         f = d / f"tree_{self.TOC}.json"
         f.write_text('{"root": "ancien"}', encoding="utf-8")
         os.chmod(f, 0o644)  # écrit par une version antérieure
-        assert legis.code_tree(fc, self.TOC)["root"] == "ancien"
+        assert tree.code_tree(fc, self.TOC)["root"] == "ancien"
         assert self._fetches(fc) == 0
         assert stat.S_IMODE(f.stat().st_mode) == 0o600
         assert stat.S_IMODE(d.stat().st_mode) == 0o700
 
     def test_caps_and_clear(self, fc, tmp_path, monkeypatch):
-        monkeypatch.delenv(legis.disk_cache.ENV_DISABLE, raising=False)
-        monkeypatch.setattr(legis, "_TREE_FILES_MAX", 3)
-        monkeypatch.setattr(legis, "_TREE_MEM_MAX", 2)
+        monkeypatch.delenv(disk_cache.ENV_DISABLE, raising=False)
+        monkeypatch.setattr(tree, "_TREE_FILES_MAX", 3)
+        monkeypatch.setattr(tree, "_TREE_MEM_MAX", 2)
         for i in range(5):
-            legis.code_tree(fc, f"T{i}")
+            tree.code_tree(fc, f"T{i}")
         assert len(list((tmp_path / "cache").glob("tree_*.json"))) == 3
-        assert list(legis._tree_mem) == ["T3", "T4"]
-        legis.code_tree(fc, "T3")  # LRU : T3 remis en tête
-        assert list(legis._tree_mem) == ["T4", "T3"]
-        assert legis.clear_tree_cache() == 3
-        assert not legis._tree_mem and not list((tmp_path / "cache").glob("tree_*.json"))
+        assert list(tree._tree_mem) == ["T3", "T4"]
+        tree.code_tree(fc, "T3")  # LRU : T3 remis en tête
+        assert list(tree._tree_mem) == ["T4", "T3"]
+        assert tree.clear_tree_cache() == 3
+        assert not tree._tree_mem and not list((tmp_path / "cache").glob("tree_*.json"))
 
 
 def test_links_memos_are_capped(monkeypatch):
-    monkeypatch.setattr(legis, "_LINKS_MEMO_MAX", 3)
+    monkeypatch.setattr(links_graph, "_LINKS_MEMO_MAX", 3)
     memo: set[str] = set()
     for i in range(3):
-        legis._memo_add(memo, f"A{i}")
+        links_graph._memo_add(memo, f"A{i}")
     assert len(memo) == 3
-    legis._memo_add(memo, "A3")  # plafond atteint : le mémo repart de zéro
+    links_graph._memo_add(memo, "A3")  # plafond atteint : le mémo repart de zéro
     assert memo == {"A3"}
 
 
 class TestHtmlCache:
     def test_lru_and_stale_not_kept(self, fc, monkeypatch):
-        monkeypatch.setattr(legis, "_HTML_CACHE_MAX", 2)
-        legis.fetch_html(fc, ID_1240)
-        legis.fetch_html(fc, ID_700)
-        legis.fetch_html(fc, ID_1240)  # relu : remis en tête
-        legis.fetch_html(fc, ID_ORD)
-        assert list(legis._html_cache) == [ID_1240, ID_ORD]
-        legis._html_cache.clear()
-        monkeypatch.setattr(legis.disk_cache, "stale_count", iter([0, 1]).__next__)
-        legis.fetch_html(fc, ID_700)  # copie périmée : pas gardée en mémoire
-        assert ID_700 not in legis._html_cache
+        monkeypatch.setattr(fetch, "_HTML_CACHE_MAX", 2)
+        fetch.fetch_html(fc, ID_1240)
+        fetch.fetch_html(fc, ID_700)
+        fetch.fetch_html(fc, ID_1240)  # relu : remis en tête
+        fetch.fetch_html(fc, ID_ORD)
+        assert list(fetch._html_cache) == [ID_1240, ID_ORD]
+        fetch._html_cache.clear()
+        monkeypatch.setattr(disk_cache, "stale_count", iter([0, 1]).__next__)
+        fetch.fetch_html(fc, ID_700)  # copie périmée : pas gardée en mémoire
+        assert ID_700 not in fetch._html_cache
 
 
 # ──────────────────────────────────────────────
@@ -674,9 +684,9 @@ class TestCiting:
             legis.citing_decisions(fc, id=ID_1240, depuis="hier")
 
     def test_juridiction_aliases(self):
-        assert legis.juridiction_label("CA") == "Cour d'appel"
-        assert legis.juridiction_label("Conseil d'État") == "Conseil d'État"
-        assert legis.juridiction_label("Tribunal de commerce") == "Tribunal de commerce"
+        assert juridiction_label("CA") == "Cour d'appel"
+        assert juridiction_label("Conseil d'État") == "Conseil d'État"
+        assert juridiction_label("Tribunal de commerce") == "Tribunal de commerce"
 
 
 class TestDoctrine:

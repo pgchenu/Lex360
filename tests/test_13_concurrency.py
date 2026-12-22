@@ -11,9 +11,10 @@ import pytest
 from curl_cffi.requests import Session
 from mcp.server.fastmcp.tools import Tool
 
-from lex360 import legis, mcp_server
+from lex360 import mcp_server
 from lex360 import update_check as uc
 from lex360.auth import TokenManager
+from lex360.legis import fetch
 from lex360.transport_curl import CurlCffiTransport
 from tests.conftest import TIME_SLACK, make_jwt, sse_stream, stub_client
 
@@ -296,13 +297,13 @@ def test_token_refresh_never_seen_missing(monkeypatch, tmp_path):
 def test_html_cache_concurrent_fill_and_eviction(monkeypatch):
     html = "<html><body><p>x</p></body></html>"
     c = stub_client(get_text=sse_stream(html))
-    monkeypatch.setattr(legis, "_html_cache", type(legis._html_cache)())
+    monkeypatch.setattr(fetch, "_html_cache", type(fetch._html_cache)())
     errors = []
 
     def worker(k):
         try:
             for i in range(300):
-                assert legis.fetch_html(c, f"D{(i * 7 + k) % 40}") == html
+                assert fetch.fetch_html(c, f"D{(i * 7 + k) % 40}") == html
         except Exception as e:  # pragma: no cover - échec du test
             errors.append(e)
 
@@ -312,7 +313,7 @@ def test_html_cache_concurrent_fill_and_eviction(monkeypatch):
     for t in threads:
         t.join(10)
     assert not errors, errors[:1]
-    assert len(legis._html_cache) <= legis._HTML_CACHE_MAX
+    assert len(fetch._html_cache) <= fetch._HTML_CACHE_MAX
 
 
 def test_curl_cffi_session_uses_one_handle_per_thread():

@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 from bs4 import BeautifulSoup, NavigableString, Tag
 
-from lex360 import legis
+from lex360.legis.article import parse_article_html
 from lex360.text import (
     build_toc,
     document_html,
@@ -143,7 +143,7 @@ def _render(doc_id: str, html: str) -> str:
     if doc_id.startswith(("EN_", "PS_", "FP_", "FO_", "KC_")):
         return html_to_markdown(html)
     if doc_id.startswith("LG_"):
-        art = legis.parse_article_html(html)
+        art = parse_article_html(html)
         return "\n\n".join([*art["banner"], art["corps"], *art["related"], art["ann_author"] or "",
                             *(f"{s['title']}\n{s['text']}" for s in art["annotations"])])
     return html_to_text(html)
@@ -166,7 +166,7 @@ def docs():
 def test_not_empty(docs, doc_id):
     html, out = docs(doc_id)
     if doc_id.startswith("LG_"):  # un article peut tenir en une phrase (C. trav. L. 1332-5)
-        assert legis.parse_article_html(html)["corps"].strip(), out[:300]
+        assert parse_article_html(html)["corps"].strip(), out[:300]
     else:
         assert len(out.strip()) > 200, out[:300]
 

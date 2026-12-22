@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from lex360 import auth, disk_cache, request_log, update_check
+from lex360 import auth, disk_cache, request_log, settings, update_check
 from lex360 import client as client_mod
 from lex360.auth import (
     EXPIRY_BUFFER_SECONDS,
@@ -230,10 +230,8 @@ def _no_disk_cache(tmp_path_factory):
 def _no_user_dir(tmp_path_factory):
     """Ni lecture ni écriture (arbres de codes, codes.json) dans le vrai ~/.lex360 ;
     `diagnostic(vider_cache=True)` n'y efface donc rien."""
-    from lex360 import legis
-
     mp = pytest.MonkeyPatch()
-    mp.setattr(legis, "USER_DIR", tmp_path_factory.mktemp("lex360-home"))
+    mp.setattr(settings, "USER_DIR", tmp_path_factory.mktemp("lex360-home"))
     yield
     mp.undo()
 

@@ -41,6 +41,8 @@ from lex360.exceptions import (
     technical_details,
 )
 from lex360.legis import format_codes
+from lex360.legis.normalize import norm
+from lex360.pagination import DEFAULT_CAP, paginate
 from lex360.text import parse_paragraph_spec
 
 logger = logging.getLogger(__name__)
@@ -798,7 +800,7 @@ _COLLECTION_POOL = 50
 
 
 def _collection_key(s: str) -> str:
-    return _JCL_PREFIX.sub("", legis.norm(s or "")).strip()
+    return _JCL_PREFIX.sub("", norm(s or "")).strip()
 
 
 def _in_collection(hit, wanted: str) -> bool:
@@ -866,7 +868,7 @@ def _lire_doctrine_impl(
     sections: list[str] | None = None,
     paragraphes: str = "",
     page: int = 1,
-    max_car: int = legis.DEFAULT_CAP,
+    max_car: int = DEFAULT_CAP,
 ) -> str:
     """Implémentation de l'outil lire_doctrine.
 
@@ -883,7 +885,7 @@ def _lire_doctrine_impl(
         result = client.get_doctrine(doc_id, sections=sections)
     if isinstance(result, dict):
         return json.dumps(result, ensure_ascii=False, indent=2)
-    return legis.paginate(result, max_car, page)
+    return paginate(result, max_car, page)
 
 
 def _lire_decision_impl(client: Lex360Client, doc_id: str) -> str:

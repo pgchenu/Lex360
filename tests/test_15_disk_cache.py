@@ -223,14 +223,14 @@ class TestNeverCached:
         assert disk_cache.stats()["entries"] == 1
 
     def test_bodyless_document_raises_incomplete_upstream(self, cache):
-        from lex360 import legis
+        from lex360.legis import fetch
         partial = "id: x\nevent: DOCVIEW\ndata: {}\n"
 
         class C:
             transport = Scripted(res(partial))
-        legis._html_cache.clear()
+        fetch._html_cache.clear()
         with pytest.raises(IncompleteResponseError):
-            legis.fetch_html(C(), "JP_NOBODY")
+            fetch.fetch_html(C(), "JP_NOBODY")
         assert disk_cache.stats()["entries"] == 0
 
     def test_exports_not_cached(self, cache):

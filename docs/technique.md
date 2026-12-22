@@ -64,10 +64,11 @@ Package Python `lex360` (Python >= 3.12, dépendances : `curl_cffi`, `pydantic`,
 
 | Module | Rôle |
 |--------|------|
-| `app.py`, `arguments.py` | Instance FastMCP (`StrictFastMCP`, qui refuse un paramètre inconnu) et instructions du serveur ; message français d’une valeur refusée par le schéma |
+| `app.py` | Instance FastMCP (`StrictFastMCP`, qui refuse un paramètre inconnu) et instructions du serveur |
 | `tooling.py` | Décorateur `tool` : exécution dans un thread, limiteur, erreurs, avis de mise à jour, note de copie périmée |
 | `session.py` | Client Lexis unique du processus |
 | `errors.py` | Exception → message français, indice OpenLégi, invitation à lancer le diagnostic |
+| `arguments.py` | Valeur refusée par le schéma d’un outil → message français |
 | `guide.py` | Guide d’orientation selon le contexte juridique |
 | `search.py` | Recherche de doctrine filtrée par collection |
 | `format_search.py`, `format_document.py`, `format_fascicule.py` | Mise en forme des résultats, des documents et des fascicules |

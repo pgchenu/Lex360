@@ -41,6 +41,7 @@ import sqlite3
 import threading
 import time
 import zlib
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -293,7 +294,7 @@ def _is_corrupt(e: BaseException) -> bool:
         or "file is encrypted" in msg)
 
 
-def _run(fn, default=None):
+def _run[T](fn: Callable[[sqlite3.Connection], T], default: T | None = None) -> T | None:
     """Exécute fn(conn) sous verrou ; toute erreur → `default` (et base recréée si corrompue)."""
     global _broken_until
     if disabled() or time.monotonic() < _broken_until:
@@ -326,7 +327,7 @@ def _bump(conn: sqlite3.Connection, name: str) -> None:
 
 def lookup(key: str) -> Entry | None:
     """Entrée fraîche ou périmée (encore conservée) ; None si absente ou en cas de souci."""
-    def fn(conn):
+    def fn(conn: sqlite3.Connection) -> Entry | None:
         now = _now()
         row = conn.execute("SELECT kind, stored, expires, keep_until, body FROM entries "
                            "WHERE key = ?", (key,)).fetchone()
@@ -359,7 +360,7 @@ def store(key: str, kind: str, text: str) -> bool:
     if k is None or not isinstance(text, str):
         return False
 
-    def fn(conn):
+    def fn(conn: sqlite3.Connection) -> bool:
         now = _now()
         blob = zlib.compress(text.encode("utf-8"), 6)
         size = len(blob) + _ENTRY_OVERHEAD

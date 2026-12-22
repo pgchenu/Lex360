@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+from lex360.diagnostic.findings import Finding
 from lex360.diagnostic.labels import (
     POLICY_LABELS,
     R46,
@@ -42,7 +43,7 @@ def render(d: dict) -> str:
     return home("\n".join(out))
 
 
-def _render_findings(findings: list[tuple[str, str]]) -> list[str]:
+def _render_findings(findings: list[Finding]) -> list[str]:
     return [f"- {level} {text}" for level, text in findings] or ["- ✅ Aucun problème détecté."]
 
 

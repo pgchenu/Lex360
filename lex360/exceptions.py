@@ -8,6 +8,7 @@ import os
 import re
 import traceback
 from pathlib import Path
+from typing import Self
 from urllib.parse import urlsplit
 
 # Fragments ressemblant à un JWT ou à un long secret : masqués dans les messages.
@@ -38,7 +39,7 @@ class Lex360Error(Exception):
         super().__init__(*args)
         self.context: dict = {}
 
-    def with_context(self, **kw) -> "Lex360Error":
+    def with_context(self, **kw) -> Self:
         self.context.update({k: v for k, v in kw.items() if v not in (None, "", {})})
         return self
 

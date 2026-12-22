@@ -9,7 +9,7 @@ from collections.abc import Iterator
 
 from lex360.diagnostic.labels import POLICY_LABELS, R46, duration, outcome_label
 
-Finding = tuple[str, str]
+type Finding = tuple[str, str]
 
 _LEVELS = ("❌", "⚠️", "ℹ️")  # du plus grave au moins grave
 _FIX = ("collez un nouveau jeton (favori « Lex360 token ») dans Paramètres → Application de "

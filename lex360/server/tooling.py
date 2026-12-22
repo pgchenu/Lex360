@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+from collections.abc import Callable
 
 import anyio
 import anyio.lowlevel
@@ -68,8 +69,8 @@ def tool(*, description: str, network: bool = True, checks_input: bool = False,
 
     Le nom du module reste la fonction synchrone (appel direct, tests).
     """
-    def deco(fn):
-        def body(*args, **kwargs) -> str:
+    def deco[**P](fn: Callable[P, str]) -> Callable[P, str]:
+        def body(*args: P.args, **kwargs: P.kwargs) -> str:
             if not network:
                 return fn(*args, **kwargs)
             try:
@@ -80,7 +81,7 @@ def tool(*, description: str, network: bool = True, checks_input: bool = False,
                 return handle_error(e)
 
         @functools.wraps(fn)
-        def call(*args, **kwargs):
+        def call(*args: P.args, **kwargs: P.kwargs) -> str:
             update_check.start()  # no-op si déjà lancé ou désactivé ; ne bloque jamais
             # Posé ici, côté thread de travail : vaut aussi pour l'appel direct (tests).
             token = current_tool.set(fn.__name__)

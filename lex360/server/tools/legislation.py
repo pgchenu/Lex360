@@ -8,7 +8,8 @@ from lex360 import legis
 from lex360.server import session
 from lex360.server.tooling import tool
 
-# Champs communs aux outils qui désignent un texte.
+# Champs communs aux outils qui désignent un texte. Pas d'alias `type X = …` ici : pydantic
+# en ferait des `$ref` dans le schéma des paramètres envoyé aux clients MCP.
 Nature = Literal[
     "loi", "loi organique", "loi constitutionnelle", "ordonnance", "décret", "décret-loi",
     "arrêté", "circulaire", "instruction", "convention collective",

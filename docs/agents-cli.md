@@ -58,7 +58,7 @@ Rien à cloner, rien d’autre à installer&nbsp;: `uvx` récupère Lex360 sur G
 
 Lex360 signale aussi les nouvelles versions publiées, à la fin d’une réponse («&nbsp;Une nouvelle version de Lex360 est disponible…&nbsp;»). L’avis parle du fichier `.mcpb` de Claude Desktop&nbsp;: avec un agent en ligne de commande, ignorez cette partie et relancez simplement votre client.
 
-**Figer une version (facultatif).** Pour utiliser exactement une version publiée, et ne changer qu’au moment choisi, ajoutez son numéro à l’adresse dans la configuration du client (liste sur la page des [releases](https://github.com/pgchenu/Lex360/releases))&nbsp;: `git+https://github.com/pgchenu/Lex360@v0.4.0`. Pour mettre à jour, remplacez le numéro par le nouveau&nbsp;; votre agent peut le faire pour vous («&nbsp;passe Lex360 en version 0.5.0&nbsp;»).
+**Figer une version (facultatif).** Pour utiliser exactement une version publiée, et ne changer qu’au moment choisi, ajoutez son numéro à l’adresse dans la configuration du client (liste sur la page des [releases](https://github.com/pgchenu/Lex360/releases))&nbsp;: `git+https://github.com/pgchenu/Lex360@v<version>`. Pour mettre à jour, remplacez le numéro par le nouveau&nbsp;; votre agent peut le faire pour vous («&nbsp;passe Lex360 à la dernière version publiée&nbsp;»).
 
 Si jamais une mise à jour ne semble pas prise en compte, videz le cache de Lex360 puis relancez le client (le lancement suivant retélécharge Lex360)&nbsp;:
 
@@ -174,7 +174,7 @@ Gardez cette configuration dans `~/.vibe/config.toml`&nbsp;: **ne la mettez pas 
 
 ### Vérifier
 
-Lancez `vibe`, puis tapez `/mcp`&nbsp;: Lex360 doit figurer dans la liste des serveurs, et `/mcp lex360` affiche ses 18 outils. Posez ensuite une première question en mentionnant Lexis&nbsp;360, par exemple «&nbsp;Cherche “responsabilité du fait des choses” avec l’outil rechercher de Lex360, 3 résultats&nbsp;».
+Lancez `vibe`, puis tapez `/mcp`&nbsp;: Lex360 doit figurer dans la liste des serveurs, et `/mcp lex360` affiche ses 19 outils. Posez ensuite une première question en mentionnant Lexis&nbsp;360, par exemple «&nbsp;Cherche “responsabilité du fait des choses” avec l’outil rechercher de Lex360, 3 résultats&nbsp;».
 
 Bon à savoir&nbsp;: Vibe 3.2.3 regroupe les outils de Lex360 dans un connecteur `mcp_lex360` (l’agent les trouve, puis appelle par exemple `mcp_lex360.rechercher`)&#8239;; dans la configuration, les réglages par outil gardent la forme `lex360_<outil>`. Pour que Vibe ne demande pas d’autorisation à chaque recherche, vous pouvez ajouter à `~/.vibe/config.toml`&nbsp;:
 

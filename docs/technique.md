@@ -8,7 +8,7 @@ Documentation destinée aux développeurs. Pour l’installation « grand public
 
 1. [Architecture](#architecture)
 2. [Authentification](#authentification)
-3. [Outils MCP](#outils-mcp-18)
+3. [Outils MCP](#outils-mcp-19)
 4. [Utilisation avec Claude Code et autres clients MCP](#utilisation-avec-claude-code-et-autres-clients-mcp)
 5. [Client Python](#client-python)
 6. [Ligne de commande](#ligne-de-commande)
@@ -24,7 +24,7 @@ Documentation destinée aux développeurs. Pour l’installation « grand public
 
 ## Architecture
 
-Package Python `lex360` (Python >= 3.12, dépendances : `curl_cffi`, `pydantic`, `click`, `beautifulsoup4`, `mcp`, `anyio`).
+Package Python `lex360` (Python >= 3.12, dépendances : `curl_cffi`, `pydantic`, `click`, `beautifulsoup4`, `mcp`, `anyio`, `certifi`).
 
 | Module | Rôle |
 |--------|------|
@@ -35,6 +35,7 @@ Package Python `lex360` (Python >= 3.12, dépendances : `curl_cffi`, `pydantic`,
 | `lex360/legis/` | Législation et réglementation : résolution d’un texte à partir de champs structurés, versions datées d’un article, annotations LexisNexis, jurisprudence et doctrine citantes, voir [Paquets](#paquets) |
 | `lex360/data/codes.json` | Instantané livré des 77 codes (libellé Lexis, identifiant `NC_…`, identifiant d’arbre `SLD-LEGITEXT…`) ; surchargé par `~/.lex360/codes.json` s’il existe |
 | `lex360/data/guide.md` | Texte du guide d’orientation (outil `guide` et prompt `guide_lexis360`) |
+| `lex360/doc_ids.py` | Seule source sur les identifiants de documents : forme acceptée, familles par préfixe (durée de cache, rendu), masquage dans les tickets |
 | `lex360/documents.py` | Métadonnées et contenu des documents |
 | `lex360/navigation.py` | Liens croisés, frise chronologique, table des matières générée |
 | `lex360/text/` | Du flux brut de Lexis au Markdown ou au texte, voir [Paquets](#paquets) |
@@ -61,14 +62,14 @@ Package Python `lex360` (Python >= 3.12, dépendances : `curl_cffi`, `pydantic`,
 
 | Module | Rôle |
 |--------|------|
-| `app.py` | Instance FastMCP et instructions du serveur |
+| `app.py` | Instance FastMCP (`StrictFastMCP`, qui refuse un paramètre inconnu) et instructions du serveur |
 | `tooling.py` | Décorateur `tool` : exécution dans un thread, limiteur, erreurs, avis de mise à jour, note de copie périmée |
 | `session.py` | Client Lexis unique du processus |
 | `errors.py` | Exception → message français, indice OpenLégi, invitation à lancer le diagnostic |
 | `guide.py` | Guide d’orientation selon le contexte juridique |
 | `search.py` | Recherche de doctrine filtrée par collection |
 | `format_search.py`, `format_document.py`, `format_fascicule.py` | Mise en forme des résultats, des documents et des fascicules |
-| `tools/` | Déclaration des 18 outils : `guide`, `legislation`, `search`, `documents`, `support` ; l’ordre des imports de `tools/__init__.py` est celui de la liste envoyée au client |
+| `tools/` | Déclaration des 19 outils : `guide`, `legislation`, `search`, `documents`, `support` ; l’ordre des imports de `tools/__init__.py` est celui de la liste envoyée au client |
 
 `lex360/legis/` — `__init__.py` expose ce qu’appelle le serveur :
 
@@ -87,12 +88,13 @@ Package Python `lex360` (Python >= 3.12, dépendances : `curl_cffi`, `pydantic`,
 
 | Module | Rôle |
 |--------|------|
-| `base.py` | Protocole `Transport` (`start`, `close`, `update_token`, `get`, `post`, `get_text`) et `build_url` |
+| `base.py` | Protocole `Transport` (`start`, `close`, `update_token`, `get`, `post`, `get_text`) et `build_url`, qui refuse tout chemin contenant autre chose que lettres, chiffres, `/`, `_` et `-` |
 | `curl.py` | `CurlCffiTransport` : session `curl_cffi`, empreinte TLS de Chrome épinglée (`IMPERSONATE = "chrome152"`) |
 | `policies.py` | Délais, tentatives et budget par classe d’appel |
 | `attempts.py`, `curl_errors.py` | Boucle de tentatives sur connexion neuve, nature d’un échec curl |
 | `responses.py` | Statuts HTTP → exceptions |
 | `caching.py` | Lecture et écriture du cache disque, copie périmée en cas de panne |
+| `validation.py` | Contenu d’une réponse 200 : forme attendue de chaque point d’accès, message d’erreur ou document incomplet (`is_expected`) |
 | `certificates.py` | Choix du bundle de certificats racines (`ca_bundle`) |
 
 `lex360/text/` : `sse.py` (flux → HTML), `dom.py` (aides communes), `plain.py` (texte brut), `markdown.py`, `toc.py` (table des matières et sections), `fascicule.py` (paragraphes `§ n`, titre, dates).
@@ -104,9 +106,10 @@ Package Python `lex360` (Python >= 3.12, dépendances : `curl_cffi`, `pydantic`,
 Définies dans `lex360/exceptions.py`, toutes dérivées de `Lex360Error` :
 
 - `AuthError` : `MissingTokenError` (aucun jeton), `MalformedTokenError` (pas un JWT), `ExpiredTokenError` (`exp` dépassé), `TokenRejectedError` (401/403 avec un corps JSON ou vide alors que le jeton n’est pas expiré) ;
-- `TransportError` : `NetworkError` (réseau, DNS, TLS, délai), dont `LexisHangError` (toutes les tentatives expirées : requête ignorée ou figée par Lexis, ou connexion impossible) ; `FingerprintBlockedError` (403 HTML : empreinte TLS non reconnue) ;
+- `UserInputError` (aussi une `ValueError`) : paramètre d’outil invalide (identifiant, date, numéros de paragraphes), refusé avant toute requête ;
+- `TransportError` : `NetworkError` (réseau, DNS, TLS, délai), dont `LexisHangError` (toutes les tentatives expirées : requête ignorée ou figée par Lexis, ou connexion impossible) et `CertificateError` (certificat de Lexis non vérifiable) ; `FingerprintBlockedError` (403 HTML : empreinte TLS non reconnue) ;
 - `NotFoundError` (404) ;
-- `APIError` : `RateLimitError` (429), `ServerError` (5xx), dont `GraphTimeoutError` (500 « Gateway Timeout » de l’api-graph des liens).
+- `APIError` : `RateLimitError` (429), `ServerError` (5xx), dont `GraphTimeoutError` (500 « Gateway Timeout » de l’api-graph des liens), `IncompleteResponseError` (statut 200, mais message d’erreur ou document incomplet).
 
 Points clés :
 
@@ -121,7 +124,7 @@ Le corps des outils est synchrone (`curl_cffi` bloquant, jusqu’à ~25&nbsp;s p
 
 Le décorateur `tool` (`lex360/server/tooling.py`) enregistre donc une coroutine qui exécute le corps dans un thread de travail (`anyio.to_thread.run_sync`). Nom, description et schéma des paramètres sont ceux de la fonction synchrone (`functools.wraps`)&#8239;; le nom du module reste la fonction synchrone (tests, appel direct).
 
-- **Limiteur&nbsp;: 4 appels réseau simultanés** (`MAX_CONCURRENT_CALLS`, `anyio.CapacityLimiter`), les suivants attendent sans bloquer le serveur. Un agent lance rarement plus de 3 à 5 appels parallèles, et chacun enchaîne déjà plusieurs requêtes et jusqu’à 4 tentatives&#8239;; au-delà, on multiplierait les connexions simultanées sur un même jeton nominatif (429, soupçon d’automatisation) sans gain, le temps étant dominé par la latence de Lexis. `guide`, `lister_codes`, `diagnostic` et `signaler_probleme` ne passent pas par ce limiteur (le test de connexion de `diagnostic`, une requête plafonnée à 6 s, doit répondre même quand 4 appels sont bloqués chez Lexis).
+- **Limiteur&nbsp;: 4 appels réseau simultanés** (`MAX_CONCURRENT_CALLS`, `anyio.CapacityLimiter`), les suivants attendent sans bloquer le serveur. Un agent lance rarement plus de 3 à 5 appels parallèles, et chacun enchaîne déjà plusieurs requêtes et jusqu’à 4 tentatives&#8239;; au-delà, on multiplierait les connexions simultanées sur un même jeton nominatif (429, soupçon d’automatisation) sans gain, le temps étant dominé par la latence de Lexis. `guide`, `lister_codes`, `diagnostic`, `effacer_donnees_locales` et `signaler_probleme` ne passent pas par ce limiteur (le test de connexion de `diagnostic`, une requête plafonnée à 6 s, doit répondre même quand 4 appels sont bloqués chez Lexis).
 - **Annulation** (`notifications/cancelled`)&nbsp;: une requête curl ne s’interrompt pas&#8239;; le thread va au bout et garde sa place dans le limiteur, puis un point d’annulation (`anyio.lowlevel.checkpoint_if_cancelled`) écarte le résultat. Sans lui, le SDK MCP tentait une seconde réponse («&nbsp;Request already responded to&nbsp;») et le serveur s’arrêtait. À la fermeture du serveur, un appel en cours est de même attendu (≤&nbsp;25&nbsp;s).
 - **État partagé**&nbsp;: `curl_cffi.Session` utilise un handle curl par thread (`use_thread_local_curl=True` par défaut)&#8239;; une session remplacée après un échec réseau n’est pas fermée (un autre thread peut encore l’utiliser) et un seul thread la remplace. La relecture du jeton (`TokenManager`, verrou réentrant), la création du client, le cache HTML de `legis` (13 documents, LRU, lecture/insertion/éviction sous verrou) et l’arbre des codes en mémoire (8 au plus, LRU sous verrou) et l’avis de mise à jour («&nbsp;une seule fois&nbsp;» sous verrou) sont protégés&#8239;; l’arbre d’un code et le jeton s’écrivent sur disque en 0600 par fichier temporaire puis `os.replace` (`lex360/private_files.py`) ; le [cache disque](#cache-disque) partage une connexion SQLite sous verrou. Les ensembles `_links_failed`/`_links_permanent` (échecs de `/links` mémorisés) n’ont besoin que des opérations atomiques du GIL ; plafonnés à 1 000 articles, ils repartent de zéro au-delà. Tous les caches en mémoire sont bornés : HTML 13, arbres 8, bundles de certificats analysés 8 (`lru_cache`), mémos 1 000.
 
@@ -137,7 +140,7 @@ Sources, par ordre de priorité (`TokenManager.load`) :
 2. fichier `~/.lex360/token.json` (créé par `lex360 login`), de la forme `{"access_token": "...", "expires_at": 1234567890}`, en 0600 dans un dossier 0700 (un ancien fichier plus ouvert est ramené à 0600 à la lecture) ;
 3. jeton passé explicitement (`TokenManager.set_token`).
 
-Le JWT est décodé sans vérification de signature pour lire `exp` ; un jeton est considéré comme expiré 5 minutes avant son `exp` (`EXPIRY_BUFFER_SECONDS`). Le serveur MCP explique la cause d’un échec d’authentification (jeton absent, mal formé, expiré ou refusé).
+Le JWT est décodé sans vérification de signature pour lire `exp`. Un outil accepte le jeton jusqu’à `exp` : dans les 5 dernières minutes (`EXPIRY_BUFFER_SECONDS`), il l’utilise encore et écrit seulement un avertissement dans le journal du serveur. `lex360 login` et la suite de tests, eux, le considèrent déjà comme expiré pendant ces 5 minutes (`is_token_expired`). Le serveur MCP explique la cause d’un échec d’authentification (jeton absent, mal formé, expiré ou refusé).
 
 Pour récupérer le jeton sans ouvrir la console, un **bookmarklet** est fourni dans [`bookmarklet.txt`](../bookmarklet.txt) : il lit `localStorage.getItem('access_token')` sur lexis360intelligence.fr, retire les guillemets et copie le résultat dans le presse-papiers. Les étapes destinées aux utilisateurs (récupérer et renouveler le jeton chaque jour) sont décrites une seule fois, dans [INSTALL.md](../INSTALL.md#renouveler-le-jeton). Équivalent manuel dans la console du navigateur :
 
@@ -160,20 +163,44 @@ Le mécanisme complet (OIDC, WAM par IP, `refresh_token`…) est décrit dans [a
 
 Claude Desktop remplace un booléen par la chaîne `true` ou `false` et applique la valeur par défaut aux réglages jamais modifiés (y compris après la mise à jour d’une ancienne installation) : les variables `LEX360_NO_*` valent donc toujours `false` par défaut. `settings.env_flag` traite `false` (comme `0`, `no`, `off` et la chaîne vide) comme « non défini », et le diagnostic n’affiche un `LEX360_NO_*` dans ses réglages que s’il est actif. Vérifié par `tests/test_20_mcp_contract.py` (correspondance manifeste ↔ variables ↔ `disabled()`).
 
-## Outils MCP (18)
+### Variables d’environnement
 
-Le serveur (`lex360-mcp`, transport stdio) expose 18 outils (déclarés dans `lex360/server/tools/` et `manifest.json`, dont la liste est vérifiée par `tests/test_20_mcp_contract.py`) et un prompt `guide_lexis360` qui injecte un guide d’orientation en français : pourquoi mobiliser Lexis 360, conventions de `doc_id`, workflows recommandés, économie de jetons.
+| Variable | Défaut | Effet |
+|---|---|---|
+| `LEX_TOKEN` | aucun | Jeton Lexis 360, prioritaire sur `~/.lex360/token.json` |
+| `LEX360_NO_CACHE` | non | Ni [cache disque](#cache-disque), ni arbres de codes sur disque |
+| `LEX360_CACHE_MAX_MB` | 100 (1 à 10 000) | Taille maximale du cache disque, en Mo |
+| `LEX360_NO_REQUEST_LOG` | non | Pas de [journal des requêtes](#journal-des-requêtes) |
+| `LEX360_NO_UPDATE_CHECK` | non | Ni appel à GitHub, ni [avis de mise à jour](#avis-de-mise-à-jour) |
+| `LEX360_TIMEOUT_SCALE` | 1 (0,01 à 20) | Multiplie tous les délais (voir [Fiabilité réseau](#fiabilité-réseau)) |
+| `LEX360_MAX_ATTEMPTS` | selon l’appel (1 à 6) | Abaisse le nombre maximal de tentatives par appel |
+| `LEX360_DEBUG` | non | Pile d’appels et tentatives sur stderr (voir [Débogage des erreurs](#débogage-des-erreurs)) |
+| `SSL_CERT_FILE`, `CURL_CA_BUNDLE`, `REQUESTS_CA_BUNDLE` | `certifi` | Fichier de certificats racines, par exemple derrière un proxy d’entreprise |
+| `LEX360_CORPUS_DIR` | `~/.lex360/corpus` | Tests seulement : dossier du [corpus de conversion](#corpus-local-de-conversion) |
+
+Les variables `LEX360_NO_*` sont actives avec toute valeur autre que `0`, `false`, `no`, `off` ou vide ; `LEX360_DEBUG` demande `1`, `true`, `yes` ou `on`. Seules les quatre du tableau précédent se règlent dans Claude Desktop.
+
+## Outils MCP (19)
+
+Le serveur (`lex360-mcp`, transport stdio) expose 19 outils (déclarés dans `lex360/server/tools/` et `manifest.json`, dont la liste est vérifiée par `tests/test_20_mcp_contract.py`) et un prompt `guide_lexis360` qui injecte un guide d’orientation en français : pourquoi mobiliser Lexis 360, conventions de `doc_id`, workflows recommandés, économie de jetons.
 
 Les outils de législation (`lex360/legis/`) sont conçus pour un agent : le texte se désigne par des **champs structurés** (aucune recherche préalable, aucune analyse de citation obligatoire) et la résolution a lieu dans l’outil. Voir [legislation.md](legislation.md) pour le détail de ce qui a été construit et des limites.
 
-Chaque outil porte un titre lisible et des annotations MCP (décorateur `tool`, vérifiées par `tests/test_20_mcp_contract.py`), qu’un client peut utiliser pour ne pas demander de confirmation : `readOnlyHint` partout sauf `diagnostic`, qui peut vider le cache et effacer le journal (`destructiveHint`, `idempotentHint`) ; `openWorldHint` partout sauf `guide`, `lister_codes` et `signaler_probleme`, qui ne contactent aucun service.
+Chaque outil porte un titre lisible et des annotations MCP (décorateur `tool`, vérifiées par `tests/test_20_mcp_contract.py`), qu’un client peut utiliser pour ne pas demander de confirmation : `readOnlyHint` partout sauf `effacer_donnees_locales`, qui vide le cache ou efface le journal (`destructiveHint`, `idempotentHint`) ; `openWorldHint` partout sauf `guide`, `lister_codes`, `effacer_donnees_locales` et `signaler_probleme`, qui ne contactent aucun service.
+
+### Contrôle des paramètres
+
+Un paramètre refusé ne déclenche aucune requête vers Lexis.
+
+- **Identifiants** (`doc_id`, `id`, `noeud`) : l’identifiant devient un morceau de l’URL appelée avec le jeton de l’utilisateur. Sans contrôle, `../../user/whoami` atteignait un autre point d’accès de Lexis. `legis.require_id` n’accepte que la forme d’un identifiant Lexis (`EN_…`, `LG_…`, `SLD-…` : lettres, chiffres, `_` et `-`) ou Légifrance (`LEGIARTI…`), décrite dans `lex360/doc_ids.py` ; les espaces et guillemets d’un copier-coller sont retirés. Le contrôle porte sur la forme et non sur une liste de préfixes, car Lexis en emploie que Lex360 ne connaît pas. En second rempart, `build_url` refuse tout chemin qui contiendrait autre chose. Un nouvel outil qui reçoit un identifiant doit appeler `require_id` ; `tests/test_25_mcp_errors.py` échoue si un paramètre d’identifiant n’y est pas couvert.
+- **Paramètre inconnu** : le SDK MCP l’ignore en silence. Avec `date_version="2015-01-01"` au lieu de `date`, l’outil rendait donc la version actuelle d’un article sans le dire. `StrictFastMCP` (`lex360/server/app.py`) refuse l’appel en nommant le paramètre fautif et ceux qui sont acceptés, et déclare `additionalProperties: false` dans les schémas. Un refus plutôt qu’un avis : un agent se corrige en un appel, alors qu’un avis peut se perdre sous un texte juridique qui a l’air valable. Les métadonnées d’un client passent par `_meta`, hors des paramètres, et ne sont pas touchées.
 
 ### Recherche
 
 | Outil | Paramètres | Description |
 |-------|-----------|-------------|
 | `guide` | `contexte_juridique: str = ""` | Recommande les outils selon le contexte juridique (à appeler en premier) et rappelle la méthode « JurisClasseur d’abord » (fascicule, puis textes en vigueur, jurisprudence, revues). Sans argument : panorama général. |
-| `rechercher` | `requete: str`, `type_doc: str = ""`, `limite: int = 10`, `tri: str = "pertinence"`, `collection: str = ""` | Recherche full-text. `type_doc` : `JURISPRUDENCE`, `DOCTRINE`, `REVUES`, `FICHES_PRATIQUES`, `CODES`, `LEGISLATION_FRANCAISE`, `JORF`, `CONVENTION_COLLECTIVE` (les anciens `SOURCES_CODE`, `SOURCES_LEGISLATION` sont convertis). Tri par `pertinence` ou `date`. Retourne titre, type, date et `doc_id` ; pour la doctrine, aussi la collection (`encyclo.codePublicationLabel`), le n° de fascicule (`encyclo.matricule`, sinon `document.signatures`), les auteurs (3 au plus), la date d’un fascicule libellée « publié le » ou « mis à jour le » (même règle que `metadata_document`, avec en plus `taxo.contrib_date`, date exacte de première publication présente dans les résultats de recherche ; sans donnée, date sans libellé), la revue et son numéro pour un article de revue, et en tête les collections représentées. `collection` (libellé même partiel, sans accents ni préfixe « JurisClasseur »/« JCl. », ou code `ENOI_…`) : **filtre local** sur les 50 premiers résultats (implique `type_doc=DOCTRINE`) — aucun filtre API par collection d’encyclopédie n’est documenté, et la réponse de `/search` ne contient pas les agrégats demandés (`CODEPUBLICATIONENCYCLO` reste inexploité). |
+| `rechercher` | `requete: str`, `type_doc: str = ""`, `limite: int = 10` (1 à 50), `tri = "pertinence"` ou `"date"`, `collection: str = ""` | Recherche full-text. `type_doc` : `JURISPRUDENCE`, `DOCTRINE`, `REVUES`, `FICHES_PRATIQUES`, `CODES`, `LEGISLATION_FRANCAISE`, `JORF`, `CONVENTION_COLLECTIVE` (les anciens `SOURCES_CODE`, `SOURCES_LEGISLATION` sont convertis). Tri par `pertinence` ou `date`. Retourne titre, type, date et `doc_id` ; pour la doctrine, aussi la collection (`encyclo.codePublicationLabel`), le n° de fascicule (`encyclo.matricule`, sinon `document.signatures`), les auteurs (3 au plus), la date d’un fascicule libellée « publié le » ou « mis à jour le » (même règle que `metadata_document`, avec en plus `taxo.contrib_date`, date exacte de première publication présente dans les résultats de recherche ; sans donnée, date sans libellé), la revue et son numéro pour un article de revue, et en tête les collections représentées. `collection` (libellé même partiel, sans accents ni préfixe « JurisClasseur »/« JCl. », ou code `ENOI_…`) : **filtre local** sur les 50 premiers résultats (implique `type_doc=DOCTRINE`) — aucun filtre API par collection d’encyclopédie n’est documenté, et la réponse de `/search` ne contient pas les agrégats demandés (`CODEPUBLICATIONENCYCLO` reste inexploité). |
 | `rechercher_decision` | `numero: str`, `strict: bool = True` | Recherche par numéro : pourvoi (`22-84.760`), JurisData (`2025-017611`), RG (`19/01466`). `strict=True` ne garde que les décisions portant ce numéro ; `False` inclut celles qui le citent. |
 
 ### Législation et réglementation
@@ -188,7 +215,7 @@ Champs communs de ciblage (tous optionnels, aucun obligatoire individuellement) 
 | `doctrine_liee` | `type_doc = "fascicules"` ou `"revues"`, `page`, `taille` | Fascicules JurisClasseur (ou revues) commentant l’article ; ceux qui le citent expressément (vérifié sur `taxo.leg_refcited_article`) sont marqués `✓` et classés en tête. |
 | `lister_codes` | `filtre` | Les 77 libellés de codes et leurs abréviations. |
 | `lire_article_code` | `doc_id`, `annotations = True` | **Déprécié**, supprimé dans une prochaine version : redirige vers `lire_texte_legal(id=doc_id)`. |
-| `lire_texte` | `doc_id` | Document brut non couvert par les outils ci-dessus (publications officielles, documents JORF…). |
+| `lire_texte` | `doc_id`, `page = 1`, `max_car = 30000` | Document brut non couvert par les outils ci-dessus (publications officielles, documents JORF…). Sortie paginée. |
 
 **Table des codes.** Les libellés et les identifiants d’arbre (`SLD-LEGITEXT…`) viennent de Lexis (agrégat `CODE` du filtre `typeDoc=CODES`), livrés sous forme d’instantané `lex360/data/codes.json` ; `scripts/refresh_codes.py` le régénère dans `~/.lex360/codes.json` (prioritaire). Seules les abréviations sont saisies à la main (`ABBR`, vérifiées par les tests). Le libellé du code est aussi un filtre de recherche (`{"name": "code", "values": ["Code civil"]}`) : une résolution coûte un appel `search`.
 
@@ -199,7 +226,7 @@ Champs communs de ciblage (tous optionnels, aucun obligatoire individuellement) 
 | Outil | Paramètres | Description |
 |-------|-----------|-------------|
 | `lire_doctrine` | `doc_id: str`, `sections: list[str] \| None = None`, `paragraphes: str = ""`, `page: int = 1`, `max_car: int = 8000` | Fascicule JurisClasseur ou article de revue (`EN_*`, `PS_*`, `FP_*`). Sans `sections` : table des matières JSON (uid hiérarchiques `s1`, `s1.1`, `s2`…) économe en jetons, non paginée, dont le `title` est, pour un fascicule, son titre « Fasc. 18-40 : Droit disciplinaire » lu dans la méta `hierlev` (le premier titre du corps est « Points-clés » ; vérifié sur 24 fascicules), et pour un article de revue son premier titre ; pour un fascicule, elle porte aussi `premiere_publication`, `derniere_mise_a_jour` (lues dans l’en-tête `dateDoc`), `paragraphes` (« § 1 à § 148 ») et `paragraphes_mis_a_jour`. Avec `sections=["s2","s4.1"]` : Markdown des sous-arbres demandés. Avec `["*"]` : document entier. `paragraphes="16-18"` (ou `"16,22"`, 40 au plus, prioritaire sur `sections`) : les paragraphes `§ n` (rendus en début de ligne depuis `<span class="pnum">`), chacun avec ses blocs de mise à jour (titres « § n… ») et précédé de sa section. Tout Markdown est paginé comme `lire_texte_legal` (`page=`). Un document court ou sans titres est renvoyé en entier. |
-| `lire_decision` | `doc_id: str` | Texte brut d’une décision : cassation (`JP_*`), cours d’appel (`JU_*`), autres juridictions (`JK_*`). |
+| `lire_decision` | `doc_id: str`, `page: int = 1`, `max_car: int = 30000` | Texte brut d’une décision : cassation (`JP_*`), cours d’appel (`JU_*`), autres juridictions (`JK_*`). Sortie paginée ; la page par défaut est assez longue pour qu’une décision ordinaire tienne en entier, dispositif compris. |
 | `metadata_document` | `doc_id: str` | Titre, type, date, auteur, juridiction, solution, thématique. Pour un fascicule : collection (libellé et code `ENOI_…`), n° de fascicule, auteurs, et `document.date` (date de l’en-tête du fascicule : dernière mise à jour, sinon première publication) libellée « Dernière mise à jour » si elle suit `document.creationDate` (intégration chez Lexis) de plus de 60 jours, « Date de publication » sinon, libellé neutre sans `creationDate`. Règle vérifiée en direct le 2026-12-16 sur 24 fascicules contre l’en-tête « Première publication / Dernière mise à jour » du document : une première publication est intégrée de 5 jours avant à 40 jours après sa date, une mise à jour vient des années après (l’ancienne règle « date ≤ creationDate » se trompait sur `EN_KEJC-243299_0KR9`, intégré 5 jours avant sa publication). Dates lues en UTC (minuit UTC chez Lexis). Thématique : libellé `doctrine.thematique` (« Social ») plutôt que le code `document.thematique` (`CT_CTFR`). Tous types de documents. |
 
 ### Navigation inter-documents
@@ -214,12 +241,13 @@ Champs communs de ciblage (tous optionnels, aucun obligatoire individuellement) 
 
 | Outil | Paramètres | Description |
 |-------|-----------|-------------|
-| `diagnostic` | `test_reseau: bool = True`, `vider_cache: bool = False`, `effacer_journal: bool = False` | Rapport Markdown (version, certificats, jeton, test de connexion, journal, cache, réglages, interprétation). `vider_cache` / `effacer_journal` : maintenance, uniquement sur demande explicite de l’utilisateur. Voir [Diagnostic et signalement](#diagnostic-et-signalement). |
+| `diagnostic` | `test_reseau: bool = True` | Rapport Markdown, en lecture seule (version, certificats, jeton, test de connexion, journal, cache, réglages, interprétation). Voir [Diagnostic et signalement](#diagnostic-et-signalement). |
+| `effacer_donnees_locales` | `vider_cache: bool = False`, `effacer_journal: bool = False` | Vide le cache des documents, efface le journal des requêtes : uniquement sur demande explicite de l’utilisateur. Sans l’un des deux paramètres, ne supprime rien et le dit. |
 | `signaler_probleme` | `description: str = ""`, `outil_concerne: str = ""`, `message_erreur: str = ""` | Lien GitHub « nouvelle issue » pré-rempli (description technique, message d’erreur nettoyé, diagnostic) ; rien n’est envoyé, l’utilisateur relit et soumet. |
 
 ## Utilisation avec Claude Code et autres clients MCP
 
-Le bundle `.mcpb` lance le serveur avec `uv run --directory ${__dirname} lex360-mcp` en passant `LEX_TOKEN` et les [réglages de l’extension](#réglages-de-lextension-claude-desktop) (voir `manifest.json`). Claude Desktop utilise le `uv` du `PATH` s’il y en a un, sinon le `uv` qu’il embarque (0.9.7 ; toujours lui sous Windows), installe l’environnement avec `--frozen` à partir de `uv.lock` et insère lui-même `--frozen` après `run` : les utilisateurs n’ont rien à installer. `uv` n’est à installer que pour le développement et pour les autres clients.
+Le bundle `.mcpb` lance le serveur avec `uv run --no-dev --directory ${__dirname} lex360-mcp` (sans `--no-dev`, `uv run` installerait aussi `pytest`, du groupe `dev`) en passant `LEX_TOKEN` et les [réglages de l’extension](#réglages-de-lextension-claude-desktop) (voir `manifest.json`). Claude Desktop utilise le `uv` du `PATH` s’il y en a un, sinon le `uv` qu’il embarque (0.9.7 ; toujours lui sous Windows), installe l’environnement avec `--frozen` à partir de `uv.lock` et insère lui-même `--frozen` après `run` : les utilisateurs n’ont rien à installer. `uv` n’est à installer que pour le développement et pour les autres clients.
 
 Pour les autres clients, le guide utilisateur est [agents-cli.md](agents-cli.md) (Claude Code, Mistral Vibe, autres clients, mises à jour, renouvellement du jeton, et une section «&nbsp;Instructions pour les agents&nbsp;» qu’un agent peut suivre pour s’installer Lex360 lui-même). Le client y lance Lex360 sans clone par `uvx --from git+https://github.com/pgchenu/Lex360 lex360-mcp`, avec le jeton dans `LEX_TOKEN`.
 
@@ -271,7 +299,7 @@ Méthodes principales de `Lex360Client` :
 | `search_by_number(number, *, size=5, strict=True)` | `SearchResponse` | Recherche par pourvoi, JurisData, RG |
 | `get_metadata(doc_id)` | `DocumentMetadata` | Métadonnées |
 | `get_document(doc_id, *, format="auto")` | `str` | Contenu (Markdown, texte ou HTML) |
-| `get_doctrine(doc_id, ...)` | `str` | Table des matières ou sections d’un fascicule (utilisé par `lire_doctrine`) |
+| `get_doctrine(doc_id, ...)` | `str \| dict` | Table des matières ou sections d’un fascicule (utilisé par `lire_doctrine`) |
 | `get_links(doc_id, jp=False)` | `list[NavigationSection]` | Liens croisés |
 | `get_toc(doc_id)` | `dict` | Table des matières |
 | `get_timeline(doc_ids)` | `dict[str, list[TimelineEntry]]` | Frise procédurale |
@@ -386,7 +414,7 @@ Erreurs réseau et serveur distinguées :
 | `GraphTimeoutError` (`ServerError`) | `/api/navigation/links/{id}` : 500 « api-graph Gateway Timeout », déterministe pour les documents très cités | une seule fois |
 | `ServerError` | autres 5xx | 502/503/504 et 500 « Gateway Timeout » seulement |
 
-En cas d’échec **côté Lexis** uniquement (`NetworkError` dont `LexisHangError` et `CertificateError`, `ServerError` 5xx, `IncompleteResponseError` réponse sans contenu), le message renvoyé par l’outil ajoute, après les détails techniques, un indice invitant l’agent à utiliser un serveur MCP **OpenLégi** (Légifrance) connecté comme repli — jamais en première intention, et jamais pour les erreurs de jeton, document introuvable ou saisie invalide. Les outils doctrinaux (`lire_doctrine`, `doctrine_liee`, recherche `type_doc="DOCTRINE"`) reçoivent une variante indiquant qu’OpenLégi ne contient pas de doctrine ; le nom de l’outil en cours est posé par le décorateur `tool` dans une `ContextVar` (`current_tool`), dans le thread qui exécute l’outil et pour la durée de l’appel, sans inspection de la pile. L’indice est produit en un seul endroit (`_openlegi_fallback_hint` dans `lex360/server/errors.py`) ; l’avis de mise à jour reste en toute fin de message. Pour ces mêmes échecs, si le [cache disque](#cache-disque) détient une copie périmée de la réponse, elle est servie à la place de l’erreur, précédée d’une note datée : pas d’erreur, donc pas d’indice OpenLégi.
+En cas d’échec **côté Lexis** uniquement (`NetworkError` dont `LexisHangError` et `CertificateError`, `ServerError` 5xx, `IncompleteResponseError` réponse sans contenu, coupée ou message d’erreur envoyé avec un statut 200), le message renvoyé par l’outil ajoute, après les détails techniques, un indice invitant l’agent à utiliser un serveur MCP **OpenLégi** (Légifrance) connecté comme repli — jamais en première intention, et jamais pour les erreurs de jeton, document introuvable ou saisie invalide. Les outils doctrinaux (`lire_doctrine`, `doctrine_liee`, recherche `type_doc="DOCTRINE"`) reçoivent une variante indiquant qu’OpenLégi ne contient pas de doctrine ; le nom de l’outil en cours est posé par le décorateur `tool` dans une `ContextVar` (`current_tool`), dans le thread qui exécute l’outil et pour la durée de l’appel, sans inspection de la pile. L’indice est produit en un seul endroit (`_openlegi_fallback_hint` dans `lex360/server/errors.py`) ; l’avis de mise à jour reste en toute fin de message. Pour ces mêmes échecs, si le [cache disque](#cache-disque) détient une copie périmée de la réponse, elle est servie à la place de l’erreur, précédée d’une note datée : pas d’erreur, donc pas d’indice OpenLégi.
 
 Certificats racines : le transport passe explicitement `verify=` à la session curl_cffi (`ca_bundle()` dans `lex360/transport/certificates.py`) : `SSL_CERT_FILE`, `CURL_CA_BUNDLE` ou `REQUESTS_CA_BUNDLE` s’ils désignent un fichier existant, sinon `certifi.where()`. Le bundle retenu figure dans le journal de démarrage. Sans cela, curl_cffi ≥ 0.17 prend `ssl.get_default_verify_paths().cafile`, soit `/private/etc/ssl/cert.pem` sur macOS, à qui manque GlobalSign Root R46 (racine de la chaîne de certificats de Lexis) : curl 60 sur toutes les requêtes.
 
@@ -466,31 +494,36 @@ Pour mesurer le comportement réel de Lexis 360 (latences, nouvelles tentatives,
 - **Jamais écrit** : URL, chemin, identifiants de documents, paramètres de requête, termes de recherche, corps de requête, en-têtes, jetons, noms d’utilisateur, chemins personnels (les utilisateurs sont des avocats : une requête ou un `doc_id` peut révéler une affaire client).
 - **Taille** : au plus 500 entrées et ~256 Ko ; au-delà, le fichier est réécrit en ne gardant que les 400 dernières entrées (remplacement atomique, verrou interne, aucune donnée synchronisée sur disque). Fichier en 0600 dans `~/.lex360` en 0700 (un ancien journal 0644 est resserré à l’écriture suivante). Le journal ne lève jamais d’exception dans le chemin des requêtes. Il est écrit depuis les threads de travail des outils (voir [Appels d’outils concurrents](#appels-doutils-concurrents)) : son verrou ne couvre que l’écriture du fichier, sans autre verrou pris pendant ce temps.
 - **Désactivation** : `LEX360_NO_REQUEST_LOG=1` (dans Claude Desktop : interrupteur « Désactiver le journal des requêtes » des réglages de l’extension, voir [Réglages de l’extension](#réglages-de-lextension-claude-desktop)). Les tests la définissent pour toute la session (`tests/conftest.py`) et pointent le journal vers un dossier temporaire ; `tests/test_14_request_log.py` la retire pour ses propres tests.
-- **Lecture** : la section « Journal des requêtes » du [diagnostic](#diagnostic-et-signalement) (outil `diagnostic` ou `lex360 diagnostic`) donne le nombre d’entrées, la période, les dernières 24 h, et par politique le taux de succès, les durées p50/p95/max, la part de requêtes relancées et les échecs, puis le dernier échec ; `effacer_journal=True` (outil) ou `--effacer` (CLI) supprime le journal.
+- **Lecture** : la section « Journal des requêtes » du [diagnostic](#diagnostic-et-signalement) (outil `diagnostic` ou `lex360 diagnostic`) donne le nombre d’entrées, la période, les dernières 24 h, et par politique le taux de succès, les durées p50/p95/max, la part de requêtes relancées et les échecs, puis le dernier échec ; `effacer_donnees_locales(effacer_journal=True)` ou `lex360 diagnostic --effacer` supprime le journal.
 
 ## Cache disque
 
 Un agent relit souvent les mêmes documents, dans une session comme d’une session à l’autre. `lex360/disk_cache.py` garde les réponses de Lexis dans `~/.lex360/cache.sqlite3` pour ne pas les redemander, et sert une copie périmée quand Lexis est en panne.
 
-**Couche : le transport.** `CurlCffiTransport.get`, `post` et `get_text` consultent le cache avant toute requête (`lex360/transport/caching.py`). Toutes les lectures de l’API passent par là (outils MCP, `legis`) : un seul point d’entrée, et ce qui est stocké est exactement la réponse de Lexis (pas un rendu, donc pas de bug de conversion figé, et le cache survit aux changements du parsing). Les caches existants restent en place : HTML en mémoire de `legis` (13 documents ; une copie périmée n’y est pas gardée, pour que la note « version en cache » accompagne chaque lecture) et arbres de codes sur disque (7 jours, 20 fichiers `tree_*.json` au plus ; ni lus ni écrits avec `LEX360_NO_CACHE` ; effacés par `vider_cache`).
+**Couche : le transport.** `CurlCffiTransport.get`, `post` et `get_text` consultent le cache avant toute requête (`lex360/transport/caching.py`). Toutes les lectures de l’API passent par là (outils MCP, `legis`) : un seul point d’entrée, et ce qui est stocké est exactement la réponse de Lexis (pas un rendu, donc pas de bug de conversion figé, et le cache survit aux changements du parsing). Les caches existants restent en place : HTML en mémoire de `legis` (13 documents, 1 heure ; une copie périmée n’y est pas gardée, pour que la note « version en cache » accompagne chaque lecture) et arbres de codes en mémoire et sur disque (7 jours, 20 fichiers `tree_*.json` au plus ; ni lus ni écrits avec `LEX360_NO_CACHE` ; un arbre tiré d’une copie périmée n’est pas enregistré). `vider_cache` efface l’ensemble.
 
 **Clé.** SHA-256 de (compte, méthode, chemin, paramètres triés, corps JSON trié). Le *compte* est un condensat de `sub` + `accountUniqueId` du JWT, **jamais le jeton** : un jeton renouvelé retrouve le cache ; deux comptes (abonnements différents, donc contenus accessibles différents, cf. 403 « votre abonnement ne donne pas accès ») ne le partagent pas. Jeton illisible : compte « anon ». Les corps de recherche portent `to` = l’instant présent en millisecondes : une valeur à moins de 2 jours de maintenant est remplacée par `"now"` dans la clé, sinon aucune recherche ne serait jamais retrouvée. Clés et corps sont opaques : ni chemin ni identifiant de document en clair dans les clés.
 
-**Durées par type de contenu** (`KINDS`) — le type vient du chemin, et pour un document du préfixe de son identifiant :
+**Durées par type de contenu** (`KINDS`) — le type vient du chemin, et pour un document du préfixe de son identifiant (`FAMILIES` de `lex360/doc_ids.py`) :
 
 | Type | Requêtes | Fraîcheur | Copie périmée gardée | Servie en panne |
 |---|---|---|---|---|
-| décision | `records`, `metadata`, ToC d’un `J?_…` (`JP_`, `JU_`, `JK_`…) | 30 jours (une décision publiée ne change pas) | 90 jours | oui |
-| doctrine | idem pour `EN_`, `PS_`, `FP_`, `FO_`, `KC_` | 7 jours (fascicules et revues mis à jour quelques fois par an) | 90 jours | oui |
+| décision | `records`, `metadata`, ToC d’un `J?_…` (`JP_`, `JU_`, `JK_`…, Journal officiel `JO_` compris) ou `CE_` (CEDH) | 30 jours (une décision publiée ne change pas) | 90 jours | oui |
+| doctrine | idem pour `EN_`, `EF_`, `PS_`, `FP_`, `FO_`, `KC_` | 7 jours (fascicules et revues mis à jour quelques fois par an) | 90 jours | oui |
 | codes et textes | idem pour `LG_`, `CC_` et tout préfixe inconnu ; arbres `navigation/codes` ; recherches internes de résolution (`legis.search.raw_search`) | 1 jour (le droit consolidé change à chaque publication au JO) | 90 jours | oui |
 | liens et citations | `navigation/links`, `time-line`, agrégats (`citing_count`), listes `jurisprudence_citant` et `doctrine_liee` | 1 jour : le graphe grandit avec chaque décision indexée (quotidien) et coûte cher à calculer (jusqu’à ~14 s), une journée de retard est sans conséquence | 90 jours | oui |
 | recherches | `POST /api/recherche//search` des outils `rechercher`, `rechercher_decision` | 10 minutes | non | **non** |
 
 Les recherches ne sont pas servies périmées : une liste de résultats est censée refléter l’état courant de la base (dernières décisions, tri par date), et une liste ancienne sans avertissement visible pour chaque résultat induirait en erreur ; la clé exacte (requête, filtres, page) n’est d’ailleurs retrouvée que si l’agent répète la même recherche. Les recherches internes de `legis` (trouver l’identifiant d’un article ou d’un texte) et les listes citantes, en revanche, relèvent des types « codes et textes » et « liens » (`disk_cache.kind_override`).
 
-**Jamais stocké** : erreurs et statuts ≥ 400 (dont 401/403 dépendant du jeton), réponses non JSON sur un endpoint JSON, contenu de document sans `<body` (la réponse incomplète qui donne `IncompleteResponseError`).
+**Jamais stocké** : erreurs et statuts ≥ 400 (dont 401/403 dépendant du jeton), réponses non JSON sur un endpoint JSON, et tout statut 200 dont le contenu n’est pas celui attendu (`lex360/transport/validation.py`) :
 
-**Copie périmée (repli).** Quand Lexis échoue avec une des pannes qui valent l’indice OpenLégi (`LexisHangError` et autres `NetworkError` dont `CertificateError`, `ServerError` 5xx dont `GraphTimeoutError`, contenu sans `<body`) et qu’une copie expirée mais conservée existe, elle est renvoyée à la place de l’erreur. Le décorateur `tool` collecte ces événements dans une `ContextVar` (`disk_cache.track_stale`, dans le thread de l’outil) et place **en tête** de la réponse :
+- **document** (`records`) : il faut un `<body` et une marque de fin, `</html>` ou l’événement `COMPLETE` du flux. Une page HTML envoyée à la place du flux ou une décision coupée en route donne `IncompleteResponseError` ;
+- **JSON** : chaque point d’accès a sa forme (par exemple `data.hits` pour une recherche, `document` pour des métadonnées). Un message d’erreur ou une réponse nulle donne `IncompleteResponseError` ; une forme inconnue sans signe d’erreur est rendue à l’appelant, mais pas gardée.
+
+Le même contrôle s’applique à la lecture du cache (une copie incomplète enregistrée par une ancienne version est ignorée et redemandée) et avec `LEX360_NO_CACHE`. Marques de fin vérifiées sur les 41 flux du [corpus local](#corpus-local-de-conversion).
+
+**Copie périmée (repli).** Quand Lexis échoue avec une des pannes qui valent l’indice OpenLégi (`LexisHangError` et autres `NetworkError` dont `CertificateError`, `ServerError` 5xx dont `GraphTimeoutError`, `IncompleteResponseError`) et qu’une copie expirée mais conservée existe, elle est renvoyée à la place de l’erreur. Le décorateur `tool` collecte ces événements dans une `ContextVar` (`disk_cache.track_stale`, dans le thread de l’outil) et place **en tête** de la réponse :
 
 > ⚠️ Lexis 360 ne répond pas : version en cache du 12/12/2026 (peut ne pas refléter les dernières modifications).
 
@@ -503,7 +536,7 @@ En tête, alors que l’avis de mise à jour est en fin : la note qualifie le co
 - **Défaillances** : toute erreur (disque plein, emplacement inutilisable, verrou) fait retomber silencieusement sur « pas de cache » (log debug ; 60 s de pause après une erreur inattendue, une simple base occupée n’ignore que la requête en cours). Une base corrompue (« not a database », « malformed ») est supprimée et recréée.
 - **Confidentialité** : le contenu reste sur la machine de l’utilisateur, pour son propre usage, comme une page consultée dans le navigateur ; aucune clé, aucun chemin ni identifiant n’est écrit dans les logs ou le [journal des requêtes](#journal-des-requêtes), qui ne compte que les vraies requêtes réseau (un succès du cache n’y figure pas).
 - **Désactivation** : `LEX360_NO_CACHE=1` (dans Claude Desktop : interrupteur « Désactiver le cache local »). Les tests la définissent pour toute la session et pointent le cache vers un dossier temporaire (`tests/conftest.py`) : les tests d’intégration interrogent toujours vraiment Lexis. `tests/test_15_disk_cache.py` la retire pour ses propres tests.
-- **Diagnostic et purge** : le [diagnostic](#diagnostic-et-signalement) affiche les entrées par type (dont à jour), la taille, le plafond, la part de lectures servies par le cache et le nombre de copies périmées servies ; `diagnostic(vider_cache=True)` ou `lex360 diagnostic --vider-cache` le vide (DELETE puis VACUUM, sans supprimer le fichier qu’un autre processus peut tenir ouvert) et supprime les arbres de codes `~/.lex360/cache/tree_*.json`. Sans la CLI : quitter Claude Desktop et supprimer `~/.lex360/cache.sqlite3*` et `~/.lex360/cache/`.
+- **Diagnostic et purge** : le [diagnostic](#diagnostic-et-signalement) affiche les entrées par type (dont à jour), la taille, le plafond, la part de lectures servies par le cache et le nombre de copies périmées servies ; `effacer_donnees_locales(vider_cache=True)` ou `lex360 diagnostic --vider-cache` le vide (DELETE puis VACUUM, sans supprimer le fichier qu’un autre processus peut tenir ouvert) et supprime les arbres de codes `~/.lex360/cache/tree_*.json`. Sans la CLI : quitter Claude Desktop et supprimer `~/.lex360/cache.sqlite3*` et `~/.lex360/cache/`.
 
 Mesure (2026-12-16, jeton réel, cache temporaire) : `lire_decision` sur 5 décisions, 1<sup>re</sup> lecture 0,08 à 0,16 s, 2<sup>e</sup> 2,3 à 3,2 ms (conversion en texte comprise) ; `lire_texte_legal` (C. civ. 1240) 0,32 s puis 3 ms. Panne simulée (`LexisHangError` sur toutes les requêtes) : `lire_decision` et `lire_texte_legal` renvoient la copie avec la note, `rechercher` renvoie l’erreur et l’indice OpenLégi.
 
@@ -523,11 +556,11 @@ Les utilisateurs de Claude Desktop n’ont pas accès à la ligne de commande : 
 
 **Confidentialité** : ni jeton (tests : aucun des trois blocs du JWT dans la sortie), ni claims, ni identifiant de document, ni requête, ni corps de réponse ; le dossier personnel est remplacé par `~` dans tout le rapport. Il se termine par une mention indiquant qu’il peut être transmis tel quel au développeur.
 
-**Maintenance** : `vider_cache` et `effacer_journal` (défaut `False`) sont des paramètres de `diagnostic` plutôt qu’un outil séparé : un seul outil à connaître pour l’agent, le même découpage que la CLI (`--vider-cache`, `--effacer`), et des données à faible enjeu (le cache se reconstitue, le journal ne sert qu’au diagnostic). La description de l’outil précise de ne les activer que sur demande explicite de l’utilisateur ; l’appel renvoie alors seulement le compte rendu des suppressions.
+**Maintenance** : vider le cache et effacer le journal passent par un outil séparé, `effacer_donnees_locales`. Tant que `diagnostic` les proposait en paramètres, il devait s’annoncer comme destructif, et un client pouvait demander une confirmation pour un simple rapport. La description du nouvel outil précise de ne l’appeler que sur demande explicite de l’utilisateur ; il renvoie le compte rendu des suppressions. La CLI garde ses options (`lex360 diagnostic --vider-cache`, `--effacer`), avec la même implémentation (`diagnostic.maintenance`).
 
 **Exécution** : `network=False` dans `tool` (hors du limiteur des 4 appels Lexis : diagnostiquer doit marcher quand 4 appels sont bloqués ; le test est lui-même plafonné à 6 s) et `notice=False` (pas d’avis de mise à jour ajouté : le rapport donne déjà la version et la mise à jour disponible).
 
-**Signalement** (`signaler_probleme`, `lex360/issue_report.py`) : construit un lien `https://github.com/pgchenu/Lex360/issues/new?title=…&labels=bug&body=…`. Rien n’est envoyé : l’utilisateur ouvre le lien, relit, complète, et soumet depuis son compte GitHub (l’étiquette `bug` existe dans le dépôt ; GitHub ne l’applique que si l’auteur en a le droit). Corps : description technique rédigée par l’agent (la description de l’outil lui interdit noms de parties, faits d’une affaire, termes de recherche, identifiants), outil concerné, message d’erreur nettoyé (jeton masqué par `redact`, identifiants Lexis `EN_…`/`JP_…`/`LG_…` et Légifrance `LEGIARTI…` masqués, dossier personnel en `~`, bloc de code à clôture plus longue que celles du message), rubriques « à compléter », puis le diagnostic sans test réseau (titres abaissés ; le test de connexion d’un `diagnostic` de moins de 15 min est repris, daté). Longueur : URL ≤ 7 500 caractères ; au-delà, diagnostic réduit à l’interprétation, la version, le jeton et la connexion, puis, si besoin, retiré du lien et renvoyé à part dans la réponse de l’outil, à coller dans l’issue. Aucun contact e-mail n’étant publié, GitHub est la seule voie proposée (sans compte : copier le texte et le transmettre autrement).
+**Signalement** (`signaler_probleme`, `lex360/issue_report.py`) : construit un lien `https://github.com/pgchenu/Lex360/issues/new?title=…&labels=bug&body=…`. Rien n’est envoyé : l’utilisateur ouvre le lien, relit, complète, et soumet depuis son compte GitHub (l’étiquette `bug` existe dans le dépôt ; GitHub ne l’applique que si l’auteur en a le droit). Corps : description technique rédigée par l’agent (la description de l’outil lui interdit noms de parties, faits d’une affaire, termes de recherche, identifiants), outil concerné, message d’erreur nettoyé (jeton masqué par `redact`, identifiants Lexis de tout préfixe et Légifrance `LEGIARTI…` masqués par `doc_ids.mask`, dans la description aussi, dossier personnel en `~`, bloc de code à clôture plus longue que celles du message), rubriques « à compléter », puis le diagnostic sans test réseau (titres abaissés ; le test de connexion d’un `diagnostic` de moins de 15 min est repris, daté). Longueur : URL ≤ 7 500 caractères ; au-delà, diagnostic réduit à l’interprétation, la version, le jeton et la connexion, puis, si besoin, retiré du lien et renvoyé à part dans la réponse de l’outil, à coller dans l’issue. Aucun contact e-mail n’étant publié, GitHub est la seule voie proposée (sans compte : copier le texte et le transmettre autrement).
 
 **Invitation dans les erreurs** : `handle_error` ajoute une ligne unique — «&nbsp;Si le problème persiste : l’outil `diagnostic` en cherche la cause, et `signaler_probleme` prépare un ticket GitHub pré-rempli (proposez-le à l’utilisateur).&nbsp;» — après l’indice OpenLégi et avant l’avis de mise à jour. Immédiatement pour les erreurs déterministes (certificat, client bloqué, `APIError` générique, exception inattendue), à partir de la deuxième panne passagère de Lexis dans le processus (blocage, réseau, 5xx, réponse incomplète). Jamais pour ce que l’utilisateur corrige lui-même (jeton absent, expiré ou refusé, document introuvable, saisie invalide, 429) ni pour la limite connue du graphe de liens (`GraphTimeoutError`). `guide`, le prompt `guide_lexis360` et les instructions du serveur mentionnent les deux outils.
 
@@ -630,4 +663,4 @@ Cela écrit `~/.lex360/codes.json`, prioritaire sur l’instantané livré. Pour
 - Journaux du serveur : `%LOCALAPPDATA%\Claude\Logs\mcp-server-Lex360.log` et `main.log` (Windows) ; `~/Library/Logs/Claude/` (macOS).
 - Fichiers de l’extension installée : `%APPDATA%\Claude\Claude Extensions\local.mcpb.<auteur>.lex360\`.
 - Runtime `uv` fourni par l’application : `%APPDATA%\Claude\uv-runtime\`.
-- `LEX360_DEBUG` n’a pas de réglage dans l’interface de l’extension : le manifeste ne transmet que le jeton. Pour obtenir la pile complète et les tentatives, lancez le serveur en ligne de commande depuis un clone avec la variable positionnée, par exemple `LEX360_DEBUG=1 LEX_TOKEN=eyJ... uv run lex360-mcp` (le serveur parle MCP sur stdin/stdout, utilisez un client MCP pour reproduire le problème). Dans l’extension elle-même, seuls les « Détails techniques » affichés avec chaque erreur sont disponibles.
+- `LEX360_DEBUG` n’a pas de réglage dans l’interface de l’extension : le manifeste ne transmet pas cette variable (voir [Réglages de l’extension](#réglages-de-lextension-claude-desktop)). Pour obtenir la pile complète et les tentatives, lancez le serveur en ligne de commande depuis un clone avec la variable positionnée, par exemple `LEX360_DEBUG=1 LEX_TOKEN=eyJ... uv run lex360-mcp` (le serveur parle MCP sur stdin/stdout, utilisez un client MCP pour reproduire le problème). Dans l’extension elle-même, seuls les « Détails techniques » affichés avec chaque erreur sont disponibles.

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from lex360.models import CodeTree, NavigationSection, TimelineEntry
+from lex360.models import NavigationSection, TimelineEntry
 from lex360.transport import Transport
 
 
@@ -29,7 +29,6 @@ def get_links(
     if isinstance(data, list):
         return [NavigationSection.model_validate(item) for item in data]
     return []
-
 
 
 def get_toc(transport: Transport, doc_id: str) -> dict[str, Any]:
@@ -60,14 +59,3 @@ def get_timeline(
     for doc_id, entries in directs.items():
         result[doc_id] = [TimelineEntry.model_validate(e) for e in entries]
     return result
-
-
-def get_code_tree(transport: Transport, code_id: str) -> CodeTree:
-    """
-    Récupère l'arborescence complète d'un code.
-
-    Endpoint : GET /api/navigation/codes/{codeIdStable}
-    Exemple : get_code_tree("SLD-LEGITEXT000006070721")
-    """
-    data = transport.get(f"/api/navigation/codes/{code_id}")
-    return CodeTree.model_validate(data)

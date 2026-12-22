@@ -63,7 +63,7 @@ Lexis 360 joue aussi le rôle de **fournisseur d’identité** pour des applicat
 >
 > Le blocage provient d’un **proxy Envoy** qui effectue du **TLS fingerprinting** (JA3/JA4) : les requêtes dont l’empreinte TLS ne correspond pas à un navigateur sont rejetées avant d’atteindre le backend.
 >
-> Le service filtre les clients dont l’empreinte TLS n’est pas celle d’un navigateur. Lex360 s’identifie comme Chrome via `curl_cffi` (`impersonate="chrome152"`, épinglé dans `lex360/transport_curl.py` : l’alias `chrome` change de cible à chaque version de la bibliothèque), pour un usage personnel avec le jeton de l’utilisateur.
+> Le service filtre les clients dont l’empreinte TLS n’est pas celle d’un navigateur. Lex360 s’identifie comme Chrome via `curl_cffi` (`impersonate="chrome152"`, épinglé dans `lex360/transport/curl.py` : l’alias `chrome` change de cible à chaque version de la bibliothèque), pour un usage personnel avec le jeton de l’utilisateur.
 
 ### 7. Durée de vie du jeton
 
@@ -99,6 +99,8 @@ Tous les appels API nécessitent un `access_token` JWT dans le header `Authoriza
 #### Format de réponse de `/api/document/records/{docId}`
 
 > **Testé le 2026-03-19** : cet endpoint retourne du **`text/event-stream`** (Server-Sent Events), **pas du JSON**.
+>
+> Un identifiant inexistant donne ici un **500**, comme une panne ; `/api/document/metadata/{docId}` répond 404 (constaté le 2026-12-22). Après un 500, Lex360 interroge donc les métadonnées pour distinguer les deux.
 
 ```
 id: EN_KEJC-238100_0KR8
@@ -495,14 +497,14 @@ GET /api/document/metadata/{docId}
 |-------|------|-------------|
 | `q` | string | Terme de recherche. Supporte les opérateurs booléens : `ET`, `OU`, `SAUF`, `PROX1[a b]`, `PROX2[a b]`. Préfixes de champ : `(a) :titre` (recherche dans les titres), `(a) :texte` (recherche dans le texte). Expressions exactes entre guillemets. |
 | `project` | string | Toujours `"all"` |
-| `highlight` | boolean | Active le surlignage des termes trouvés dans les résultats |
+| `highlight` | boolean | Ajoute aux résultats les extraits surlignés (`highlights`) ; sans effet sur les résultats eux-mêmes |
 | `offset` | number | Décalage pour la pagination (0-based) |
 | `size` | number | Nombre de résultats par page (défaut : 10) |
-| `from` | string | Timestamp de début de la plage de dates (en ms, `"0"` = pas de limite) |
+| `from` | string | Timestamp de début de la plage de dates (en ms). `"0"`, envoyé par le site, est le 1er janvier 1970 : tout document plus ancien est exclu. Une valeur négative est acceptée ; Lex360 envoie `"-62135596800000"` (an 1), la plus ancienne que Lexis accepte |
 | `to` | string | Timestamp de fin de la plage de dates (en ms) |
 | `filters` | array | Filtres actifs (voir structure ci-dessous) |
 | `sorts` | array | Tri : `{ "field": "SCORE" \| "DOCUMENT_DATE", "order": "DESC" \| "ASC" }` |
-| `aggregations` | array | Facettes à calculer (voir liste complète) |
+| `aggregations` | array | Facettes à calculer (voir liste complète) ; jamais renvoyées par `/search`, seulement par `/aggregate` |
 | `relevanceProfile` | string\|null | Profil de pertinence. `null` pour la recherche générale, `"legal-cases"` pour la jurisprudence filtrée |
 | `combining` | any\|null | Combinaison de versions (texte intégral / analyse JurisData) |
 | `fields` | array\|null | Champs spécifiques à retourner. `null` = tous. Ex. : `["DOCUMENT_ID", "DOCUMENT_ALL_JP", "DOCUMENT_TITLE", "DOCUMENT_TYPE"]` |
@@ -516,8 +518,20 @@ GET /api/document/metadata/{docId}
 | Nom du filtre | Valeurs possibles |
 |---------------|-------------------|
 | `typeDoc` | Voir tableau ci-dessous |
-| `typeDoc` (sous-types JP) | `JURISPRUDENCE_COURCASSATION`, `JURISPRUDENCE_COUAPPEL`, etc. |
-| `legiFiltre` | ID d’un article de code (ex. : `"LG_SLD-LEGIARTI000006419280_0WJN"`) — filtre la JP citant cet article |
+| `typeDoc` (sous-types JP) | Refusés (HTTP 500, constaté avec `JURISPRUDENCE_COURCASSATION` le 2026-12-22) : ces codes n’existent que dans les résultats. Filtrer sur `JURISPRUDENCE`, puis trier à la réception |
+| `legiFiltre` | ID d’un article de code (ex. : `"LG_SLD-LEGIARTI000006419280_0WJN"`) — filtre la JP citant cet article, toutes versions confondues. Pour un texte non codifié, seul l’ID du texte entier est relié aux décisions, pas celui d’un article |
+
+> **Agrégations et surlignage : inutiles dans `/search`** (comparaison en direct, 2026-12-22). Le corps ci-dessus est celui du site ; Lex360 envoie `"aggregations": []` et `"highlight": false`. Mesuré sur 11 recherches (tous types, doctrine, revues, jurisprudence, codes, législation ; tri par pertinence ou date ; pages 1 à 3), 2 fois chacune et par variante :
+>
+> | Variante | Durée p50 | Durée moyenne | Taille moyenne |
+> |---|---|---|---|
+> | 18 agrégations, surlignage | 145 ms | 364 ms (max 3,7 s) | 208 Ko |
+> | sans agrégation, surlignage | 145 ms | 208 ms (max 1,0 s) | 209 Ko |
+> | ni l’un ni l’autre | 104 ms | 136 ms (max 0,3 s) | 198 Ko |
+>
+> - Les agrégations ne changent ni les clés de la réponse, ni `total`, ni les résultats : elles ne sont jamais renvoyées. L’écart de durée moyenne tient surtout à une recherche jamais faite auparavant, il est donc indicatif.
+> - `highlight` ne fait qu’ajouter `highlights` à chaque résultat (`document.text`, parfois `document.tcComment`), soit 5 % de la réponse et environ 40 ms. `source` est identique pour un même document.
+> - **L’ordre des résultats presque à égalité varie d’une requête à l’autre**, options ou non : `score` diffère de quelques millièmes à quelques dixièmes (sans doute selon le serveur qui répond), et avec le tri par date les documents du même jour s’échangent. Une liste peut donc différer légèrement entre deux appels identiques, et une page suivante répéter ou omettre un document. Cas le plus instable (jurisprudence, page 3, 10 requêtes par variante) : 9,07 documents communs sur 10 entre deux requêtes identiques avec options, 9,09 sans, 9,12 entre les deux variantes ; les mêmes 12 documents en tout.
 
 > **Attention — mapping typeDoc filtre ↔ type affiché** (testé le 2026-03-20) :
 >
@@ -539,7 +553,7 @@ GET /api/document/metadata/{docId}
 >
 > Les codes d’agrégation `DOCTRINE_FASCICULE`, `DOCTRINE_SYNTHESE`, `PRATIQUE`, `SOURCES_CODE`, `SOURCES_LEGISLATION` etc. provoquent une **erreur 500** s’ils sont envoyés comme filtre. Le client Python (`search.py`, `resolve_typedoc`) résout automatiquement ces alias vers les valeurs API correctes (par exemple `SOURCES_CODE` → `CODES`, `SOURCES_LEGISLATION` → `LEGISLATION_FRANCAISE`).
 >
-> Pour `CODES`, l’agrégat `CODE` (dans `aggregations`) liste les libellés des 77 codes avec leur identifiant `NC_…` ; le libellé sert ensuite de filtre `{"name": "code", "values": ["Code civil"]}`. C’est de là que vient la table `lex360/data/codes.json` (voir `legis.refresh_codes`).
+> Pour `CODES`, l’agrégat `CODE` (dans `aggregations`) liste les libellés des 77 codes avec leur identifiant `NC_…` ; le libellé sert ensuite de filtre `{"name": "code", "values": ["Code civil"]}`. C’est de là que vient la table `lex360/data/codes.json` (voir `scripts/refresh_codes.py`).
 
 **Tri disponibles** :
 
@@ -755,13 +769,13 @@ Même structure de requête que `/search`, mais le champ `aggregations` détermi
 | `FORMULE` | Formules | `FORMULE` | Modèles et formules |
 | `PRATIQUE` | Fiches pratiques | **`FICHES_PRATIQUES`** ⚠️ | Fiches pratiques |
 | `JURISPRUDENCE` | Jurisprudence | `JURISPRUDENCE` | Décisions de justice |
-| `SOURCES_CODE` | Codes | ❌ erreur 500 | Articles de codes |
-| `SOURCES_LEGISLATION` | Législation française | ❌ erreur 500 | Textes législatifs et réglementaires |
-| `SOURCES_LEGISLATIONEUROINTER` | Législation euro/inter. | ❌ erreur 500 | Droit européen et international |
-| `SOURCES_CONVCOLL` | Conventions collectives | ❌ erreur 500 | Conventions et accords collectifs |
+| `SOURCES_CODE` | Codes | **`CODES`** ⚠️ | Articles de codes |
+| `SOURCES_LEGISLATION` | Législation française | **`LEGISLATION_FRANCAISE`** ⚠️ | Textes législatifs et réglementaires |
+| `SOURCES_LEGISLATIONEUROINTER` | Législation euro/inter. | ❌ aucun filtre connu | Droit européen et international |
+| `SOURCES_CONVCOLL` | Conventions collectives | **`CONVENTION_COLLECTIVE`** ⚠️ | Conventions et accords collectifs |
 | `PUBLICATION_OFFICIELLE` | Publications officielles | `PUBLICATION_OFFICIELLE` | JORF, BOFiP, rép. ministérielles |
 
-> ⚠️ Les codes marqués d’un avertissement ont un **nom de filtre différent** du code d’agrégation. Le client Python résout automatiquement ces alias.
+> ⚠️ Les codes marqués d’un avertissement ont un **nom de filtre différent** du code d’agrégation, qui provoque une erreur 500 s’il est envoyé comme filtre. Le client Python résout automatiquement ces alias.
 
 ---
 

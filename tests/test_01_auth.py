@@ -1,4 +1,4 @@
-"""Tests de la gestion des tokens JWT (hors réseau) et du jeton réel (intégration)."""
+"""Tests de la gestion des tokens JWT."""
 
 import json
 import os
@@ -14,7 +14,7 @@ from lex360.auth import (
     is_token_expired,
 )
 from lex360.exceptions import AuthError
-from tests.conftest import make_jwt
+from tests.conftest import _b64, make_jwt
 
 
 def test_jwt_decode_and_expiry():
@@ -29,6 +29,15 @@ def test_jwt_decode_and_expiry():
 def test_decode_invalid_jwt():
     with pytest.raises(AuthError):
         decode_jwt_payload("not.a.valid-jwt")
+    with pytest.raises(AuthError):
+        decode_jwt_payload(f"x.{_b64(['une', 'liste'])}.x")
+
+
+def test_unreadable_expiry_is_left_to_the_server(tmp_path, monkeypatch):
+    token = f"x.{_b64({'sub': 'x', 'exp': 'demain'})}.x"
+    assert get_token_expiry(token) is None
+    monkeypatch.setenv("LEX_TOKEN", token)
+    assert TokenManager(token_path=tmp_path / "token.json").validated_token() == token
 
 
 def test_token_manager_save_and_load(tmp_path, monkeypatch):
@@ -96,10 +105,3 @@ def test_restrict_never_raises_on_windows(tmp_path, monkeypatch):
     private_files.restrict(tmp_path / "absent.json")
     private_files.write_private(tmp_path / "f.json", "{}")
     assert (tmp_path / "f.json").read_text(encoding="utf-8") == "{}"
-
-
-@pytest.mark.integration
-def test_live_token_is_accepted(token, client):
-    """Auth de bout en bout : le jeton réel n'est pas expiré et /whoami répond."""
-    assert not is_token_expired(token), "Le token de test est expiré"
-    assert client.transport.get("/api/user/whoami")

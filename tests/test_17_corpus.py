@@ -13,38 +13,26 @@ bloc) : une soudure déjà présente chez Lexis (« domaniauxObligation ») n'es
 from __future__ import annotations
 
 import json
-import os
 import re
-from pathlib import Path
 
 import pytest
 from bs4 import BeautifulSoup, NavigableString, Tag
 
-from lex360 import legis
+from lex360.legis.article import parse_article_html
 from lex360.text import (
-    build_toc,
     document_html,
     fascicule_info,
     fascicule_title,
     html_to_markdown,
     html_to_text,
 )
-from tests.conftest import stub_client
+from tests.samples import corpus_dir, corpus_ids, corpus_stream
 
 pytestmark = pytest.mark.corpus
 
-
-def _corpus_dir() -> Path:
-    env = os.environ.get("LEX360_CORPUS_DIR", "").strip()
-    return Path(env).expanduser() if env else Path.home() / ".lex360" / "corpus"
-
-
-CORPUS = _corpus_dir()
-FILES = sorted(CORPUS.glob("*.sse")) if CORPUS.is_dir() else []
-if not FILES:
-    pytest.skip(f"corpus absent ({CORPUS}) : voir scripts/corpus.py", allow_module_level=True)
-
-IDS = [p.stem for p in FILES]
+IDS = corpus_ids()
+if not IDS:
+    pytest.skip(f"corpus absent ({corpus_dir()}) : voir scripts/corpus.py", allow_module_level=True)
 
 # Éléments qu'un navigateur affiche sur leur propre ligne.
 _BLOCK = {"p", "div", "section", "article", "aside", "header", "footer", "main", "nav",
@@ -64,7 +52,7 @@ _MD = re.compile(r"[*^|]")
 
 
 def _html(doc_id: str) -> str:
-    return document_html((CORPUS / f"{doc_id}.sse").read_text(encoding="utf-8"), doc_id)
+    return document_html(corpus_stream(doc_id), doc_id)
 
 
 def reference_text(html: str) -> str:
@@ -143,8 +131,9 @@ def _render(doc_id: str, html: str) -> str:
     if doc_id.startswith(("EN_", "PS_", "FP_", "FO_", "KC_")):
         return html_to_markdown(html)
     if doc_id.startswith("LG_"):
-        art = legis.parse_article_html(html)
-        return "\n\n".join([*art["banner"], art["corps"], *art["related"], art["ann_author"] or "",
+        art = parse_article_html(html)
+        nota = f"NOTA : {art['nota']}" if art["nota"] else ""
+        return "\n\n".join([*art["banner"], art["corps"], nota, *art["related"], art["ann_author"] or "",
                             *(f"{s['title']}\n{s['text']}" for s in art["annotations"])])
     return html_to_text(html)
 
@@ -166,7 +155,7 @@ def docs():
 def test_not_empty(docs, doc_id):
     html, out = docs(doc_id)
     if doc_id.startswith("LG_"):  # un article peut tenir en une phrase (C. trav. L. 1332-5)
-        assert legis.parse_article_html(html)["corps"].strip(), out[:300]
+        assert parse_article_html(html)["corps"].strip(), out[:300]
     else:
         assert len(out.strip()) > 200, out[:300]
 
@@ -199,12 +188,24 @@ def test_no_lost_paragraph(docs, doc_id):
 @pytest.mark.parametrize("doc_id", [i for i in IDS if not i.startswith("LG_")])
 @pytest.mark.parametrize("convert", [html_to_markdown, html_to_text], ids=["markdown", "texte"])
 def test_both_converters(docs, doc_id, convert):
-    """`lire_texte`/`lex360 doc read -f` peuvent rendre tout document dans l'un ou l'autre mode."""
+    """`Lex360Client.get_document` peut rendre tout document dans l'un ou l'autre mode."""
     html, _ = docs(doc_id)
     out = convert(html)
     assert len(out) > 200
     assert not introduced_welds(out, reference_text(html))
     assert not lost_paragraphs(out, html)
+
+
+@pytest.mark.parametrize("doc_id", [i for i in IDS if i.startswith("LG_")])
+def test_article_block_is_complete(docs, doc_id):
+    """Chaque mot de l'article (tableaux et NOTA compris) est rendu ; seuls ses titres et la mention DILA manquent."""
+    html, out = docs(doc_id)
+    block = BeautifulSoup(html, "html.parser").select_one("div.articleBlock")
+    for el in block.select("p"):
+        if set(el.get("class") or []) & {"titleLvl1", "titleLvl2", "titleLvl3", "grayPara"} or "© Direction" in el.get_text():
+            el.decompose()
+    missing = {w for w in _tokens(reference_text(str(block))) if w and w not in out}
+    assert not missing
 
 
 FASCICULES = [i for i in IDS if i.startswith("EN_")]
@@ -222,18 +223,13 @@ def test_paragraph_range_matches_pnum(docs, doc_id):
 
 
 @pytest.mark.parametrize("doc_id", FASCICULES)
-def test_toc_title_is_fascicle_title(doc_id):
-    html = _html(doc_id)
-    raw = (CORPUS / f"{doc_id}.sse").read_text(encoding="utf-8")
-    c = stub_client(get_text=raw)
-    toc = c.get_doctrine(doc_id)
-    if isinstance(toc, str):
+def test_toc_title_is_fascicle_title(mcp, lexis, doc_id):
+    lexis.streams[doc_id] = corpus_stream(doc_id)
+    out = mcp.call("lire_doctrine", doc_id=doc_id)
+    if not out.startswith("{"):
         pytest.skip("document court : rendu entier, sans table des matières")
-    expected = fascicule_title(html)
+    expected = fascicule_title(_html(doc_id))
     if not expected:
         pytest.skip("pas de titre « Fasc. » dans hierlev")
-    assert toc["title"] == expected
-    assert re.match(r"Fasc\. ?\S+ ?: \S", toc["title"]), toc["title"]
-    assert toc["title"] != "Points-clés"
-    roots, _ = build_toc(html)
-    assert roots and json.dumps(toc, ensure_ascii=False)
+    title = json.loads(out)["title"]
+    assert title == expected and re.match(r"Fasc\. ?\S+ ?: \S", title)

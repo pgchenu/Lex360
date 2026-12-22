@@ -1,0 +1,700 @@
+{
+ "guide": {
+  "properties": {
+   "contexte_juridique": {
+    "default": "",
+    "title": "Contexte Juridique",
+    "type": "string"
+   }
+  },
+  "title": "guideArguments",
+  "type": "object",
+  "additionalProperties": false
+ },
+ "lire_texte_legal": {
+  "properties": {
+   "code": {
+    "default": "",
+    "description": "Libellé exact d'un code (voir `lister_codes`), ex. « Code civil », « Code du travail ». Abréviations usuelles acceptées (C. civ., CPC, CSP…).",
+    "title": "Code",
+    "type": "string"
+   },
+   "article": {
+    "default": "",
+    "description": "Numéro d'article, ex. « 1240 », « L. 1234-9 », « R. 123-4 », « 17 ».",
+    "title": "Article",
+    "type": "string"
+   },
+   "nature": {
+    "anyOf": [
+     {
+      "enum": [
+       "loi",
+       "loi organique",
+       "loi constitutionnelle",
+       "ordonnance",
+       "décret",
+       "décret-loi",
+       "arrêté",
+       "circulaire",
+       "instruction",
+       "convention collective"
+      ],
+      "type": "string"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "default": null,
+    "description": "Nature d'un texte non codifié (avec `numero`).",
+    "title": "Nature"
+   },
+   "numero": {
+    "default": "",
+    "description": "Numéro du texte, ex. « 2016-1691 » ; pour une convention collective, son IDCC (« 1486 »).",
+    "title": "Numero",
+    "type": "string"
+   },
+   "date": {
+    "default": "",
+    "description": "AAAA-MM-JJ : version de l'article de code en vigueur à cette date.",
+    "title": "Date",
+    "type": "string"
+   },
+   "nor": {
+    "default": "",
+    "description": "Numéro NOR d'un texte, ex. « ECFM1605542L ».",
+    "title": "Nor",
+    "type": "string"
+   },
+   "id": {
+    "default": "",
+    "description": "Id Lexis (LG_SLD-LEGIARTI…_0WJN, LG_FULLTNC-…) ou id Légifrance (LEGIARTI…, JORFTEXT…, LEGITEXT…) ; prioritaire sur les autres champs.",
+    "title": "Id",
+    "type": "string"
+   },
+   "reference": {
+    "default": "",
+    "description": "Secours : citation collée telle quelle (« art. 1240 C. civ. »). Préférer les champs structurés.",
+    "title": "Reference",
+    "type": "string"
+   },
+   "annotations": {
+    "default": "plan",
+    "description": "plan | tout | non | s3,s5 | mot-clé",
+    "title": "Annotations",
+    "type": "string"
+   },
+   "historique": {
+    "default": false,
+    "description": "Lister les versions connues de l'article.",
+    "title": "Historique",
+    "type": "boolean"
+   },
+   "max_car": {
+    "default": 8000,
+    "description": "Taille de page en caractères (défaut 8000).",
+    "title": "Max Car",
+    "type": "integer"
+   },
+   "page": {
+    "default": 1,
+    "title": "Page",
+    "type": "integer"
+   }
+  },
+  "title": "lire_texte_legalArguments",
+  "type": "object",
+  "additionalProperties": false
+ },
+ "plan_texte": {
+  "properties": {
+   "code": {
+    "default": "",
+    "description": "Libellé exact d'un code (voir `lister_codes`), ex. « Code civil », « Code du travail ». Abréviations usuelles acceptées (C. civ., CPC, CSP…).",
+    "title": "Code",
+    "type": "string"
+   },
+   "noeud": {
+    "default": "",
+    "description": "Id d'une section (LG_SLD-LEGISCTA…) obtenue par un appel précédent.",
+    "title": "Noeud",
+    "type": "string"
+   },
+   "profondeur": {
+    "default": 1,
+    "title": "Profondeur",
+    "type": "integer"
+   },
+   "nature": {
+    "anyOf": [
+     {
+      "enum": [
+       "loi",
+       "loi organique",
+       "loi constitutionnelle",
+       "ordonnance",
+       "décret",
+       "décret-loi",
+       "arrêté",
+       "circulaire",
+       "instruction",
+       "convention collective"
+      ],
+      "type": "string"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "default": null,
+    "description": "Nature d'un texte non codifié (avec `numero`).",
+    "title": "Nature"
+   },
+   "numero": {
+    "default": "",
+    "description": "Numéro du texte, ex. « 2016-1691 » ; pour une convention collective, son IDCC (« 1486 »).",
+    "title": "Numero",
+    "type": "string"
+   },
+   "id": {
+    "default": "",
+    "description": "Id Lexis (LG_SLD-LEGIARTI…_0WJN, LG_FULLTNC-…) ou id Légifrance (LEGIARTI…, JORFTEXT…, LEGITEXT…) ; prioritaire sur les autres champs.",
+    "title": "Id",
+    "type": "string"
+   },
+   "nor": {
+    "default": "",
+    "description": "Numéro NOR d'un texte, ex. « ECFM1605542L ».",
+    "title": "Nor",
+    "type": "string"
+   },
+   "page": {
+    "default": 1,
+    "title": "Page",
+    "type": "integer"
+   }
+  },
+  "title": "plan_texteArguments",
+  "type": "object",
+  "additionalProperties": false
+ },
+ "jurisprudence_citant": {
+  "properties": {
+   "code": {
+    "default": "",
+    "description": "Libellé exact d'un code (voir `lister_codes`), ex. « Code civil », « Code du travail ». Abréviations usuelles acceptées (C. civ., CPC, CSP…).",
+    "title": "Code",
+    "type": "string"
+   },
+   "article": {
+    "default": "",
+    "description": "Numéro d'article, ex. « 1240 », « L. 1234-9 », « R. 123-4 », « 17 ».",
+    "title": "Article",
+    "type": "string"
+   },
+   "nature": {
+    "anyOf": [
+     {
+      "enum": [
+       "loi",
+       "loi organique",
+       "loi constitutionnelle",
+       "ordonnance",
+       "décret",
+       "décret-loi",
+       "arrêté",
+       "circulaire",
+       "instruction",
+       "convention collective"
+      ],
+      "type": "string"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "default": null,
+    "description": "Nature d'un texte non codifié (avec `numero`).",
+    "title": "Nature"
+   },
+   "numero": {
+    "default": "",
+    "description": "Numéro du texte, ex. « 2016-1691 » ; pour une convention collective, son IDCC (« 1486 »).",
+    "title": "Numero",
+    "type": "string"
+   },
+   "nor": {
+    "default": "",
+    "description": "Numéro NOR d'un texte, ex. « ECFM1605542L ».",
+    "title": "Nor",
+    "type": "string"
+   },
+   "id": {
+    "default": "",
+    "description": "Id Lexis (LG_SLD-LEGIARTI…_0WJN, LG_FULLTNC-…) ou id Légifrance (LEGIARTI…, JORFTEXT…, LEGITEXT…) ; prioritaire sur les autres champs.",
+    "title": "Id",
+    "type": "string"
+   },
+   "reference": {
+    "default": "",
+    "description": "Secours : citation collée telle quelle (« art. 1240 C. civ. »). Préférer les champs structurés.",
+    "title": "Reference",
+    "type": "string"
+   },
+   "juridiction": {
+    "default": "",
+    "description": "Libellé de juridiction (« Cour de cassation », « Cour d'appel »…) ; abréviations Cass., CA, CE acceptées.",
+    "title": "Juridiction",
+    "type": "string"
+   },
+   "depuis": {
+    "default": "",
+    "description": "AAAA-MM-JJ",
+    "title": "Depuis",
+    "type": "string"
+   },
+   "jusqua": {
+    "default": "",
+    "description": "AAAA-MM-JJ",
+    "title": "Jusqua",
+    "type": "string"
+   },
+   "q": {
+    "default": "",
+    "description": "Mot-clé à retrouver dans les décisions citantes.",
+    "title": "Q",
+    "type": "string"
+   },
+   "page": {
+    "default": 1,
+    "title": "Page",
+    "type": "integer"
+   },
+   "taille": {
+    "default": 10,
+    "description": "Décisions par page (1 à 25).",
+    "title": "Taille",
+    "type": "integer"
+   },
+   "tri": {
+    "default": "date",
+    "enum": [
+     "date",
+     "ancien",
+     "pertinence"
+    ],
+    "title": "Tri",
+    "type": "string"
+   }
+  },
+  "title": "jurisprudence_citantArguments",
+  "type": "object",
+  "additionalProperties": false
+ },
+ "doctrine_liee": {
+  "properties": {
+   "code": {
+    "default": "",
+    "description": "Libellé exact d'un code (voir `lister_codes`), ex. « Code civil », « Code du travail ». Abréviations usuelles acceptées (C. civ., CPC, CSP…).",
+    "title": "Code",
+    "type": "string"
+   },
+   "article": {
+    "default": "",
+    "description": "Numéro d'article, ex. « 1240 », « L. 1234-9 », « R. 123-4 », « 17 ».",
+    "title": "Article",
+    "type": "string"
+   },
+   "nature": {
+    "anyOf": [
+     {
+      "enum": [
+       "loi",
+       "loi organique",
+       "loi constitutionnelle",
+       "ordonnance",
+       "décret",
+       "décret-loi",
+       "arrêté",
+       "circulaire",
+       "instruction",
+       "convention collective"
+      ],
+      "type": "string"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "default": null,
+    "description": "Nature d'un texte non codifié (avec `numero`).",
+    "title": "Nature"
+   },
+   "numero": {
+    "default": "",
+    "description": "Numéro du texte, ex. « 2016-1691 » ; pour une convention collective, son IDCC (« 1486 »).",
+    "title": "Numero",
+    "type": "string"
+   },
+   "nor": {
+    "default": "",
+    "description": "Numéro NOR d'un texte, ex. « ECFM1605542L ».",
+    "title": "Nor",
+    "type": "string"
+   },
+   "id": {
+    "default": "",
+    "description": "Id Lexis (LG_SLD-LEGIARTI…_0WJN, LG_FULLTNC-…) ou id Légifrance (LEGIARTI…, JORFTEXT…, LEGITEXT…) ; prioritaire sur les autres champs.",
+    "title": "Id",
+    "type": "string"
+   },
+   "reference": {
+    "default": "",
+    "description": "Secours : citation collée telle quelle (« art. 1240 C. civ. »). Préférer les champs structurés.",
+    "title": "Reference",
+    "type": "string"
+   },
+   "type_doc": {
+    "default": "fascicules",
+    "description": "fascicules (défaut) ou revues",
+    "title": "Type Doc",
+    "type": "string"
+   },
+   "page": {
+    "default": 1,
+    "title": "Page",
+    "type": "integer"
+   },
+   "taille": {
+    "default": 10,
+    "description": "Documents par page (1 à 20).",
+    "title": "Taille",
+    "type": "integer"
+   }
+  },
+  "title": "doctrine_lieeArguments",
+  "type": "object",
+  "additionalProperties": false
+ },
+ "lister_codes": {
+  "properties": {
+   "filtre": {
+    "default": "",
+    "title": "Filtre",
+    "type": "string"
+   }
+  },
+  "title": "lister_codesArguments",
+  "type": "object",
+  "additionalProperties": false
+ },
+ "rechercher": {
+  "properties": {
+   "requete": {
+    "title": "Requete",
+    "type": "string"
+   },
+   "type_doc": {
+    "default": "",
+    "title": "Type Doc",
+    "type": "string"
+   },
+   "limite": {
+    "default": 10,
+    "description": "Nombre de résultats (1 à 50).",
+    "maximum": 50,
+    "minimum": 1,
+    "title": "Limite",
+    "type": "integer"
+   },
+   "tri": {
+    "default": "pertinence",
+    "enum": [
+     "pertinence",
+     "date"
+    ],
+    "title": "Tri",
+    "type": "string"
+   },
+   "collection": {
+    "default": "",
+    "description": "Collection JurisClasseur (libellé, même partiel, ou code ENOI_…) ; implique type_doc=DOCTRINE.",
+    "title": "Collection",
+    "type": "string"
+   }
+  },
+  "required": [
+   "requete"
+  ],
+  "title": "rechercherArguments",
+  "type": "object",
+  "additionalProperties": false
+ },
+ "rechercher_decision": {
+  "properties": {
+   "numero": {
+    "title": "Numero",
+    "type": "string"
+   },
+   "strict": {
+    "default": true,
+    "title": "Strict",
+    "type": "boolean"
+   },
+   "limite": {
+    "default": 10,
+    "description": "Nombre de décisions affichées (1 à 50).",
+    "maximum": 50,
+    "minimum": 1,
+    "title": "Limite",
+    "type": "integer"
+   }
+  },
+  "required": [
+   "numero"
+  ],
+  "title": "rechercher_decisionArguments",
+  "type": "object",
+  "additionalProperties": false
+ },
+ "lire_doctrine": {
+  "properties": {
+   "doc_id": {
+    "title": "Doc Id",
+    "type": "string"
+   },
+   "sections": {
+    "anyOf": [
+     {
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "default": null,
+    "title": "Sections"
+   },
+   "paragraphes": {
+    "default": "",
+    "description": "Paragraphes « § » d'un fascicule : « 16 », « 16-18 », « 16,22 » (40 au plus).",
+    "title": "Paragraphes",
+    "type": "string"
+   },
+   "page": {
+    "default": 1,
+    "title": "Page",
+    "type": "integer"
+   },
+   "max_car": {
+    "default": 8000,
+    "description": "Taille de page en caractères (défaut 8000).",
+    "title": "Max Car",
+    "type": "integer"
+   }
+  },
+  "required": [
+   "doc_id"
+  ],
+  "title": "lire_doctrineArguments",
+  "type": "object",
+  "additionalProperties": false
+ },
+ "lire_decision": {
+  "properties": {
+   "doc_id": {
+    "title": "Doc Id",
+    "type": "string"
+   },
+   "page": {
+    "default": 1,
+    "title": "Page",
+    "type": "integer"
+   },
+   "max_car": {
+    "default": 30000,
+    "description": "Taille de page en caractères (1 000 à 60 000).",
+    "title": "Max Car",
+    "type": "integer"
+   }
+  },
+  "required": [
+   "doc_id"
+  ],
+  "title": "lire_decisionArguments",
+  "type": "object",
+  "additionalProperties": false
+ },
+ "metadata_document": {
+  "properties": {
+   "doc_id": {
+    "title": "Doc Id",
+    "type": "string"
+   }
+  },
+  "required": [
+   "doc_id"
+  ],
+  "title": "metadata_documentArguments",
+  "type": "object",
+  "additionalProperties": false
+ },
+ "liens_document": {
+  "properties": {
+   "doc_id": {
+    "title": "Doc Id",
+    "type": "string"
+   },
+   "jurisprudence": {
+    "default": false,
+    "title": "Jurisprudence",
+    "type": "boolean"
+   },
+   "page": {
+    "default": 1,
+    "title": "Page",
+    "type": "integer"
+   }
+  },
+  "required": [
+   "doc_id"
+  ],
+  "title": "liens_documentArguments",
+  "type": "object",
+  "additionalProperties": false
+ },
+ "frise_chronologique": {
+  "properties": {
+   "doc_id": {
+    "title": "Doc Id",
+    "type": "string"
+   }
+  },
+  "required": [
+   "doc_id"
+  ],
+  "title": "frise_chronologiqueArguments",
+  "type": "object",
+  "additionalProperties": false
+ },
+ "table_des_matieres": {
+  "properties": {
+   "doc_id": {
+    "title": "Doc Id",
+    "type": "string"
+   }
+  },
+  "required": [
+   "doc_id"
+  ],
+  "title": "table_des_matieresArguments",
+  "type": "object",
+  "additionalProperties": false
+ },
+ "lire_article_code": {
+  "properties": {
+   "doc_id": {
+    "title": "Doc Id",
+    "type": "string"
+   },
+   "annotations": {
+    "default": true,
+    "title": "Annotations",
+    "type": "boolean"
+   }
+  },
+  "required": [
+   "doc_id"
+  ],
+  "title": "lire_article_codeArguments",
+  "type": "object",
+  "additionalProperties": false
+ },
+ "lire_texte": {
+  "properties": {
+   "doc_id": {
+    "title": "Doc Id",
+    "type": "string"
+   },
+   "page": {
+    "default": 1,
+    "title": "Page",
+    "type": "integer"
+   },
+   "max_car": {
+    "default": 30000,
+    "description": "Taille de page en caractères (1 000 à 60 000).",
+    "title": "Max Car",
+    "type": "integer"
+   }
+  },
+  "required": [
+   "doc_id"
+  ],
+  "title": "lire_texteArguments",
+  "type": "object",
+  "additionalProperties": false
+ },
+ "diagnostic": {
+  "properties": {
+   "test_reseau": {
+    "default": true,
+    "description": "Tester la connexion à Lexis 360 (une requête légère, ≤ 6 s).",
+    "title": "Test Reseau",
+    "type": "boolean"
+   }
+  },
+  "title": "diagnosticArguments",
+  "type": "object",
+  "additionalProperties": false
+ },
+ "effacer_donnees_locales": {
+  "properties": {
+   "vider_cache": {
+    "default": false,
+    "description": "Vider le cache disque des documents.",
+    "title": "Vider Cache",
+    "type": "boolean"
+   },
+   "effacer_journal": {
+    "default": false,
+    "description": "Effacer le journal des requêtes.",
+    "title": "Effacer Journal",
+    "type": "boolean"
+   }
+  },
+  "title": "effacer_donnees_localesArguments",
+  "type": "object",
+  "additionalProperties": false
+ },
+ "signaler_probleme": {
+  "properties": {
+   "description": {
+    "default": "",
+    "description": "Résumé technique du problème, sans élément confidentiel.",
+    "title": "Description",
+    "type": "string"
+   },
+   "outil_concerne": {
+    "default": "",
+    "description": "Nom de l'outil Lex360 en échec, ex. « lire_decision ».",
+    "title": "Outil Concerne",
+    "type": "string"
+   },
+   "message_erreur": {
+    "default": "",
+    "description": "Message d'erreur reçu (copié tel quel ; il sera nettoyé).",
+    "title": "Message Erreur",
+    "type": "string"
+   }
+  },
+  "title": "signaler_problemeArguments",
+  "type": "object",
+  "additionalProperties": false
+ }
+}

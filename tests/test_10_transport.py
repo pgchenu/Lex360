@@ -12,9 +12,8 @@ from types import SimpleNamespace
 
 import certifi
 import pytest
-from curl_cffi.requests.exceptions import CertificateVerifyError, Timeout
+from curl_cffi.requests.exceptions import CertificateVerifyError
 
-from lex360 import mcp_server, transport_curl
 from lex360.exceptions import (
     CertificateError,
     FingerprintBlockedError,
@@ -27,55 +26,25 @@ from lex360.exceptions import (
     TokenRejectedError,
     technical_details,
 )
-from lex360.transport_curl import IMPERSONATE, CurlCffiTransport
+from lex360.server.errors import handle_error
+from lex360.transport import attempts, curl, deadline, policies
+from lex360.transport.certificates import CA_BUNDLE_ENV_VARS, ca_bundle
+from lex360.transport.curl import IMPERSONATE, CurlCffiTransport
+from lex360.transport.policies import max_attempts, policy_for, timeout_scale
+from tests.fake_lexis import (
+    CONNECT,
+    GRAPH_500,
+    HANG,
+    Clock,
+    Resp,
+    Stall,
+    play,
+    sse_stream,
+    total,
+)
 
 META = "/api/document/metadata/DOC_1"
 LINKS = "/api/navigation/links/DOC_1"
-GRAPH_500 = '{"message":"api-graph Gateway Timeout"}'
-
-
-class Resp:
-    def __init__(self, status=200, text="{}", headers=None, content=None):
-        self.status_code, self.text, self.headers = status, text, headers or {}
-        self.content = content if content is not None else text.encode()
-
-    def iter_content(self):
-        yield self.content[:3]
-        yield self.content[3:]
-
-    def close(self):
-        pass
-
-
-HANG = "hang"  # en-têtes puis plus rien : le plafond total de curl expire, 0 octet
-CONNECT = "connect"  # connexion jamais établie : le délai de connexion expire
-
-
-class Stall:
-    """Quelques octets reçus, puis plus rien : le plafond total expire."""
-
-    def __init__(self, nbytes):
-        self.nbytes = nbytes
-
-
-def total(timeout):
-    """Plafond total appliqué par curl_cffi hors stream : connexion + reste."""
-    return sum(timeout) if isinstance(timeout, tuple) else timeout
-
-
-class Clock:
-    """Horloge virtuelle remplaçant le module `time` de transport_curl : sleep avance
-    monotonic au lieu d'attendre. `lag` : dépassement ajouté à chaque délai curl expiré,
-    pour simuler une machine lente."""
-
-    def __init__(self):
-        self.now, self.lag = 0.0, 0.0
-
-    def monotonic(self):
-        return self.now
-
-    def sleep(self, seconds):
-        self.now += max(0.0, seconds)
 
 
 class Fake:
@@ -84,29 +53,10 @@ class Fake:
     def __init__(self, script, calls, clock=None):
         self.script, self.calls, self.clock = script, calls, clock or Clock()
 
-    def _expire(self, seconds):
-        self.clock.sleep(seconds + self.clock.lag)
-
     def _do(self, method, url, timeout=None, **kw):
         step = self.script.pop(0) if len(self.script) > 1 else self.script[0]
         self.calls.append((method, url, timeout, self.clock.monotonic()))
-        t = total(timeout)
-        if step is HANG:  # le serveur ignore la requête : le délai curl expire
-            self._expire(t)
-            raise Timeout("Failed to perform, curl: (28) Operation timed out after %d milliseconds "
-                          "with 0 out of 100000 bytes received." % (t * 1000), 28)
-        if step is CONNECT:
-            c = timeout[0] if isinstance(timeout, tuple) else timeout
-            self._expire(c)
-            raise Timeout("Failed to perform, curl: (28) Connection timed out after %d milliseconds."
-                          % (c * 1000), 28)
-        if isinstance(step, Stall):
-            self._expire(t)
-            raise Timeout("Failed to perform, curl: (28) Operation timed out after %d milliseconds "
-                          "with %d out of 100000 bytes received." % (t * 1000, step.nbytes), 28)
-        if isinstance(step, BaseException):
-            raise step
-        return step
+        return play(step, timeout, self.clock)
 
     def get(self, url, **kw):
         return self._do("get", url, **kw)
@@ -123,7 +73,7 @@ def make(monkeypatch):
     monkeypatch.setenv("LEX360_TIMEOUT_SCALE", "0.1")
     monkeypatch.delenv("LEX360_MAX_ATTEMPTS", raising=False)
     clock = Clock()
-    monkeypatch.setattr(transport_curl, "time", clock)
+    monkeypatch.setattr(attempts, "time", clock)
 
     def _make(*script):
         calls, sessions = [], []
@@ -178,7 +128,7 @@ class TestRetry:
         """Machine lente : chaque délai curl déborde de `lag` et les reprises attendent
         150 ms. Rognée de quelques ms (0,145 s sur 0,15 s), la 3e tentative reste « aucun
         octet reçu » ; nettement écourtée (0,125 s), elle est « budget total épuisé »."""
-        monkeypatch.setattr(transport_curl, "random", SimpleNamespace(uniform=lambda a, b: b))
+        monkeypatch.setattr(attempts, "random", SimpleNamespace(uniform=lambda a, b: b))
         t = make(HANG)
         t.clock.lag = lag
         with pytest.raises(LexisHangError) as ei:
@@ -306,12 +256,12 @@ class TestStatusClassification:
         assert "Gateway Timeout" in technical_details(ei.value)
 
     def test_links_attempt_deadline_is_8_seconds(self, make):
-        assert (transport_curl.POLICY_LINKS.attempt, transport_curl.POLICY_LINKS.budget) == (8.0, 14.0)
+        assert (policies.POLICY_LINKS.attempt, policies.POLICY_LINKS.budget) == (8.0, 14.0)
         t = make(ok("[]"))  # échelle 0,1 du fixture
         t.get(LINKS)
         connect, rest = t.calls[0][2]
         assert connect == pytest.approx(0.3) and connect + rest == pytest.approx(0.8)  # 3 s, 8 s x 0,1
-        assert transport_curl.POLICY_LIGHT.attempt == 1.5
+        assert policies.POLICY_LIGHT.attempt == 1.5
 
     def test_429_large_retry_after_fails_fast(self, make):
         t = make(Resp(429, "", {"retry-after": "30"}))
@@ -330,19 +280,20 @@ class TestStatusClassification:
 
 
 RECORDS = "/api/document/records/DOC_1"
+STREAM = sse_stream("<html><body><p>Texte</p></body></html>")
 
 
 class TestDocumentDeadlines:
     """Contenu (records) : plafond dur par tentative, reprise immédiate, 4 tentatives."""
 
     def test_policy_values(self):
-        p = transport_curl.POLICY_DOCUMENT
+        p = policies.POLICY_DOCUMENT
         assert (p.attempt, p.budget, p.connect, p.max_attempts) == (6.0, 25.0, 3.0, 4)
         assert not hasattr(p, "stream")  # plus de détecteur LOW_SPEED_TIME (mode stream)
 
     def test_hard_deadline_then_immediate_retry_on_fresh_session(self, make):
-        t = make(HANG, Resp(200, "data: hello"))
-        assert t.get_text(RECORDS) == "data: hello"
+        t = make(HANG, Resp(200, STREAM))
+        assert t.get_text(RECORDS) == STREAM
         assert len(t.calls) == 2 and len(t.sessions) == 2  # connexion neuve pour la reprise
         connect, rest = t.calls[0][2]
         assert connect == pytest.approx(0.3) and connect + rest == pytest.approx(0.6)  # 3 s, 6 s x 0,1
@@ -353,7 +304,7 @@ class TestDocumentDeadlines:
 
     def test_four_attempts_then_error_with_per_attempt_details(self, make, caplog):
         t = make(HANG)
-        with caplog.at_level("WARNING", logger="lex360.transport_curl"):
+        with caplog.at_level("WARNING", logger="lex360.transport"):
             with pytest.raises(LexisHangError) as ei:
                 t.get_text(RECORDS)
         e = ei.value
@@ -370,8 +321,8 @@ class TestDocumentDeadlines:
 
     def test_mid_stream_stall_retried_with_same_deadline(self, make):
         # Le blocage réel livre ~3 Ko puis se fige : pas de plafond allongé ensuite.
-        t = make(Stall(3274), Resp(200, "data: ok"))
-        assert t.get_text(RECORDS) == "data: ok"
+        t = make(Stall(3274), Resp(200, STREAM))
+        assert t.get_text(RECORDS) == STREAM
         assert total(t.calls[1][2]) == pytest.approx(0.6)
 
     def test_stall_message_does_not_claim_zero_bytes(self, make, monkeypatch):
@@ -387,8 +338,8 @@ class TestDocumentDeadlines:
 
     def test_budget_exceeded_is_named(self, make, monkeypatch):
         # budget 10 s x 0,1 = 1 s : 0,6 s (bloqué), puis il reste < 0,6 s : plafond réduit
-        monkeypatch.setattr(transport_curl, "POLICY_DOCUMENT",
-                            transport_curl.Policy("document", 6.0, 10.0, max_attempts=4))
+        monkeypatch.setattr(policies, "POLICY_DOCUMENT",
+                            policies.Policy("document", 6.0, 10.0, max_attempts=4))
         t = make(Stall(10))
         with pytest.raises(LexisHangError) as ei:
             t.get_text(RECORDS)
@@ -409,27 +360,40 @@ class TestDocumentDeadlines:
     def test_http2_stream_reset_is_retried(self, make):
         class Reset(OSError):
             code = 92
-        t = make(Reset("HTTP/2 stream 1 was not closed cleanly: INTERNAL_ERROR"), Resp(200, "data: x"))
-        assert t.get_text(RECORDS) == "data: x"
+        t = make(Reset("HTTP/2 stream 1 was not closed cleanly: INTERNAL_ERROR"), Resp(200, STREAM))
+        assert t.get_text(RECORDS) == STREAM
         assert len(t.calls) == 2
 
 
 class TestPolicies:
-    @pytest.mark.parametrize("method,path,name", [
-        ("GET", META, "light"), ("GET", "/api/user/whoami", "light"),
-        ("POST", "/api/recherche//search", "search"),
-        ("GET", "/api/navigation/generate-toc/X", "toc"),
-        ("GET", LINKS + "?jp=true", "links"),
-        ("GET", "/api/document/records/X", "document"),
+    @pytest.mark.parametrize("path,name", [
+        (META, "light"), ("/api/user/whoami", "light"),
+        ("/api/recherche//search", "search"),
+        ("/api/navigation/generate-toc/X", "toc"),
+        (LINKS + "?jp=true", "links"),
+        ("/api/document/records/X", "document"),
     ])
-    def test_classes(self, method, path, name):
-        assert transport_curl.policy_for(method, path).name == name
+    def test_classes(self, path, name):
+        assert policy_for(path).name == name
 
     def test_env_scale_and_attempts_clamped(self, monkeypatch):
-        monkeypatch.setenv("LEX360_TIMEOUT_SCALE", "abc")
-        assert transport_curl.timeout_scale() == 1.0
+        for unusable in ("abc", "nan"):
+            monkeypatch.setenv("LEX360_TIMEOUT_SCALE", unusable)
+            assert timeout_scale() == 1.0
         monkeypatch.setenv("LEX360_MAX_ATTEMPTS", "99")
-        assert transport_curl.max_attempts() == 6
+        assert max_attempts() == 6
+
+    @pytest.mark.parametrize("value, scale, seconds", [
+        ("", "1", 45), ("", "2", 90),  # les délais de chaque requête s'allongent, leur total aussi
+        ("30", "2", 30), ("abc", "1", 45), ("1", "1", 10), ("99999", "1", 3600),
+    ])
+    def test_call_timeout(self, monkeypatch, value, scale, seconds):
+        monkeypatch.setenv("LEX360_CALL_TIMEOUT", value)
+        monkeypatch.setenv("LEX360_TIMEOUT_SCALE", scale)
+        assert deadline.call_timeout() == seconds
+
+    def test_no_call_limit_outside_a_tool(self):
+        assert deadline.remaining() == float("inf")
 
 
 class TestCertificates:
@@ -437,12 +401,12 @@ class TestCertificates:
 
     @pytest.fixture(autouse=True)
     def no_ca_env(self, monkeypatch):
-        for var in transport_curl.CA_BUNDLE_ENV_VARS:
+        for var in CA_BUNDLE_ENV_VARS:
             monkeypatch.delenv(var, raising=False)
 
     def test_session_verifies_with_certifi_by_default(self, monkeypatch):
         created = []
-        monkeypatch.setattr(transport_curl, "Session", lambda **kw: created.append(kw) or Fake([ok()], []))
+        monkeypatch.setattr(curl, "Session", lambda **kw: created.append(kw) or Fake([ok()], []))
         t = CurlCffiTransport()
         t.start("x")
         t._fresh_session(t._session)  # les sessions neuves aussi
@@ -455,13 +419,13 @@ class TestCertificates:
         pem = tmp_path / "entreprise.pem"
         pem.write_text("-----BEGIN CERTIFICATE-----\n", encoding="utf-8")
         monkeypatch.setenv(var, str(pem))
-        assert transport_curl.ca_bundle() == str(pem)
+        assert ca_bundle() == str(pem)
         assert CurlCffiTransport()._ca_bundle == str(pem)
 
     def test_env_var_with_missing_file_falls_back_to_certifi(self, monkeypatch, tmp_path):
         monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "absent.pem"))
         monkeypatch.setenv("CURL_CA_BUNDLE", str(tmp_path))  # un dossier n'est pas un bundle
-        assert transport_curl.ca_bundle() == certifi.where()
+        assert ca_bundle() == certifi.where()
 
     @pytest.mark.parametrize("exc", [
         CertificateVerifyError("SSL certificate problem: unable to get local issuer certificate", 60),
@@ -478,5 +442,5 @@ class TestCertificates:
         assert certifi.where() in msg
         assert "proxy d'entreprise" in msg and "antivirus" in msg and "SSL_CERT_FILE" in msg
         assert "curl 60" in technical_details(e)
-        out = mcp_server._handle_error(e)
+        out = handle_error(e)
         assert out.startswith("❌ Impossible de vérifier le certificat") and "Détails techniques" in out

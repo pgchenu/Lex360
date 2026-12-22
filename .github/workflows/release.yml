@@ -2,6 +2,10 @@ name: release
 
 # Pushing a tag vX.Y.Z builds the .mcpb bundle and publishes a GitHub release.
 # workflow_dispatch re-runs the release for an existing tag.
+#
+# guard -> test (all of tests.yml, three OSes) -> build (read-only, runs third-party code)
+# -> publish (the only job that can write, runs no third-party code).
+# Actions are pinned by full commit SHA (the tag is in the trailing comment).
 on:
   push:
     tags: ["v*.*.*"]
@@ -11,6 +15,8 @@ on:
         description: "Existing tag to (re)release, e.g. v0.4.0"
         required: true
         type: string
+
+permissions: {}
 
 concurrency:
   group: release-${{ inputs.tag || github.ref_name }}
@@ -22,18 +28,23 @@ env:
   MCPB_VERSION: "2.1.2"
 
 jobs:
-  release:
+  guard:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
+    outputs:
+      # The commit of the tag: tested, packaged and published, even if the tag moves.
+      sha: ${{ steps.guard.outputs.sha }}
+      version: ${{ steps.guard.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ env.TAG }}
-          fetch-depth: 0 # full history for generated release notes
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
 
       # The tag must match pyproject.toml and manifest.json.
       - name: Version guard
+        id: guard
         run: |
           python3 - <<'EOF'
           import json, os, sys, tomllib
@@ -49,57 +60,102 @@ jobs:
                   f"Version mismatch: tag {tag} vs pyproject.toml {py} vs manifest.json {mf}. "
                   "Run scripts/bump_version.py, commit, and re-tag."
               )
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"version={expected}\n")
           EOF
-          echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-      - uses: astral-sh/setup-uv@v5
-      - run: uv python install 3.13
-      - name: Lockfile is up to date
-        run: uv lock --check
-      - name: Tests (no token, integration tests skip)
-        run: uv run --python 3.13 pytest -q
+  # Lockfile, exact pins, tests on Ubuntu/macOS/Windows, ruff, mypy, manifest, bundle.
+  test:
+    needs: guard
+    permissions:
+      contents: read
+    uses: ./.github/workflows/tests.yml
+    with:
+      ref: ${{ needs.guard.outputs.sha }}
 
-      - uses: actions/setup-node@v4
+  build:
+    needs: [guard, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.guard.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.guard.outputs.sha }}
+          persist-credentials: false
+
+      # setup-node v4 caches nothing without a `cache` input (zizmor cannot tell).
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0 # zizmor: ignore[cache-poisoning]
         with:
           node-version: "20"
 
+      # Third-party code (npx): this job has a read-only token and no secret.
       - name: Validate manifest and pack bundle
         run: |
           npx -y "@anthropic-ai/mcpb@${MCPB_VERSION}" validate manifest.json
           mkdir -p dist
           npx -y "@anthropic-ai/mcpb@${MCPB_VERSION}" pack . "dist/lex360-${VERSION}.mcpb"
 
-      - name: Sanity-check bundle contents
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bundle
+          path: dist/lex360-${{ env.VERSION }}.mcpb
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [guard, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.guard.outputs.version }}
+      SHA: ${{ needs.guard.outputs.sha }}
+    steps:
+      # The check script comes from the commit running the workflow (it may be newer than
+      # the tag being re-released); the files it compares against come from the tag.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: tooling
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.guard.outputs.sha }}
+          path: source
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bundle
+          path: dist
+
+      # Allow-list + byte-for-byte comparison with the tagged commit: whatever ran in the
+      # build job, only the repository's own files can be published.
+      - name: Check bundle contents
         run: |
-          bundle="dist/lex360-${VERSION}.mcpb"
-          unzip -l "$bundle"
-          files="$(unzip -Z1 "$bundle")"
-          fail=0
-          # Must not ship
-          if bad="$(grep -E '^(tests/|scripts/|\.github/|token\.env$|token\.json$|\.venv/)|\.headers$' <<<"$files")"; then
-            echo "::error::Bundle contains forbidden files:"
-            echo "$bad"
-            fail=1
-          fi
-          # Must ship
-          for required in manifest.json pyproject.toml uv.lock lex360/data/codes.json; do
-            if ! grep -qx "$required" <<<"$files"; then
-              echo "::error::Bundle is missing $required"
-              fail=1
-            fi
-          done
-          exit "$fail"
+          unzip -l "dist/lex360-${VERSION}.mcpb"
+          python3 -I tooling/scripts/check_bundle.py "dist/lex360-${VERSION}.mcpb" --source source
 
       - name: Checksum
+        working-directory: dist
         run: |
-          cd dist
           sha256sum "lex360-${VERSION}.mcpb" > "lex360-${VERSION}.mcpb.sha256"
           cat "lex360-${VERSION}.mcpb.sha256"
 
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
+          current="$(gh api "repos/${GH_REPO}/commits/refs/tags/${TAG}" --jq .sha)"
+          if [[ "$current" != "$SHA" ]]; then
+            echo "::error::Tag ${TAG} moved from ${SHA} to ${current} during the run."
+            exit 1
+          fi
           assets=("dist/lex360-${VERSION}.mcpb" "dist/lex360-${VERSION}.mcpb.sha256")
           if gh release view "$TAG" >/dev/null 2>&1; then
             # Re-run: the release exists, just replace the assets.

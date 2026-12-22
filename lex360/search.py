@@ -4,88 +4,104 @@ from __future__ import annotations
 
 import re
 import time
+import unicodedata
+from dataclasses import dataclass
 from typing import Any
 
+from lex360.exceptions import UserInputError
 from lex360.models import SearchHit, SearchResponse
 from lex360.transport import Transport
+from lex360.typography import clean
+from lex360.wording import counted
 
-# Agrégations par défaut (toutes les facettes)
-DEFAULT_AGGREGATIONS = [
-    "TYPELITIGES", "CLASSEJURIDICTION", "ANNEE", "THEMATIQUE",
-    "CODEPUBLICATIONENCYCLO", "CODEPUBLICATIONJP", "MATIERE", "CODE",
-    "TYPEDOC", "NEWSTHEMATIQUE", "PARTIE", "OFFICIALPUBLICATIONS",
-    "CRITERESSELECTION", "COMMENTEDBY", "FILTRECONCLUSIONS",
-    "SOLUTIONJURIDIQUE", "LEGIREFDE", "LEGIFILTRE",
-]
+# Borne « sans limite » de `from` : 1er janvier de l'an 1. « 0 » (1er janvier 1970) écartait en
+# silence tout ce qui est plus ancien, jusqu'à l'ordonnance de Villers-Cotterêts (1539) ; Lexis
+# refuse `null` (400) et la chaîne vide (500).
+EARLIEST_MS = "-62135596800000"
+SEARCH_CAP = 10000  # plafond de `total` et de la pagination côté Lexis
 
-# Mapping des types affichés (hits) vers les valeurs acceptées par l'API.
-# L'enum backend DocumentType ne correspond pas aux types retournés dans les résultats.
-# Ex : le filtre API "DOCTRINE" retourne des hits de type "DOCTRINE_FASCICULE" (encyclopédies),
-#      le filtre API "REVUES" retourne des hits de type "DOCTRINE_REVUE" (articles de revue).
-TYPEDOC_ALIASES: dict[str, str] = {
-    # Alias utilisateur → valeur API
-    "DOCTRINE_FASCICULE": "DOCTRINE",
-    "ENCYCLOPEDIE": "DOCTRINE",
-    "FASCICULE": "DOCTRINE",
-    "DOCTRINE_REVUE": "REVUES",
-    "PRATIQUE": "FICHES_PRATIQUES",
-    "FICHE_PRATIQUE": "FICHES_PRATIQUES",
-    "DOCTRINE_SYNTHESE": "DOCTRINE",  # pas de filtre dédié, inclus dans DOCTRINE
-    "SOURCES_CODE": "CODES",
-    "SOURCES_LEGISLATION": "LEGISLATION_FRANCAISE",
-    "CODE": "CODES",
-    "LEGISLATION": "LEGISLATION_FRANCAISE",
-    "CONVENTIONS_COLLECTIVES": "CONVENTION_COLLECTIVE",
+# « JurisData n° 2025-017611 », « pourvoi n° 22-84.760 », « RG 19/01466 » : seul le numéro est cherché.
+_NUMBER_PREFIX_RE = re.compile(
+    r"^(?:(?:juris-?data|j\.?d\.|pourvois?|r\.?g\.?|requ[êe]te|affaire|aff\.|d[ée]cision|num[ée]ro|n[°ºo]s?\.?)\s*[:,]?\s*)+(?=\S*\d)",
+    re.I)
+NUMBER_POOL = 50  # résultats examinés pour trouver les décisions qui portent un numéro
+
+_POURVOI_RE = re.compile(r"^(\d{2})-(\d{2})(\d{3})$")  # n° de pourvoi écrit sans son point
+
+
+@dataclass(frozen=True)
+class TypeDoc:
+    """Type de document demandé : filtre envoyé à l'API et, pour un sous-type que ce filtre ne
+    distingue pas, seul type de résultat à garder."""
+    api: str
+    hit_type: str = ""
+
+
+# Seule table des types de document (outils `rechercher` et `doctrine_liee`, client Python).
+# L'enum DocumentType de l'API ne correspond pas aux types affichés dans les résultats, qui
+# provoquent une erreur 500 s'ils sont envoyés comme filtre : le filtre « DOCTRINE » ramène des
+# « DOCTRINE_FASCICULE » et des « DOCTRINE_SYNTHESE », « REVUES » des « DOCTRINE_REVUE ».
+# Une valeur inconnue provoque la même erreur 500, que rien ne distingue d'une panne : elle est
+# refusée avant toute requête. Valeurs acceptées, vérifiées en direct le 2026-12-22 :
+API_TYPES = ("DOCTRINE", "JURISPRUDENCE", "REVUES", "FICHES_PRATIQUES", "FORMULE", "ACTUALITIES", "CODES",
+             "LEGISLATION_FRANCAISE", "JORF", "PUBLICATION_OFFICIELLE", "CONVENTION_COLLECTIVE")
+# Types affichés des décisions : aucun n'est un filtre (500), le filtre « JURISPRUDENCE » les ramène tous.
+_DECISIONS = ("COURCASSATION", "COURAPP", "CONSEILETAT", "COURADMINAPP", "TA", "TRIBJUD", "CPRUDH",
+              "CONSEILCONSTIT", "COURJUSTICEUNIONEURO", "AUTRE")
+_FASCICULE = TypeDoc("DOCTRINE", "DOCTRINE_FASCICULE")
+_SYNTHESE = TypeDoc("DOCTRINE", "DOCTRINE_SYNTHESE")
+TYPEDOC_ALIASES: dict[str, TypeDoc] = {
+    **{t: TypeDoc(t) for t in API_TYPES},
+    **{f"JURISPRUDENCE_{t}": TypeDoc("JURISPRUDENCE", f"JURISPRUDENCE_{t}") for t in _DECISIONS},
+    "DOCTRINE_FASCICULE": _FASCICULE, "FASCICULE": _FASCICULE, "FASCICULES": _FASCICULE,
+    "DOCTRINE_SYNTHESE": _SYNTHESE, "SYNTHESE": _SYNTHESE, "SYNTHESES": _SYNTHESE,
+    **dict.fromkeys(("ENCYCLOPEDIE", "ENCYCLOPEDIES"), TypeDoc("DOCTRINE")),
+    **dict.fromkeys(("DOCTRINE_REVUE", "REVUE"), TypeDoc("REVUES")),
+    **dict.fromkeys(("PRATIQUE", "FICHE_PRATIQUE"), TypeDoc("FICHES_PRATIQUES")),
+    **dict.fromkeys(("CODE", "SOURCES_CODE"), TypeDoc("CODES")),
+    **dict.fromkeys(("LEGISLATION", "SOURCES_LEGISLATION"), TypeDoc("LEGISLATION_FRANCAISE")),
+    "JO": TypeDoc("JORF"), "ACTUALITES": TypeDoc("ACTUALITIES"),
+    **dict.fromkeys(("CONVENTIONS_COLLECTIVES", "CONVCOLL", "SOURCES_CONVCOLL"), TypeDoc("CONVENTION_COLLECTIVE")),
 }
-# Valeurs acceptées directement par l'enum DocumentType de l'API (passées telles quelles) :
-# JURISPRUDENCE, REVUES, DOCTRINE, FORMULE, FICHES_PRATIQUES, PUBLICATION_OFFICIELLE,
-# ACTUALITIES, CODES, LEGISLATION_FRANCAISE, JORF, CONVENTION_COLLECTIVE, et les sous-types
-# JURISPRUDENCE_COURCASSATION, JURISPRUDENCE_COUAPPEL.
 
 
-def resolve_typedoc(value: str) -> str:
-    """Résout un alias typeDoc vers la valeur acceptée par l'API."""
-    upper = value.upper()
-    return TYPEDOC_ALIASES.get(upper, upper)
+def find_typedoc(value: str) -> TypeDoc | None:
+    """Type saisi (casse, accents, espaces et tirets indifférents) → filtre de l'API ; None s'il est inconnu."""
+    plain = unicodedata.normalize("NFKD", clean(value).upper())
+    return TYPEDOC_ALIASES.get(re.sub(r"[\s-]+", "_", "".join(c for c in plain if not unicodedata.combining(c))))
 
 
-# Patterns de numéros juridiques
-# Pourvoi Cass. : 22-84.760, 24-15.901, etc.
-_RE_POURVOI = re.compile(r"^\d{2}-\d{2}\.\d{3}$")
-# JurisData : 2025-017611 (année sur 4 chiffres, tiret, 6 chiffres)
-_RE_JURISDATA = re.compile(r"^\d{4}-\d{5,6}$")
-# N° de requête (juridictions administratives) : 1900123, 456789, etc.
-_RE_REQUETE = re.compile(r"^\d{5,7}$")
-# N° RG (cours d'appel, TJ) : 19/01466, 22/03456
-_RE_RG = re.compile(r"^\d{2}/\d{4,5}$")
+def resolve_typedoc(value: str) -> TypeDoc:
+    """Comme `find_typedoc` ; UserInputError si le type est inconnu."""
+    found = find_typedoc(value)
+    if found is None:
+        raise UserInputError(f"type_doc « {value} » inconnu. Valeurs : {', '.join(API_TYPES)} ; et, triés à la "
+                             "réception, FASCICULE et SYNTHESE.")
+    return found
 
 
-def _collect_post_filter_types(
-    filters: list[dict[str, Any]] | None,
-) -> set[str] | None:
-    """
-    Détermine les types à post-filtrer côté client.
+def missing_hits(received: int, total: int, offset: int, size: int) -> int:
+    """Résultats demandés et annoncés par Lexis (`total`), mais absents de sa réponse."""
+    return max(0, min(size, min(total, SEARCH_CAP) - offset) - received)
 
-    Si l'utilisateur demande un type qui est un alias (ex: DOCTRINE_FASCICULE),
-    l'API reçoit le type parent (DOCTRINE) qui peut retourner des sous-types
-    non désirés. On retourne l'ensemble des types originaux demandés pour
-    filtrer les hits après réception.
 
-    Retourne None si aucun post-filtrage n'est nécessaire.
-    """
-    if not filters:
-        return None
-    for f in filters:
-        if f.get("name") != "typeDoc":
-            continue
-        needs_post_filter = False
-        for v in f["values"]:
-            if v.upper() in TYPEDOC_ALIASES:
-                needs_post_filter = True
-                break
-        if needs_post_filter:
-            return {v.upper() for v in f["values"]}
-    return None
+def total_label(total: int) -> str:
+    """« 713 résultats » ; au plafond de Lexis, le nombre réel n'est pas connu."""
+    return "≥ 10 000 résultats (plafond Lexis)" if total >= SEARCH_CAP else counted(total, "résultat")
+
+
+def _resolve_filters(filters: list[dict[str, Any]] | None) -> tuple[list[dict[str, Any]], set[str]]:
+    """(filtres pour l'API, types de résultats à garder ensuite ; vide : tous)."""
+    resolved, keep = [], set()
+    for f in filters or []:
+        if f.get("name") == "typeDoc":
+            types = [resolve_typedoc(v) for v in f["values"]]
+            f = {"name": "typeDoc", "values": list(dict.fromkeys(t.api for t in types))}
+            # Un type sans sous-type demande tout ce que ramène son filtre : rien à écarter.
+            if all(t.hit_type for t in types):
+                keep = {t.hit_type for t in types}
+        resolved.append(f)
+    return resolved, keep
 
 
 def search(
@@ -97,10 +113,8 @@ def search(
     sort_order: str = "DESC",
     offset: int = 0,
     size: int = 10,
-    date_from: str = "0",
+    date_from: str = EARLIEST_MS,
     date_to: str | None = None,
-    aggregations: list[str] | None = None,
-    highlight: bool = True,
     relevance_profile: str | None = None,
     fields: list[str] | None = None,
 ) -> SearchResponse:
@@ -109,38 +123,30 @@ def search(
 
     Endpoint : POST /api/recherche//search (double-slash intentionnel)
 
-    Si un alias typeDoc est utilisé (ex: DOCTRINE_FASCICULE), les résultats
-    sont post-filtrés côté client pour ne garder que le sous-type demandé.
+    Pour un sous-type que l'API ne filtre pas (ex : DOCTRINE_FASCICULE), les résultats sont
+    triés à la réception ; `data.examined` donne alors le nombre de résultats examinés et
+    `data.matched` celui des résultats du bon type, dont `size` au plus sont gardés.
     """
     if date_to is None:
         date_to = str(int(time.time() * 1000))
 
-    # Déterminer si un post-filtrage sera nécessaire (avant résolution)
-    post_filter_types = _collect_post_filter_types(filters)
+    api_filters, keep = _resolve_filters(filters)
+    # Demander plus de résultats si l'on doit en écarter
+    api_size = size * 3 if keep else size
 
-    # Résoudre les alias typeDoc avant envoi à l'API
-    resolved_filters = []
-    for f in (filters or []):
-        if f.get("name") == "typeDoc":
-            resolved_values = [resolve_typedoc(v) for v in f["values"]]
-            resolved_filters.append({"name": "typeDoc", "values": resolved_values})
-        else:
-            resolved_filters.append(f)
-
-    # Demander plus de résultats si post-filtrage (on risque d'en perdre)
-    api_size = size * 3 if post_filter_types else size
-
+    # Ni surlignage ni agrégations : inutilisés par Lex360, et `/search` ne renvoie jamais les
+    # agrégations (docs/api-lexis360.md) ; les facettes passent par `/aggregate`.
     body = {
         "q": query,
         "project": "all",
-        "highlight": highlight,
+        "highlight": False,
         "offset": offset,
         "size": api_size,
         "from": date_from,
         "to": date_to,
-        "filters": resolved_filters,
+        "filters": api_filters,
         "sorts": [{"field": sort, "order": sort_order}],
-        "aggregations": aggregations if aggregations is not None else DEFAULT_AGGREGATIONS,
+        "aggregations": [],
         "relevanceProfile": relevance_profile,
         "combining": None,
         "fields": fields,
@@ -148,33 +154,16 @@ def search(
 
     data = transport.post("/api/recherche//search", body)
     response = SearchResponse.model_validate(data)
+    found = response.data
+    found.received = len(found.hits)
+    found.missing = missing_hits(found.received, found.total, offset, api_size)
 
-    # Post-filtrage côté client si nécessaire
-    if post_filter_types and response.data.hits:
-        response.data.hits = [
-            h for h in response.data.hits
-            if h.doc_type.upper() in post_filter_types
-        ][:size]
+    if keep:
+        kept = [h for h in found.hits if h.doc_type.upper() in keep]
+        found.examined, found.matched = len(found.hits), len(kept)
+        found.hits = kept[:size]
 
     return response
-
-
-def detect_number_type(number: str) -> str | None:
-    """
-    Détecte le type d'un numéro juridique.
-
-    Retourne : 'pourvoi', 'jurisdata', 'requete', 'rg', ou None.
-    """
-    number = number.strip()
-    if _RE_POURVOI.match(number):
-        return "pourvoi"
-    if _RE_JURISDATA.match(number):
-        return "jurisdata"
-    if _RE_RG.match(number):
-        return "rg"
-    if _RE_REQUETE.match(number):
-        return "requete"
-    return None
 
 
 def search_by_number(
@@ -187,40 +176,50 @@ def search_by_number(
     """
     Recherche une décision par numéro (pourvoi, JurisData, RG, requête).
 
-    Détecte automatiquement le type de numéro et filtre sur la jurisprudence.
-    Le numéro est recherché tel quel comme expression exacte.
+    Le numéro est recherché tel quel comme expression exacte, dans la jurisprudence.
 
     Si strict=True (défaut), ne retourne que les décisions dont le numéro
-    apparaît dans le titre ou les signatures (la décision elle-même),
-    excluant les décisions qui ne font que citer ce numéro dans leur corps.
+    est l'un des siens (titre, signatures, numéros JurisData…), excluant les décisions
+    qui ne font que citer ce numéro dans leur corps. `data.total` est alors le nombre de
+    décisions gardées et, si Lexis a d'autres résultats, `data.examined_first` celui des
+    résultats examinés.
     """
-    number = number.strip()
-    # Demander plus de résultats pour compenser le filtrage strict
-    api_size = size * 3 if strict else size
+    number = _NUMBER_PREFIX_RE.sub("", clean(number))
+    number = _POURVOI_RE.sub(r"\1-\2.\3", number)  # la recherche exacte exige le point
+    api_size = max(size, NUMBER_POOL) if strict else size
     response = search(
         transport,
         f'"{number}"',
         filters=[{"name": "typeDoc", "values": ["JURISPRUDENCE"]}],
         sort="SCORE",
         size=api_size,
-        highlight=False,
-        aggregations=[],
     )
 
-    if strict and response.data.hits:
-        response.data.hits = [
-            h for h in response.data.hits
-            if _number_matches_hit(number, h)
-        ][:size]
+    if strict:
+        data = response.data
+        if data.total > len(data.hits):
+            data.examined_first = len(data.hits)
+        found = [h for h in data.hits if _number_matches_hit(number, h)]
+        data.hits, data.total = found[:size], len(found)
 
     return response
 
 
 def _number_matches_hit(number: str, hit: SearchHit) -> bool:
-    """Vérifie que le numéro apparaît dans le titre ou les signatures du hit."""
-    # Présent dans le titre (ex: "n° 22-84.760")
-    if number in hit.title:
-        return True
-    # Présent dans les signatures (ex: "3#2023-11-28|CJ_IJCASS|22-84.760")
-    signatures = hit.source.document.get("signatures", [])
-    return any(number in sig for sig in signatures)
+    """Vrai si le numéro, entier, est l'un de ceux du résultat ; les points ne comptent pas.
+
+    Il figure dans le titre (« n° 22-84.760 ») ou une signature (« 3#2023-11-28|CJ_IJCASS|22-84.760 ») ;
+    un n° JurisData, seulement dans `numeroJurisprudence` et `ror` (« JurisData 2025-017611 ») : la
+    signature le découpe (« 8#PNO_RJURISDATA|2025|017611 »)."""
+    document, decision = hit.source.document, hit.source.jurisprudence or {}
+    texts = [hit.title, *(document.get("signatures") or []), *(document.get("ror") or []),
+             *(decision.get("numeroJurisprudence") or [])]
+    wanted = set(_numbers(number))
+    if not wanted:
+        return any(number in text for text in texts)
+    return wanted <= {n for text in texts for n in _numbers(text)}
+
+
+def _numbers(text: str) -> list[str]:
+    """Numéros contenus dans un texte, sans leurs points : « n° 22-84.760 » → ["22-84760"]."""
+    return [n.replace(".", "") for n in re.findall(r"\d[\d./-]*\d|\d", text)]

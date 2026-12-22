@@ -13,24 +13,23 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 import ssl
 import sys
 import threading
 import time
 import urllib.request
-from pathlib import Path
 
 from lex360 import __version__
 from lex360.exceptions import debug_enabled
 from lex360.private_files import write_private
+from lex360.settings import USER_DIR, env_flag
 
 logger = logging.getLogger(__name__)
 
 API_URL = "https://api.github.com/repos/pgchenu/Lex360/releases/latest"
 RELEASES_URL = "https://github.com/pgchenu/Lex360/releases/latest"
-CACHE_PATH = Path.home() / ".lex360" / "update_check.json"
+CACHE_PATH = USER_DIR / "update_check.json"
 CHECK_INTERVAL = 24 * 3600  # secondes entre deux appels à GitHub
 TIMEOUT = 4.0  # secondes, connexion et lecture
 ENV_DISABLE = "LEX360_NO_UPDATE_CHECK"
@@ -48,12 +47,6 @@ def _debug(msg: str) -> None:
         print(f"[lex360] mise à jour : {msg}", file=sys.stderr, flush=True)
     else:
         logger.debug("mise à jour : %s", msg)
-
-
-def env_flag(name: str) -> bool:
-    """Vrai si la variable d'environnement est définie (toute valeur sauf 0/false/no/off)."""
-    value = os.environ.get(name, "").strip().lower()
-    return value not in ("", "0", "false", "no", "off")
 
 
 def disabled() -> bool:
@@ -80,7 +73,7 @@ def is_newer(latest: str | None, current: str | None) -> bool:
 def fetch_latest(url: str = API_URL, timeout: float = TIMEOUT) -> dict | None:
     """Dernière release publiée : {"version", "url", "published_at"}, ou None en cas d'échec."""
     try:
-        from lex360.transport_curl import ca_bundle
+        from lex360.transport.certificates import ca_bundle
 
         req = urllib.request.Request(url, headers={
             "Accept": "application/vnd.github+json",

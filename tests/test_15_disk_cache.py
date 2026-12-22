@@ -5,7 +5,9 @@ HTTP ou exceptions) ; le reste du transport (contrôle des statuts, JSON, cache)
 Le cache est pointé vers un répertoire temporaire (jamais ~/.lex360).
 """
 
+import json
 import os
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -15,8 +17,7 @@ import time
 import pytest
 from click.testing import CliRunner
 
-from lex360 import cli, disk_cache, mcp_server
-from lex360.client import Lex360Client
+from lex360 import cli, disk_cache
 from lex360.exceptions import (
     CertificateError,
     GraphTimeoutError,
@@ -26,9 +27,11 @@ from lex360.exceptions import (
     NotFoundError,
     ServerError,
     TokenRejectedError,
+    technical_details,
 )
-from lex360.transport_curl import CurlCffiTransport
-from tests.conftest import _b64, sse_stream
+from lex360.transport import CurlCffiTransport
+from tests.conftest import _b64
+from tests.fake_lexis import sse_stream
 
 DAY = 86400
 
@@ -42,6 +45,9 @@ AGG = "/api/recherche//aggregate"
 
 HTML = "<html><head></head><body><p>Attendu que la Cour…</p></body></html>"
 SSE = sse_stream(HTML)
+META_JSON = '{"document": {"title": "Cass. soc., 28 juin 2024"}}'
+LINKS_JSON = '[{"title": "Décisions liées", "links": []}]'
+SEARCH_JSON = '{"data": {"total": 0, "hits": []}}'
 
 
 def jwt(sub="user-a", account="acc-1", exp=None):
@@ -115,7 +121,6 @@ class TestKinds:
         ("GET", META_DEC, "decision"),
         ("GET", DOCTRINE, "doctrine"),
         ("GET", "/api/document/records/PS_KPRE-1234", "doctrine"),
-        ("GET", "/api/navigation/encyclos/fascicule/EN_KEJC-238100_0KR8", "doctrine"),
         ("GET", "/api/navigation/generate-toc/EN_KEJC-238100_0KR8", "doctrine"),
         ("GET", CODE_ART, "legis"),
         ("GET", "/api/document/records/XX_INCONNU", "legis"),
@@ -159,9 +164,9 @@ class TestFreshness:
         assert c["hit"] == 1 and c["store"] == 1
 
     def test_json_hit_returns_equal_value(self, cache):
-        t = Scripted(res('{"a": [1, 2]}'))
-        assert t.get(META_DEC) == {"a": [1, 2]}
-        assert t.get(META_DEC) == {"a": [1, 2]}
+        t = Scripted(res(META_JSON))
+        assert t.get(META_DEC) == json.loads(META_JSON)
+        assert t.get(META_DEC) == json.loads(META_JSON)
         assert len(t.calls) == 1
 
     @pytest.mark.parametrize("path,body,ttl", [
@@ -182,7 +187,7 @@ class TestFreshness:
 
     def test_search_ttl_10_minutes(self, cache, clock):
         body = {"q": "bail", "to": str(int(time.time() * 1000))}
-        t = Scripted(res('{"data": {}}'), res('{"data": {}}'))
+        t = Scripted(res(SEARCH_JSON), res(SEARCH_JSON))
         t.post(SEARCH, body)
         clock.advance(540)
         t.post(SEARCH, dict(body, to=str(int(time.time() * 1000) + 540_000)))
@@ -199,6 +204,16 @@ class TestFreshness:
 
 # ── jamais d'erreur ni de réponse partielle en cache ──
 
+TOC = "/api/navigation/generate-toc/EN_KEJC-238100_0KR8"
+TREE = "/api/navigation/codes/SLD-LEGITEXT000006070721"
+INCOMPLETE_STREAMS = {
+    "sans contenu": "id: x\nevent: DOCVIEW\ndata: {\"links\": []}\n\n",
+    "coupé en route": "id: x\nevent: DOCVIEW\ndata: <html><body><p>Attendu que la Cour",
+    "page HTML": "<!DOCTYPE html>\n<html>\n<body>\n<h1>Maintenance</h1>\n</body>\n</html>",
+    "vide": "",
+}
+
+
 class TestNeverCached:
     @pytest.mark.parametrize("bad,exc", [
         (res('{"m": "x"}', 404), NotFoundError),
@@ -207,31 +222,56 @@ class TestNeverCached:
         (res("pas du json", 200), Exception),
     ])
     def test_errors_not_stored(self, cache, bad, exc):
-        t = Scripted(bad, res('{"ok": 1}'))
+        t = Scripted(bad, res(META_JSON))
         with pytest.raises(exc):
             t.get(META_DEC)
-        assert t.get(META_DEC) == {"ok": 1}
+        assert t.get(META_DEC) == json.loads(META_JSON)
         assert len(t.calls) == 2
         assert disk_cache.stats()["counters"].get("store") == 1
 
-    def test_bodyless_document_not_stored(self, cache):
-        partial = "id: x\nevent: DOCVIEW\ndata: {\"links\": []}\n"
+    @pytest.mark.parametrize("partial", INCOMPLETE_STREAMS.values(), ids=INCOMPLETE_STREAMS)
+    def test_incomplete_document_not_stored(self, cache, partial):
         t = Scripted(res(partial), res(SSE))
-        assert t.get_text(DECISION) == partial  # remonte tel quel : fetch_html lèvera
-        assert t.get_text(DECISION) == SSE
-        assert len(t.calls) == 2
-        assert disk_cache.stats()["entries"] == 1
-
-    def test_bodyless_document_raises_incomplete_upstream(self, cache):
-        from lex360 import legis
-        partial = "id: x\nevent: DOCVIEW\ndata: {}\n"
-
-        class C:
-            transport = Scripted(res(partial))
-        legis._html_cache.clear()
-        with pytest.raises(IncompleteResponseError):
-            legis.fetch_html(C(), "JP_NOBODY")
+        with pytest.raises(IncompleteResponseError) as error:
+            t.get_text(DECISION)
+        assert "Attendu que" not in technical_details(error.value)  # jamais le texte de la décision
         assert disk_cache.stats()["entries"] == 0
+        assert t.get_text(DECISION) == SSE
+
+    @pytest.mark.parametrize("path", [META_DEC, LINKS, TOC, TREE])
+    @pytest.mark.parametrize("body", ['{"error": "indisponible"}', '{"message": "Internal error"}', "null", '"non"'])
+    def test_error_sent_with_status_200(self, cache, path, body):
+        t = Scripted(res(body))
+        with pytest.raises(IncompleteResponseError):
+            t.get(path)
+        assert disk_cache.stats()["entries"] == 0
+
+    @pytest.mark.parametrize("path, body", [
+        (META_DEC, '{"ok": 1}'), (LINKS, '{"links": []}'), (TREE, '{"root": []}'), (TOC, "{}")])
+    def test_unexpected_shape_is_returned_but_not_stored(self, cache, path, body):
+        t = Scripted(res(body), res(body))
+        assert t.get(path) == t.get(path) == json.loads(body)
+        assert len(t.calls) == 2 and disk_cache.stats()["entries"] == 0
+
+    @pytest.mark.parametrize("body", ['{"data": null}', '{"error": "timeout"}'])
+    def test_search_without_results_section_is_a_failure(self, cache, body):
+        """Sinon l'agent lirait « Aucun résultat »."""
+        with pytest.raises(IncompleteResponseError):
+            Scripted(res(body)).post(SEARCH, {"q": "bail"})
+
+    def test_validation_applies_without_cache(self, cache, monkeypatch):
+        monkeypatch.setenv(disk_cache.ENV_DISABLE, "1")
+        with pytest.raises(IncompleteResponseError):
+            Scripted(res('{"error": "indisponible"}')).get(META_DEC)
+
+    @pytest.mark.parametrize("path, bad, good", [
+        (DECISION, INCOMPLETE_STREAMS["coupé en route"], SSE), (META_DEC, '{"error": "x"}', META_JSON)])
+    def test_bad_copy_from_an_older_version_is_replaced(self, cache, path, bad, good):
+        t = Scripted(res(good))
+        key = disk_cache.make_key(disk_cache.account_id(t._token), "GET", path)
+        assert disk_cache.store(key, "decision", bad)
+        get(t, path)
+        assert len(t.calls) == 1 and disk_cache.lookup(key).text == good
 
     def test_exports_not_cached(self, cache):
         assert disk_cache.kind_for("POST", "/api/document/records/JP_X/docx") is None
@@ -251,11 +291,11 @@ FAILURES = [
 class TestStale:
     @pytest.mark.parametrize("exc", FAILURES, ids=lambda e: type(e).__name__)
     def test_stale_served_on_lexis_failure(self, cache, clock, exc):
-        t = Scripted(res('{"v": 1}'), exc)
+        t = Scripted(res(LINKS_JSON), exc)
         t.get(LINKS)
         clock.advance(2 * DAY)  # périmé (graph : 1 jour), encore conservé (30 jours)
         with disk_cache.track_stale() as served:
-            assert t.get(LINKS) == {"v": 1}
+            assert t.get(LINKS) == json.loads(LINKS_JSON)
         assert len(served) == 1
         assert disk_cache.stats()["counters"]["stale"] == 1
 
@@ -279,7 +319,7 @@ class TestStale:
             t.get_text(DECISION)
 
     def test_no_stale_for_searches(self, cache, clock):
-        t = Scripted(res('{"data": {}}'), LexisHangError(3, 10.0, []))
+        t = Scripted(res(SEARCH_JSON), LexisHangError(3, 10.0, []))
         t.post(SEARCH, {"q": "bail"})
         clock.advance(601)
         with pytest.raises(LexisHangError):
@@ -296,44 +336,9 @@ class TestStale:
     def test_note_text(self):
         ts = time.mktime((2026, 12, 12, 10, 0, 0, 0, 0, -1))
         assert disk_cache.stale_note([ts]) == (
-            "⚠️ Lexis 360 ne répond pas : version en cache du 12/12/2026 "
+            "⚠ Anomalie : Lexis 360 ne répond pas : version en cache du 12/12/2026 "
             "(peut ne pas refléter les dernières modifications).")
         assert disk_cache.stale_note([]) == ""
-
-
-def _tool_client(transport):
-    c = Lex360Client()
-    c.transport = transport
-    c._started = True
-    return c
-
-
-class TestToolOutput:
-    @pytest.mark.parametrize("exc", [*FAILURES[:4], None], ids=lambda e: type(e).__name__ if e else "Incomplete")
-    def test_tool_serves_stale_with_note_and_no_hint(self, cache, clock, monkeypatch, exc):
-        bad = exc if exc is not None else res("id: x\ndata: {}\n")
-        t = Scripted(res(SSE), bad)
-        monkeypatch.setattr(mcp_server, "_get_client", lambda: _tool_client(t))
-        first = mcp_server.lire_decision("JP_KODCASS-0519779_0KRH")
-        assert "Attendu que la Cour" in first and "⚠️" not in first
-        clock.advance(31 * DAY)
-        out = mcp_server.lire_decision("JP_KODCASS-0519779_0KRH")
-        assert out.startswith("⚠️ Lexis 360 ne répond pas : version en cache du ")
-        assert "Attendu que la Cour" in out
-        assert "OpenLégi" not in out and "❌" not in out
-
-    def test_tool_error_without_copy_keeps_hint(self, cache, monkeypatch):
-        t = Scripted(LexisHangError(4, 24.5, ["no_byte"]))
-        monkeypatch.setattr(mcp_server, "_get_client", lambda: _tool_client(t))
-        out = mcp_server.lire_decision("JP_KODCASS-0519779_0KRH")
-        assert out.startswith("❌") and "OpenLégi" in out and "version en cache" not in out
-
-    def test_fresh_hit_has_no_note(self, cache, monkeypatch):
-        t = Scripted(res(SSE))
-        monkeypatch.setattr(mcp_server, "_get_client", lambda: _tool_client(t))
-        mcp_server.lire_decision("JP_KODCASS-0519779_0KRH")
-        out = mcp_server.lire_decision("JP_KODCASS-0519779_0KRH")
-        assert "⚠️" not in out and len(t.calls) == 1
 
 
 # ── clé, compte, confidentialité ──
@@ -413,6 +418,25 @@ class TestRobustness:
         assert disk_cache.lookup("a") is None
         assert disk_cache.store("b", "decision", "y")
         assert disk_cache.lookup("b").text == "y"
+
+    def test_damaged_entry_is_the_only_one_lost(self, cache):
+        disk_cache.store("a", "decision", "x")
+        disk_cache.store("b", "decision", "y")
+        disk_cache._connection().execute("UPDATE entries SET body = ? WHERE key = 'a'", (b"abime",))
+        assert disk_cache.lookup("a") is None
+        assert disk_cache.lookup("b").text == "y"  # le cache reste utilisable
+        assert disk_cache.stats()["entries"] == 1
+
+    def test_copy_is_served_while_another_process_writes(self, cache):
+        disk_cache.store("a", "decision", "x")
+        disk_cache._connection().execute("PRAGMA busy_timeout=20")
+        other = sqlite3.connect(cache, isolation_level=None)
+        other.execute("BEGIN IMMEDIATE")
+        try:
+            assert disk_cache.lookup("a").text == "x"
+        finally:
+            other.execute("ROLLBACK")
+            other.close()
 
     def test_unusable_location_degrades_silently(self, tmp_path, monkeypatch):
         monkeypatch.delenv(disk_cache.ENV_DISABLE, raising=False)
@@ -497,24 +521,82 @@ class TestRobustness:
         assert disk_cache.lookup("remote").text == "là-bas"
 
 
+class TestNeverCut:
+    """Une copie est rendue en entier ou pas du tout."""
+
+    def test_eviction_removes_whole_entries(self, cache, clock, monkeypatch):
+        monkeypatch.setenv(disk_cache.ENV_MAX_MB, "1")
+        bodies = {f"k{i}": f"« {i} — œuvre » {os.urandom(50_000).hex()} fin n° {i}" for i in range(40)}
+        for key, text in bodies.items():
+            clock.advance(1)
+            assert disk_cache.store(key, "decision", text)
+        found = {key: entry.text for key in bodies if (entry := disk_cache.lookup(key))}
+        assert 0 < len(found) < len(bodies)
+        assert found == {key: bodies[key] for key in list(bodies)[-len(found):]}  # les plus récentes, à l'octet près
+        rows = disk_cache._connection().execute("SELECT key, size, length(body) FROM entries").fetchall()
+        assert {row[0] for row in rows} == set(found)
+        assert all(size == length + disk_cache._ENTRY_OVERHEAD for _, size, length in rows)
+
+    def test_error_during_the_write(self, cache, monkeypatch):
+        """La réponse est rendue ; après redémarrage, la copie manque, au lieu d'être partielle."""
+        real = disk_cache._bump
+
+        def broken(conn, name):
+            if name == "store":  # l'entrée est déjà insérée, la transaction reste ouverte
+                assert conn.in_transaction and conn.execute("SELECT COUNT(*) FROM entries").fetchone()[0] == 1
+                raise OSError("disque plein")
+            real(conn, name)
+
+        t = Scripted(res(SSE), res(SSE))
+        monkeypatch.setattr(disk_cache, "_bump", broken)
+        assert t.get_text(DECISION) == SSE
+        monkeypatch.setattr(disk_cache, "_bump", real)
+        disk_cache.reset_state()
+        assert disk_cache.stats()["entries"] == 0
+        assert t.get_text(DECISION) == t.get_text(DECISION) == SSE
+        assert len(t.calls) == 2 and disk_cache.stats()["entries"] == 1
+
+    @pytest.mark.parametrize("key", ["nouveau", "ancien"])
+    def test_process_killed_during_the_write(self, cache, key):
+        """Plusieurs Mo : SQLite a déjà écrit des pages sur le disque quand le processus meurt."""
+        old = "texte ancien " * 1000
+        assert disk_cache.store("ancien", "decision", old)
+        disk_cache.reset_state()
+        code = (
+            "import os, pathlib, sys\n"
+            "from lex360 import disk_cache\n"
+            "disk_cache.CACHE_PATH = pathlib.Path(sys.argv[1])\n"
+            "wal = pathlib.Path(sys.argv[1] + '-wal')\n"
+            "def die(conn, name):\n"
+            "    os._exit(9 if wal.stat().st_size > 1_000_000 else 1)\n"
+            "disk_cache._bump = die\n"
+            "disk_cache.store(sys.argv[2], 'decision', os.urandom(6_000_000).hex())\n"
+        )
+        env = {k: v for k, v in os.environ.items() if k not in (disk_cache.ENV_DISABLE, disk_cache.ENV_MAX_MB)}
+        assert subprocess.run([sys.executable, "-c", code, str(cache), key], env=env, timeout=60).returncode == 9
+        assert disk_cache.lookup("nouveau") is None
+        assert disk_cache.lookup("ancien").text == old
+        assert disk_cache.store(key, "decision", "suite") and disk_cache.lookup(key).text == "suite"
+
+
 # ── CLI ──
 
 class TestCli:
     def test_diagnostic_shows_cache_and_purges(self, cache, monkeypatch, tmp_path):
         from lex360 import request_log
         monkeypatch.setattr(request_log, "LOG_PATH", tmp_path / "requests.jsonl")
-        t = Scripted(res(SSE), res('{"a": 1}'))
+        t = Scripted(res(SSE), res(LINKS_JSON))
         t.get_text(DECISION)
         t.get_text(DECISION)
         t.get(LINKS)
         runner = CliRunner()
         out = runner.invoke(cli.main, ["diagnostic", "--hors-ligne"]).output
         assert "## Cache disque" in out
-        assert ": 2 entrée(s)" in out
+        assert ": 2 entrées, " in out
         assert "décisions 1 (1 à jour)" in out and "liens et citations 1 (1 à jour)" in out
         assert "des lectures servies par le cache (1/" in out
         out = runner.invoke(cli.main, ["diagnostic", "--vider-cache"]).output
-        assert "Cache vidé : 2 entrée(s)" in out
+        assert "Cache vidé : 2 entrées supprimées (" in out
         assert disk_cache.stats()["entries"] == 0
 
     def test_diagnostic_without_cache_file(self, cache):

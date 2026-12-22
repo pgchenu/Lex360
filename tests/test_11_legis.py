@@ -21,7 +21,7 @@ from lex360.legis.ids import kind_of_id, legi_of, lexis_id_from_legi, normalize_
 from lex360.legis.normalize import iso_to_ms, norm_article
 from lex360.legis.reference import parse_reference
 from lex360.legis.titles import own_date, own_nature, own_number, short_title
-from lex360.legis.uncodified import find_article
+from lex360.legis.uncodified import TextArticle, find_articles
 from lex360.legis.versions import VersionLookup, version_at
 from lex360.models import LegisVersion
 from lex360.pagination import paginate
@@ -196,18 +196,17 @@ class TestParse:
             assert got.get(k) == v, (text, got)
 
     def test_find_article_variants(self):
-        arts = {"1": "a", "L. 12": "b", "3-1": "c"}
-        assert find_article(arts, "1")[1] == "a"
-        assert find_article(arts, "premier")[1] == "a"
-        assert find_article(arts, "L12")[1] == "b"
-        assert find_article(arts, "3-1")[1] == "c"
-        assert find_article(arts, "7")[1] is None
+        arts = [TextArticle(n, (), "") for n in ("1", "L. 12", "3-1", "1er")]
+        assert find_articles(arts, "1") == find_articles(arts, "premier") == [0, 3]
+        assert find_articles(arts, "L12") == [1]
+        assert find_articles(arts, "3-1") == [2]
+        assert find_articles(arts, "7") == find_articles(arts, "?") == []
 
     def test_find_article_never_swaps_two_letters(self):
-        arts = {"L. 123-4": "loi", "17": "nu"}
-        assert find_article(arts, "R. 123-4") == (None, None)
-        assert find_article(arts, "123-4")[1] == "loi"  # lettre omise dans la demande
-        assert find_article(arts, "L. 17")[1] == "nu"  # ou dans le texte
+        arts = [TextArticle(n, (), "") for n in ("L. 123-4", "17")]
+        assert find_articles(arts, "R. 123-4") == []
+        assert find_articles(arts, "123-4") == [0]  # lettre omise dans la demande
+        assert find_articles(arts, "L. 17") == [1]  # ou dans le texte
 
     @pytest.mark.parametrize("text, exp", [
         ("art. L. 1234-9 CT", {"code": "ct", "article": "L. 1234-9"}),

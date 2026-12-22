@@ -40,6 +40,21 @@ def html(body: str) -> str:
     return f"<html><head></head><body>{body}</body></html>"
 
 
+# ── texte non codifié (forme de l'arrêté du 30 mars 2021, CCAG Travaux ; contenu fictif) ──
+
+def text_article(number: str, text: str) -> str:
+    """Article d'un texte non codifié ; `number` vide pour un bloc sans numéro."""
+    return (f'<div class="marginTopBottom14"><span class="bold textAlignCenter"><a name="article_{number}"> </a>'
+            f'<span>Article  {number} <a id="etl_designum_0" class="noColor"> </a>.-</span></span>'
+            f'<p class=" marginTopBottom14  editable"><br/>{text}</p></div>')
+
+
+def text_section(title: str, *content: str) -> str:
+    """Intertitre et ce qu'il contient (articles, sous-sections)."""
+    return ('<div class="marginTopBottom14"><p class="textAlignCenter"><div class="bold textAlignCenter">'
+            f'{title}<a id="etl_title_0" name="etl_title_0" class="noColor"> </a></div>{"".join(content)}</p></div>')
+
+
 # ── résultats de recherche (formes de docs/api-lexis360.md) ──
 
 def hit(doc_id: str, type_: str, title: str, day: str | None = "2026-02-18", *, signatures=(), **source) -> dict:

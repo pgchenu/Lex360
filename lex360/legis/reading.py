@@ -9,7 +9,14 @@ from lex360.legis.fetch import fetch_html
 from lex360.legis.ids import legi_of
 from lex360.legis.normalize import check_date, iso_to_ms
 from lex360.legis.resolution import failure_message, resolve
-from lex360.legis.uncodified import find_article, split_articles, text_header
+from lex360.legis.uncodified import (
+    TextArticle,
+    articles_count,
+    find_articles,
+    numbering_notes,
+    split_articles,
+    text_header,
+)
 from lex360.legis.versions import (
     VersionLookup,
     collect_versions,
@@ -20,7 +27,6 @@ from lex360.models import LegisTarget
 from lex360.notices import EMPTY_DOCUMENT, anomaly, prepend
 from lex360.pagination import DEFAULT_CAP, paginate
 from lex360.text import html_to_markdown
-from lex360.wording import counted
 
 LEGIFRANCE_HINT = ("Pour le texte exact à cette date, utilisez un MCP Légifrance (article + historique des versions) "
                    "ou consultez legifrance.gouv.fr.")
@@ -168,21 +174,33 @@ def _read_uncodified(client, t: LegisTarget, article: str, date: str) -> tuple[l
     elif article:
         out += _article_lines(arts, outline, article)
     else:
-        out += ["", f"{counted(len(arts), 'article')}. Plan (précisez `article=\"…\"` pour lire un article) :",
-                *(outline or ["Articles : " + ", ".join(arts)])]
+        out += ["", f"{articles_count(arts)}. Plan (précisez `article=\"…\"` pour lire un article) :",
+                *(outline or ["Articles : " + ", ".join(a.name for a in arts)]), *numbering_notes(arts)]
     return notices, "\n".join(out)
 
 
-def _article_lines(arts: dict[str, str], outline: list[str], article: str) -> list[str]:
-    """Texte de l'article et ses voisins ; à défaut, les numéros existants et le plan."""
-    key, text = find_article(arts, article)
-    numbers = list(arts)
-    if text is None or key is None:
-        return [f"Article « {article} » introuvable dans ce texte ({counted(len(arts), 'article')} : {', '.join(numbers)}).",
-                *outline]
-    i = numbers.index(key)
-    nav = [f"précédent : {numbers[i - 1]}" if i > 0 else "", f"suivant : {numbers[i + 1]}" if i + 1 < len(numbers) else ""]
-    return ["", text, "\n_" + " — ".join(x for x in nav if x) + "_"]
+def _article_lines(arts: list[TextArticle], outline: list[str], article: str) -> list[str]:
+    """Texte de l'article et ses voisins ; s'ils sont plusieurs à porter ce numéro, tous, chacun avec sa
+    place dans le texte ; à défaut, les numéros existants et le plan."""
+    found = find_articles(arts, article)
+    if not found:
+        return [f"Article « {article} » introuvable dans ce texte ({articles_count(arts)} : {', '.join(a.name for a in arts)}).",
+                *outline, *numbering_notes(arts)]
+    if len(found) == 1:
+        return ["", arts[found[0]].text, _neighbours(arts, found[0])]
+    total = len(found)
+    # Annoncés d'emblée : le deuxième peut n'arriver qu'à la page suivante.
+    out = ["", f"**{total} passages de ce texte correspondent à « {article} »**, tous reproduits ci-dessous : "
+               + " ; ".join(f"({n}) {arts[i].place}" for n, i in enumerate(found, 1)) + "."]
+    for n, i in enumerate(found, 1):
+        label = f"Article {arts[i].number}" if arts[i].number else "Bloc sans numéro"
+        out += ["", f"### ({n}/{total}) {label} — {arts[i].place}", "", arts[i].text, _neighbours(arts, i)]
+    return out
+
+
+def _neighbours(arts: list[TextArticle], i: int) -> str:
+    nav = [f"précédent : {arts[i - 1].name}" if i > 0 else "", f"suivant : {arts[i + 1].name}" if i + 1 < len(arts) else ""]
+    return "\n_" + " — ".join(x for x in nav if x) + "_"
 
 
 # ── conventions collectives ──

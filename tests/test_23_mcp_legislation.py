@@ -23,7 +23,9 @@ from tests.samples import (
     hit,
     html,
     ms,
+    text_article,
     text_hit,
+    text_section,
 )
 
 ID_442_1 = "LG_SLD-LEGIARTI000054716237_0WJN"
@@ -259,6 +261,85 @@ class TestLireArticle:
         lexis.index("CODES", [article_hit(doc_id, "Code du travail", "NC_CTRAVA", "L. 1", "2020-01-01")], q="corpus")
         out = mcp.call("lire_texte_legal", id=doc_id, annotations="non")
         assert "_(texte vide)_" not in out and len(out) > 300
+
+
+class TestRepeatedArticleNumbers:
+    """Une annexe a souvent sa propre numérotation : aucun des articles de même numéro n'est perdu."""
+
+    ANNEX = "### (2/2) Article 1 — Annexe › Chapitre 1 : Généralités"
+
+    @pytest.fixture(autouse=True)
+    def order(self, lexis):
+        self.publish(lexis)
+
+    def publish(self, lexis, approval="Le cahier annexé est approuvé."):
+        lexis.documents[ID_ORD] = html(
+            text_article("1", approval) + text_article("2", "Entrée en vigueur au 1er avril.")
+            + text_section("Annexe", text_article("", "Préambule du cahier."),
+                           text_section("Chapitre 1 : Généralités", text_article("1", "Champ d'application."),
+                                        text_article("2", "Définitions."), text_article("3", "Notifications.")))
+            + text_section("Dispositions finales", text_article("4", "Exécution.")))
+
+    def read(self, mcp, article, **args):
+        return mcp.call("lire_texte_legal", id=ID_ORD, article=article, **args)
+
+    @pytest.mark.parametrize("article", ["1", "1er", "premier"])
+    def test_all_are_given_with_their_place(self, mcp, article):
+        out = self.read(mcp, article)
+        assert "**2 passages de ce texte correspondent à" in out
+        assert "(1) hors intertitre ; (2) Annexe › Chapitre 1 : Généralités." in out
+        main, annex = out.split(self.ANNEX)
+        assert "### (1/2) Article 1 — hors intertitre" in main and "Le cahier annexé est approuvé." in main
+        assert main.rstrip().endswith("_suivant : 2_")
+        assert "Champ d'application." in annex and "_précédent : Annexe — suivant : 2_" in annex
+        assert "Anomalie" not in out and "Entrée en vigueur" not in out and "Définitions" not in out
+
+    def test_second_page_is_announced_on_the_first(self, mcp, lexis):
+        self.publish(lexis, approval="Phrase de l'arrêté.<br/>" * 100)
+        first = self.read(mcp, "1", max_car=1500)
+        assert "(2) Annexe › Chapitre 1" in first and self.ANNEX not in first and "[page 1/" in first
+        pages = "".join(self.read(mcp, "1", max_car=1500, page=n) for n in range(2, 4))
+        assert self.ANNEX in pages and "Champ d'application." in pages
+
+    def test_number_borne_once_is_given_alone(self, mcp):
+        out = self.read(mcp, "4")
+        assert "Exécution." in out and "passages" not in out and "###" not in out
+
+    @pytest.mark.parametrize("article", ["Annexe", "annexe", "sans numéro"])
+    def test_block_without_number(self, mcp, article):
+        out = self.read(mcp, article)
+        assert "\n\nPréambule du cahier.\n" in out and "_précédent : 2 — suivant : 1_" in out
+
+    @pytest.mark.parametrize("tool", ["plan_texte", "lire_texte_legal"])
+    def test_outline_shows_them_all(self, mcp, tool):
+        out = mcp.call(tool, id=ID_ORD)
+        assert "6 articles et 1 bloc sans numéro" in out
+        assert ("- Hors intertitre (art. 1–2)\n- Annexe (sans numéro)\n  - Chapitre 1 : Généralités (art. 1–3)\n"
+                "- Dispositions finales (art. 4)\n_Numéros portés par plusieurs articles : 1, 2.") in out
+        assert '`article="Annexe"`' in out and "Anomalie" not in out
+
+    @pytest.mark.parametrize("tool", ["plan_texte", "lire_texte_legal"])
+    def test_text_without_headings(self, mcp, lexis, tool):
+        lexis.documents[ID_ORD] = html("".join(text_article(n, f"Texte {i}.") for i, n in enumerate(["1", "2", "", "1"])))
+        out = mcp.call(tool, id=ID_ORD)
+        assert "rticles : 1, 2, sans numéro, 1" in out.replace("Aucun intertitre : articles", "Articles :")
+        assert "plusieurs articles : 1." in out and '`article="sans numéro"`' in out
+        both = self.read(mcp, "1")
+        assert "Texte 0." in both and "Texte 3." in both
+
+    def test_numbering_restarting_under_one_heading(self, mcp, lexis):
+        """« art. 1–2 » seul cacherait l'article 3."""
+        lexis.documents[ID_ORD] = html(text_section("Statuts", *(text_article(n, "Texte.") for n in "12312")))
+        assert "- Statuts (art. 1–3, puis art. 1–2)" in mcp.call("plan_texte", id=ID_ORD)
+
+    def test_unknown_article_lists_every_number(self, mcp):
+        assert "(6 articles et 1 bloc sans numéro : 1, 2, Annexe, 1, 2, 3, 4)" in self.read(mcp, "99")
+
+    def test_letter_left_out_matches_both(self, mcp, lexis):
+        lexis.documents[ID_ORD] = html(text_article("L. 12", "Partie législative.") + text_article("R. 12", "Partie réglementaire."))
+        out = self.read(mcp, "12")
+        assert "Article L. 12 —" in out and "Article R. 12 —" in out
+        assert "réglementaire" not in self.read(mcp, "L. 12")
 
 
 class TestLireTexteNonCodifie:

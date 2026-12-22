@@ -6,7 +6,7 @@ from lex360.legis.fetch import fetch_html
 from lex360.legis.ids import require_id
 from lex360.legis.resolution import failure_message, resolve
 from lex360.legis.tree import code_tree
-from lex360.legis.uncodified import split_articles
+from lex360.legis.uncodified import articles_count, numbering_notes, split_articles
 from lex360.models import LegisTarget
 from lex360.notices import anomaly, prepend
 from lex360.pagination import DEFAULT_CAP, paginate
@@ -39,8 +39,9 @@ def _uncodified_plan(client, t: LegisTarget) -> str:
     if not (arts or outline):
         return (anomaly("plan vide : aucun article ni intertitre n'a été repéré dans ce texte.")
                 + f"\n\n## {t.label}\nTexte complet : `lire_texte_legal(id=\"{t.id}\")`.")
-    head = f"## Plan — {t.label}\n`{t.id}` — {counted(len(arts), 'article')}. Lire : `lire_texte_legal(id=\"{t.id}\", article=\"…\")`.\n"
-    return head + ("\n".join(outline) or "Aucun intertitre : articles " + ", ".join(arts))
+    head = f"## Plan — {t.label}\n`{t.id}` — {articles_count(arts)}. Lire : `lire_texte_legal(id=\"{t.id}\", article=\"…\")`.\n"
+    lines = outline or ["Aucun intertitre : articles " + ", ".join(a.name for a in arts)]
+    return head + "\n".join([*lines, *numbering_notes(arts)])
 
 
 def _code_plan(client, t: LegisTarget, noeud: str, depth: int) -> str:

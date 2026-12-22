@@ -57,8 +57,8 @@ def text_header(html: str) -> tuple[dict, str]:
 
 def find_article(arts: dict[str, str], wanted: str) -> tuple[str | None, str | None]:
     """(clé, texte) de l'article demandé (« 17 », « L. 123-4 », « 3-1 », « premier »)."""
-    w = re.sub(r"[^a-z0-9-]", "", norm(wanted).replace("premier", "1").replace("1er", "1"))
-    keys = {k: re.sub(r"[^a-z0-9-]", "", k.lower()) for k in arts}
+    w = _bare_number(wanted)
+    keys = {k: _bare_number(k) for k in arts}
     for k, key in keys.items():
         if key == w:
             return k, arts[k]
@@ -68,6 +68,10 @@ def find_article(arts: dict[str, str], wanted: str) -> tuple[str | None, str | N
         if _without_letter(key) == bare and (key == bare or w == bare):
             return k, arts[k]
     return None, None
+
+
+def _bare_number(number: str) -> str:
+    return re.sub(r"[^a-z0-9-]", "", norm(number).replace("premier", "1").replace("1er", "1"))
 
 
 def _without_letter(number: str) -> str:

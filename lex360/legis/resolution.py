@@ -9,13 +9,23 @@ from lex360.exceptions import NotFoundError
 from lex360.legis.cards import card_line, fetch_card, hit_card, target_from_card
 from lex360.legis.codes import find_code, load_codes
 from lex360.legis.ids import kind_of_id, legi_of, require_id
-from lex360.legis.normalize import article_key, french_date, norm_article
+from lex360.legis.normalize import (
+    article_key,
+    check_date,
+    end_of_day_ms,
+    french_date,
+    iso_to_ms,
+    norm_article,
+)
 from lex360.legis.reference import parse_reference
 from lex360.legis.search import F_CC, F_CODES, F_LEGIS, hits, raw_search
-from lex360.legis.titles import NATURES, covers, matching_texts
+from lex360.legis.titles import NATURES, covers, matching_texts, own_nature
 from lex360.models import LegisTarget
 from lex360.notices import anomaly, prepend
+from lex360.typography import clean
 
+# Année d'un numéro de texte : « 89-462 » (avant 2000, deux chiffres), « 2016-1691 ».
+_RE_NUMBER_YEAR = re.compile(r"((?:1[5-9]|20)\d\d|\d\d)-\d")
 _NATURE_ALIASES = {
     "lo": "loi organique", "loi org.": "loi organique", "l. org.": "loi organique",
     "decret": "décret", "décr.": "décret", "decr.": "décret",
@@ -98,9 +108,9 @@ def resolve(client, *, code: str = "", nature: str = "", numero: str = "", artic
 
 def _read_fields(reference: str, **fields: str) -> _Fields:
     """Nettoie les champs reçus ; à défaut de champs utiles, les tire de la citation libre."""
-    ref = _Fields(**{k: (v or "").strip() for k, v in fields.items()})
+    ref = _Fields(**{k: clean(v) for k, v in fields.items()})
     ref = replace(ref, nature=ref.nature.lower())
-    reference = (reference or "").strip()
+    reference = clean(reference)
     if reference and not ref.designates_text:
         ref = replace(ref, **parse_reference(reference))
     return replace(ref, nature=_NATURE_ALIASES.get(ref.nature, ref.nature),
@@ -186,15 +196,41 @@ def _resolve_text(client, ref: _Fields) -> Resolution:
                                   "`nor`, ou `reference` avec sa date (ex. « arrêté du 12 mars 2020 »).")
     parts = [ref.nature, f"n° {ref.numero}", ref.date_texte] if ref.numero else [ref.nature, ref.date_texte, ref.titre]
     q = " ".join(p for p in parts if p)
-    cards = [hit_card(h) for h in hits(raw_search(client, q, [F_LEGIS], size=10))]
-    if not cards:
+    matches, near = _search_texts(client, ref, q)
+    if not (matches or near):
         return Resolution(message=f"Aucun texte pour « {q} ».")
-    matches = matching_texts(cards, nature=ref.nature, numero=ref.numero, date=french_date(ref.date_texte))
     if len(matches) == 1 and ref.numero:
         return Resolution(target=target_from_card(matches[0], "texte"))
     if ref.date_texte and not ref.numero:
-        return _resolve_by_date(matches, cards, ref, q)
-    return _ambiguous(matches or cards, q)
+        return _resolve_by_date(matches, near, ref, q)
+    return _ambiguous(matches or near, ref.nature, q)
+
+
+def _search_texts(client, ref: _Fields, q: str) -> tuple[list[dict], list[dict]]:
+    """(textes qui répondent à la référence, sinon textes voisins)."""
+    near: dict[str, dict] = {}
+    for period in _periods(ref):
+        cards = [hit_card(h) for h in hits(raw_search(client, q, [F_LEGIS], **period))]
+        matches = matching_texts(cards, nature=ref.nature, numero=ref.numero, date=french_date(ref.date_texte))
+        if matches:
+            return matches, []
+        near |= {c["id"]: c for c in cards if c["id"] not in near}
+    return [], list(near.values())
+
+
+def _periods(ref: _Fields) -> list[dict]:
+    """Périodes de signature à essayer, de la plus étroite à « toutes ».
+
+    Le numéro d'un texte ancien est cité par des centaines de textes plus récents : sans borne, la
+    loi n° 89-462 n'est pas dans les premiers résultats. Dans son année (ou à son jour), elle l'est."""
+    day = french_date(ref.date_texte)
+    m = _RE_NUMBER_YEAR.match(ref.numero)
+    year = (m.group(1) if len(m.group(1)) == 4 else f"19{m.group(1)}") if m else day[:4]
+    periods = [(day, day)] if day else []
+    if year:
+        periods.append((f"{year}-01-01", f"{year}-12-31"))
+    bounded = [{"date_from": iso_to_ms(check_date(start)), "date_to": end_of_day_ms(end), "size": 20} for start, end in periods]
+    return [*bounded, {"size": 10}]
 
 
 def _resolve_by_date(matches: list[dict], cards: list[dict], ref: _Fields, q: str) -> Resolution:
@@ -209,11 +245,18 @@ def _resolve_by_date(matches: list[dict], cards: list[dict], ref: _Fields, q: st
             target=target_from_card(matches[0], "texte"),
             doubt=(f"référence incertaine : « {ref.nature} du {ref.date_texte} » ne donne ni numéro ni objet, et d'autres textes "
                    "peuvent porter la même date. Vérifiez que le titre ci-dessous est bien celui du texte cherché."))
-    return _ambiguous(matches or cards, q)
+    return _ambiguous(matches or cards, ref.nature, q)
 
 
-def _ambiguous(cards: list[dict], q: str) -> Resolution:
-    return Resolution(candidates=cards[:5], message=f"Référence ambiguë ou introuvable ({q}). Candidats (rappelez avec `id`) :")
+def _ambiguous(cards: list[dict], nature: str, q: str) -> Resolution:
+    """Candidats de la nature demandée ; à défaut seulement, des textes d'une autre nature, présentés comme tels."""
+    head = f"Référence ambiguë ou introuvable ({q}). "
+    same_nature = [c for c in cards if own_nature(c["titre"]).startswith(nature)]
+    if same_nature:
+        return Resolution(candidates=same_nature[:5], message=head + "Candidats (rappelez avec `id`) :")
+    return Resolution(candidates=cards[:5], message=(
+        f"{head}Aucun texte de nature « {nature} » parmi les résultats ; textes d'une AUTRE nature, qui citent peut-être la "
+        "référence (rappelez avec `id`) :"))
 
 
 # ── conventions collectives ──

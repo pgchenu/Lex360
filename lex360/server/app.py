@@ -8,6 +8,9 @@ from typing import Any
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import Tool
+from pydantic import ValidationError
+
+from lex360.server.arguments import invalid_arguments
 
 from lex360.server.stdio import serve_stdio
 
@@ -30,7 +33,12 @@ class StrictFastMCP(FastMCP):
         for tool in await super().list_tools():
             if tool.name == name:
                 _check_arguments(name, arguments, list(tool.inputSchema["properties"]))
-        return await super().call_tool(name, arguments)
+        try:
+            return await super().call_tool(name, arguments)
+        except ToolError as e:  # le corps des outils ne lève rien : seul le schéma refuse ici
+            if isinstance(e.__cause__, ValidationError):
+                raise ToolError(invalid_arguments(name, e.__cause__)) from e
+            raise
 
     async def run_stdio_async(self) -> None:
         """Une annulation qui croise une réponse n'arrête pas le serveur (voir `server/stdio.py`)."""

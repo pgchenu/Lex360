@@ -14,6 +14,8 @@ from tests.samples import (
     ID_1240,
     ID_DECISION,
     ID_FASCICULE,
+    LEVELS_HTML,
+    LEVELS_ID,
     corpus_ids,
     corpus_stream,
     html,
@@ -65,6 +67,38 @@ class TestLireDoctrine:
         assert out.startswith("<!-- s2 — I. Régime -->")
         assert "deuxième paragraphe" in out and "Note de mise à jour" in out  # descendants inclus
         assert "premier paragraphe" not in out and "douzième" not in out
+
+    def test_plan_follows_the_levels_of_the_fascicle(self, mcp, lexis):
+        """Tous les titres d'un fascicule sont des <h2> : le plan était plat, et une section s'arrêtait à la
+        première note de mise à jour ou au premier encadré."""
+        lexis.documents[LEVELS_ID] = LEVELS_HTML
+
+        def tree(nodes):
+            return {n["uid"]: (n["title"], tree(n.get("children", []))) for n in nodes}
+        assert tree(toc(mcp.call("lire_doctrine", doc_id=LEVELS_ID))["sections"]) == {
+            "s1": ("Points-clés", {}),
+            "s2": ("I. Caractère réel et sérieux", {
+                "s2.1": ("A. Obligations préalables à la rupture", {
+                    "s2.1.1": ("1° Adaptation", {}),
+                    "s2.1.2": ("2° Reclassement", {"s2.1.2.1": ("§ 22 Reclassement. Offres", {})})}),
+                "s2.2": ("B. Office du juge", {})}),
+            "s3": ("II. Cause économique", {})}
+        out = mcp.call("lire_doctrine", doc_id=LEVELS_ID, sections=["s2.1.2"])
+        assert out.startswith("<!-- s2.1.2 — I. Caractère réel et sérieux > A. Obligations préalables à la rupture > 2° Reclassement -->")
+        assert "Note récente." in out and "Périmètre du groupe." in out and "Preuve" not in out
+        assert "**Attention**\n\nFin du § 22." in mcp.call("lire_doctrine", doc_id=LEVELS_ID, paragraphes="22")
+
+    def test_heading_with_subsections_only_is_normal(self, mcp, lexis):
+        """« I. » n'a que des sous-parties : aucune anomalie."""
+        lexis.documents[LEVELS_ID] = LEVELS_HTML
+        out = mcp.call("lire_doctrine", doc_id=LEVELS_ID, sections=["s2"])
+        assert "Anomalie" not in out and "Adaptation du poste." in out and "Preuve." in out
+
+    def test_title_alone_in_a_flat_document(self, mcp, lexis):
+        """Une fiche pratique met tous ses titres au même niveau : on dit où est le texte, sans anomalie."""
+        lexis.documents["FP_PLATE"] = html("<h2>1. Éléments clés</h2><h2>1.1. Définition</h2><p>Texte.</p>")
+        out = mcp.call("lire_doctrine", doc_id="FP_PLATE", sections=["s1"])
+        assert out.startswith("_Titre seul : s1.") and "à partir de s2" in out and "Anomalie" not in out
 
     def test_several_sections_and_unknown_one(self, mcp):
         out = mcp.call("lire_doctrine", doc_id=ID_FASCICULE, sections=["s3", "s1", "s99"])
@@ -309,10 +343,21 @@ def test_frise_chronologique(mcp, lexis):
 
 
 def test_table_des_matieres(mcp, lexis):
-    lexis.tocs[ID_FASCICULE] = {"title": "Fascicule", "children": [
-        {"title": "I. Principes", "children": [{"title": "A. Domaine"}]}, {"title": "II. Effets"}]}
-    out = mcp.call("table_des_matieres", doc_id=ID_FASCICULE)
-    assert out.endswith("- Fascicule\n  - I. Principes\n    - A. Domaine\n  - II. Effets")
+    """Forme réelle (2026-12-22) : le plan est sous `root`. Lire `children` ne rendait que le titre."""
+    lexis.tocs[ID_FASCICULE] = {"title": " Fasc. 31-1 : LICENCIEMENT", "doc_id_stable": ID_FASCICULE, "root": [
+        {"title": " Introduction", "anchor": "etl_title_5", "children": []},
+        {"title": "I. - Caractère réel et sérieux", "anchor": "etl_title_14", "children": [
+            {"title": "A. - Obligations préalables", "anchor": "etl_title_15", "children": []}]}]}
+    assert mcp.call("table_des_matieres", doc_id=ID_FASCICULE) == (
+        "# Table des matières — Fasc. 31-1 : LICENCIEMENT\n\n- Introduction\n- I. - Caractère réel et sérieux\n"
+        "  - A. - Obligations préalables")
+
+
+def test_table_des_matieres_of_a_decision(mcp, lexis):
+    """Un document sans plan est une réponse normale, pas une anomalie."""
+    lexis.tocs[ID_DECISION] = {"title": " Cour de cassation, 28 Juin 2024", "doc_id_stable": ID_DECISION, "root": []}
+    out = mcp.call("table_des_matieres", doc_id=ID_DECISION)
+    assert out == "« Cour de cassation, 28 Juin 2024 » n'a pas de table des matières : lisez-le en entier."
 
 
 # ──────────────────────────────────────────────
@@ -330,5 +375,5 @@ def test_lire_article_code_is_an_alias(mcp):
 @pytest.mark.parametrize("tool", ["lire_doctrine", "lire_decision", "lire_texte", "metadata_document"])
 def test_unknown_document(mcp, tool):
     out = mcp.call(tool, doc_id="JP_INCONNU")
-    assert out.startswith("❌") and "JP_INCONNU" in out
+    assert out.startswith("❌ Document introuvable") and "JP_INCONNU" in out  # même si /records répond 500
     assert "OpenLégi" not in out  # l'identifiant est faux, Lexis n'est pas en panne

@@ -99,6 +99,8 @@ Tous les appels API nécessitent un `access_token` JWT dans le header `Authoriza
 #### Format de réponse de `/api/document/records/{docId}`
 
 > **Testé le 2026-03-19** : cet endpoint retourne du **`text/event-stream`** (Server-Sent Events), **pas du JSON**.
+>
+> Un identifiant inexistant donne ici un **500**, comme une panne ; `/api/document/metadata/{docId}` répond 404 (constaté le 2026-12-22). Après un 500, Lex360 interroge donc les métadonnées pour distinguer les deux.
 
 ```
 id: EN_KEJC-238100_0KR8
@@ -498,7 +500,7 @@ GET /api/document/metadata/{docId}
 | `highlight` | boolean | Ajoute aux résultats les extraits surlignés (`highlights`) ; sans effet sur les résultats eux-mêmes |
 | `offset` | number | Décalage pour la pagination (0-based) |
 | `size` | number | Nombre de résultats par page (défaut : 10) |
-| `from` | string | Timestamp de début de la plage de dates (en ms, `"0"` = pas de limite) |
+| `from` | string | Timestamp de début de la plage de dates (en ms). `"0"`, envoyé par le site, est le 1er janvier 1970 : tout document plus ancien est exclu. Une valeur négative est acceptée ; Lex360 envoie `"-62135596800000"` (an 1), la plus ancienne que Lexis accepte |
 | `to` | string | Timestamp de fin de la plage de dates (en ms) |
 | `filters` | array | Filtres actifs (voir structure ci-dessous) |
 | `sorts` | array | Tri : `{ "field": "SCORE" \| "DOCUMENT_DATE", "order": "DESC" \| "ASC" }` |
@@ -516,8 +518,8 @@ GET /api/document/metadata/{docId}
 | Nom du filtre | Valeurs possibles |
 |---------------|-------------------|
 | `typeDoc` | Voir tableau ci-dessous |
-| `typeDoc` (sous-types JP) | `JURISPRUDENCE_COURCASSATION`, `JURISPRUDENCE_COUAPPEL`, etc. |
-| `legiFiltre` | ID d’un article de code (ex. : `"LG_SLD-LEGIARTI000006419280_0WJN"`) — filtre la JP citant cet article |
+| `typeDoc` (sous-types JP) | Refusés (HTTP 500, constaté avec `JURISPRUDENCE_COURCASSATION` le 2026-12-22) : ces codes n’existent que dans les résultats. Filtrer sur `JURISPRUDENCE`, puis trier à la réception |
+| `legiFiltre` | ID d’un article de code (ex. : `"LG_SLD-LEGIARTI000006419280_0WJN"`) — filtre la JP citant cet article, toutes versions confondues. Pour un texte non codifié, seul l’ID du texte entier est relié aux décisions, pas celui d’un article |
 
 > **Agrégations et surlignage : inutiles dans `/search`** (comparaison en direct, 2026-12-22). Le corps ci-dessus est celui du site ; Lex360 envoie `"aggregations": []` et `"highlight": false`. Mesuré sur 11 recherches (tous types, doctrine, revues, jurisprudence, codes, législation ; tri par pertinence ou date ; pages 1 à 3), 2 fois chacune et par variante :
 >

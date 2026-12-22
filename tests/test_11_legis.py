@@ -15,8 +15,8 @@ from lex360.exceptions import APIError, GraphTimeoutError, LexisHangError
 from lex360.legis import fetch, links_graph, tree
 from lex360.legis.annotations import format_annotations
 from lex360.legis.article import parse_article_html
-from lex360.legis.citing import juridiction_label
 from lex360.legis.codes import ABBR, find_code, load_codes
+from lex360.legis.courts import COURTS, court_label
 from lex360.legis.ids import kind_of_id, legi_of, lexis_id_from_legi, normalize_id
 from lex360.legis.normalize import iso_to_ms, norm_article
 from lex360.legis.reference import parse_reference
@@ -25,7 +25,7 @@ from lex360.legis.uncodified import find_article
 from lex360.legis.versions import VersionLookup, version_at
 from lex360.models import LegisVersion
 from lex360.pagination import paginate
-from lex360.search import TYPEDOC_ALIASES, resolve_typedoc
+from lex360.search import API_TYPES, TYPEDOC_ALIASES, resolve_typedoc
 from tests.fake_lexis import HANG, Resp
 from tests.samples import (
     ID_700,
@@ -116,8 +116,10 @@ def test_type_doc_aliases():
     for value, api in (("SOURCES_CODE", "CODES"), ("codes", "CODES"), ("Législation", "LEGISLATION_FRANCAISE"),
                        ("convention collective", "CONVENTION_COLLECTIVE"), ("JORF", "JORF"), ("DOCTRINE", "DOCTRINE")):
         assert resolve_typedoc(value).api == api, value
-    # Seuls deux sous-types, que l'API ne sait pas filtrer, sont triés à la réception.
-    assert {t.hit_type for t in TYPEDOC_ALIASES.values()} == {"", "DOCTRINE_FASCICULE", "DOCTRINE_SYNTHESE"}
+    # Sous-types que l'API ne sait pas filtrer (500) : triés à la réception.
+    for value, api in (("fascicule", "DOCTRINE"), ("synthèse", "DOCTRINE"), ("JURISPRUDENCE_COURCASSATION", "JURISPRUDENCE")):
+        assert resolve_typedoc(value).api == api and resolve_typedoc(value).hit_type, value
+    assert {t.api for t in TYPEDOC_ALIASES.values()} == set(API_TYPES)
 
 
 @pytest.mark.parametrize("title, nature, number, day, short", [
@@ -134,10 +136,18 @@ def test_a_title_names_its_own_text(title, nature, number, day, short):
     assert (own_nature(title), own_number(title), own_date(title), short_title(title)) == (nature, number, day, short)
 
 
-def test_juridiction_aliases():
-    assert juridiction_label("CA") == "Cour d'appel"
-    assert juridiction_label("Conseil d'État") == "Conseil d'État"
-    assert juridiction_label("Tribunal de commerce") == "Tribunal de commerce"
+@pytest.mark.parametrize("typed, label", [
+    ("CA", "Cour d'appel"), ("Conseil d'État", "Conseil d'État"), ("conseil d’etat", "Conseil d'État"),
+    ("Tribunal de commerce", "Tribunal de commerce"), ("C. cass.", "Cour de cassation"), ("TGI", "Tribunal judiciaire"),
+    ("Prud’hommes", "Conseil de prud'hommes"), ("Cour\u00a0des comptes", "Cour des comptes"), ("CJCE", "Cour de justice de l'Union européenne"),
+])
+def test_court_names(typed, label):
+    assert court_label(typed) == label
+
+
+def test_every_court_label_is_reachable_by_its_own_name():
+    """Une abréviation ne doit pas en masquer un autre."""
+    assert [court_label(c) for c in COURTS] == list(COURTS)
 
 
 # ──────────────────────────────────────────────
@@ -148,6 +158,7 @@ class TestParse:
     @pytest.mark.parametrize("raw,exp", [
         ("L1234-9", "L. 1234-9"), ("l. 1234-9", "L. 1234-9"), ("art. 1240", "1240"),
         ("R 1454-14", "R. 1454-14"), ("700", "700"), ("D.441-1", "D. 441-1"),
+        ("1er", "1"), ("article premier", "1"), ("1er bis", "1 bis"), ("11", "11"), ("L. 1234‑9", "L. 1234-9"),
     ])
     def test_norm_article(self, raw, exp):
         assert norm_article(raw) == exp
@@ -167,6 +178,17 @@ class TestParse:
         ("arrêté du 8 octobre 2020, art. 3", {"nature": "arrêté", "titre": "", "article": "3"}),
         ("art. 3 de l'arrêté du 8 octobre 2020", {"nature": "arrêté", "titre": "", "article": "3"}),
         ("arrêté du 8 octobre 2020 pris pour l'application de l'article L. 123-4", {"article": None}),
+        ("loi du 29 juillet 1881 sur la liberté de la presse, art. 29",
+         {"nature": "loi", "date_texte": "29 juillet 1881", "titre": "sur la liberté de la presse", "article": "29"}),
+        ("article 1er de la loi du 1er juillet 1901", {"nature": "loi", "date_texte": "1er juillet 1901", "article": "1"}),
+        ("décret-loi du 30 octobre 1935", {"nature": "décret-loi", "date_texte": "30 octobre 1935"}),
+        ("art. 15 de la loi n° 89‑462", {"nature": "loi", "numero": "89-462", "article": "15"}),
+        # Le texte cherché est le premier cité ; sa date est celle qui suit son numéro.
+        ("arrêté du 21 avril 2022 pris pour l'application de la loi n° 89-462",
+         {"nature": "arrêté", "date_texte": "21 avril 2022", "numero": None}),
+        ("loi n° 2018-287 ratifiant l'ordonnance n° 2016-131 du 10 février 2016",
+         {"nature": "loi", "numero": "2018-287", "date_texte": None}),
+        ("art. L. 1233-3 du code du travail issu de la loi du 8 août 2016", {"article": "L. 1233-3", "nature": None}),
     ])
     def test_parse_reference(self, text, exp):
         got = parse_reference(text)

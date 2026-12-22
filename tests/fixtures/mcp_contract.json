@@ -435,6 +435,14 @@
     "default": true,
     "title": "Strict",
     "type": "boolean"
+   },
+   "limite": {
+    "default": 10,
+    "description": "Nombre de décisions affichées (1 à 50).",
+    "maximum": 50,
+    "minimum": 1,
+    "title": "Limite",
+    "type": "integer"
    }
   },
   "required": [

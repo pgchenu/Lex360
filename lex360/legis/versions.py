@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import itertools
 import re
+import time
 from dataclasses import dataclass
 
 from lex360.exceptions import Lex360Error, NotFoundError
 from lex360.legis.cards import fetch_card
 from lex360.legis.links_graph import REQUEST_FAILED, versions_from_graph
-from lex360.legis.normalize import article_key, iso_to_ms, ms_date
+from lex360.legis.normalize import NO_END_MS, article_key, iso_to_ms, ms_date
 from lex360.models import LegisTarget, LegisVersion
 
 
@@ -75,12 +76,21 @@ def _versions_from_siblings(client, branch_id: str | None, nc: str, article: str
 
 
 def _is_complete(versions: dict[str, LegisVersion], branch_id: str | None) -> bool:
-    """Vrai si les versions connues vont sans trou de la 1re version à la version en vigueur."""
+    """Vrai si les versions connues vont sans trou de la 1re version à la dernière.
+
+    Une dernière version dont la fin est à venir annonce sans doute la suivante, déjà publiée."""
     if not (branch_id and any(branch_id in v.id for v in versions.values())):
         return False
     ordered = sorted(versions.values(), key=lambda v: v.debut_ms or 0)
+    if _is_future(ordered[-1].fin_ms):
+        return False
     return all(a.fin_ms is not None and b.debut_ms is not None and a.fin_ms == b.debut_ms
                for a, b in itertools.pairwise(ordered))
+
+
+def _is_future(ms: int | None) -> bool:
+    """Vrai pour une date réelle (pas « sans fin ») postérieure à maintenant."""
+    return ms is not None and time.time() * 1000 < ms < NO_END_MS
 
 
 def _fill_missing_dates(client, v: LegisVersion) -> bool:
@@ -121,8 +131,9 @@ def format_versions(vl: VersionLookup, read_id: str | None = None) -> str:
     for v in vl.versions:
         if prev is not None and prev.fin_ms and v.debut_ms and prev.fin_ms < v.debut_ms:
             lines.append(f"- ⚠ {ms_date(prev.fin_ms)} → {ms_date(v.debut_ms)} : version(s) NON récupérable(s) via Lexis")
-        fin = ms_date(v.fin_ms) or ("en vigueur" if v is vl.versions[-1] else "fin inconnue")
-        mark = " ← lue" if v.id == read_id else ""
+        fin = ms_date(v.fin_ms) or ("fin inconnue" if v is not vl.versions[-1] else
+                                    "sans fin prévue" if _is_future(v.debut_ms) else "en vigueur")
+        mark = (" (à venir)" if _is_future(v.debut_ms) else "") + (" ← lue" if v.id == read_id else "")
         lines.append(f"- {ms_date(v.debut_ms) or '?'} → {fin} `{v.id}`{mark}")
         prev = v
     return "\n".join(lines)

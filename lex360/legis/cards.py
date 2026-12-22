@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import time
 
 from lex360.legis.codes import code_by_nc
 from lex360.legis.ids import kind_of_id, legi_of
@@ -74,8 +75,13 @@ def card_line(c: dict) -> str:
 
 
 def is_ended(t: LegisTarget) -> bool:
-    """Vrai si la version visée a une date de fin réelle (abrogée ou remplacée)."""
+    """Vrai si la version visée a une date de fin réelle, passée ou déjà connue (abrogée ou remplacée)."""
     return bool(t.fin and t.fin_ms and t.fin_ms < NO_END_MS)
+
+
+def is_past(t: LegisTarget) -> bool:
+    """Vrai si la version visée n'est plus en vigueur aujourd'hui."""
+    return is_ended(t) and (t.fin_ms or 0) <= time.time() * 1000
 
 
 def target_from_card(c: dict, kind: str | None = None, **kw) -> LegisTarget:

@@ -5,7 +5,13 @@ import re
 import pytest
 
 from tests import samples
-from tests.samples import DOCTRINE_HITS, REVUE_HIT, decision
+from tests.samples import (
+    DOCTRINE_HITS,
+    JURISDATA_HIT,
+    REVUE_HIT,
+    VAN_GEND_HIT,
+    decision,
+)
 
 
 def ids(out: str) -> list[str]:
@@ -113,10 +119,30 @@ def test_jorf(mcp, lexis):
     assert ids(mcp.call("rechercher", requete="tarif", type_doc="JORF")) == ["JO_1"]
 
 
-def test_unknown_type_doc_reports_the_lexis_error(mcp):
-    """Lexis répond 500 à une valeur inconnue : l'agent reçoit la cause technique."""
+def test_unknown_type_doc_is_refused_before_any_request(mcp, lexis):
+    """Lexis répond 500 à une valeur inconnue, comme en cas de panne : ce serait un faux « réessayez »."""
     out = mcp.call("rechercher", requete="x", type_doc="BANDE_DESSINEE")
-    assert out.startswith("❌") and "Statut HTTP : 500" in out and "No enum constant" in out
+    assert out.startswith("❌ type_doc « BANDE_DESSINEE » inconnu. Valeurs : DOCTRINE, JURISPRUDENCE, ")
+    assert "OpenLégi" not in out and "Détails techniques" not in out and not lexis.requests
+
+
+def test_displayed_decision_type_is_accepted(mcp, lexis):
+    """Un type affiché dans les résultats n'est pas un filtre de l'API (500) : il est trié à la réception."""
+    lexis.index("JURISPRUDENCE", [decision("JP_1", "Arrêt", "2024-01-01"),
+                                  decision("JU_2", "Arrêt", "2024-01-01", court="Cour d'appel")], q="faute")
+    assert ids(mcp.call("rechercher", requete="faute", type_doc="JURISPRUDENCE_COURCASSATION")) == ["JP_1"]
+    assert lexis.last_search.filters == {"typeDoc": ["JURISPRUDENCE"]}
+
+
+def test_empty_query_is_refused(mcp, lexis):
+    assert mcp.call("rechercher", requete="  ").startswith("❌ `requete` est vide") and not lexis.requests
+
+
+def test_documents_before_1970_are_found(mcp, lexis):
+    """Lexis date en millisecondes : borner la recherche à 0 excluait tout ce qui précède 1970."""
+    lexis.index("JURISPRUDENCE", [VAN_GEND_HIT], q="Van Gend")
+    out = mcp.call("rechercher", requete="Van Gend en Loos", type_doc="JURISPRUDENCE")
+    assert ids(out) == ["EU_KED-11168891_0ODD"] and "05/02/1963" in out
 
 
 def test_sort_by_relevance_or_date(mcp, lexis):
@@ -206,3 +232,40 @@ def test_decision_by_number_not_strict_adds_citing_decisions(mcp, pourvoi):
 
 def test_unknown_decision_number(mcp, pourvoi):
     assert mcp.call("rechercher_decision", numero="99-99.999") == "Aucun résultat trouvé."
+
+
+@pytest.mark.parametrize("numero", [
+    "2025-017611", "JurisData n° 2025-017611", "JurisData 2025-017611", "Juris-Data n°\u00a02025‑017611"])
+def test_jurisdata_number(mcp, lexis, numero):
+    """L'exemple de la description de l'outil. Une décision qui ne fait que citer le numéro reste écartée."""
+    lexis.index("JURISPRUDENCE", [decision("JP_CITANTE", "Arrêt – n° 25-10.000", "2026-01-01"), JURISDATA_HIT], q='"2025-017611"')
+    assert ids(mcp.call("rechercher_decision", numero=numero)) == ["JP_KODCASS-0540779_1_0KRH"]
+
+
+@pytest.mark.parametrize("numero", ["pourvoi n° 22-84.760", "n° 22-84760", "Pourvoi : 22-84.760"])
+def test_decision_number_with_its_label(mcp, pourvoi, numero):
+    assert ids(mcp.call("rechercher_decision", numero=numero)) == ["JP_TITRE", "JP_SIGNATURE"]
+
+
+def test_decision_before_1970(mcp, lexis):
+    lexis.index("JURISPRUDENCE", [VAN_GEND_HIT], q='"26-62"')
+    assert ids(mcp.call("rechercher_decision", numero="26-62")) == ["EU_KED-11168891_0ODD"]
+
+
+def test_number_shared_by_many_courts(mcp, lexis):
+    """Un n° RG se répète d'une cour à l'autre : tout est accessible, et le total annoncé est vrai."""
+    lexis.index("JURISPRUDENCE", [decision(f"JU_{n:02}", f"Cour d'appel, 1 mars 2020 – n° 19/01466 ({n})", "2020-03-01",
+                                           court="Cour d'appel") for n in range(60)], q='"19/01466"')
+    out = mcp.call("rechercher_decision", numero="19/01466")
+    assert out.startswith("**Au moins 50 résultats** (affichage des 10 premiers)") and len(ids(out)) == 10
+    assert len(ids(mcp.call("rechercher_decision", numero="19/01466", limite=50))) == 50
+
+
+def test_number_absent_from_the_examined_results(mcp, lexis):
+    lexis.index("JURISPRUDENCE", [decision(f"JP_{n}", "Arrêt citant", "2020-03-01") for n in range(60)], q='"22-84.760"')
+    out = mcp.call("rechercher_decision", numero="22-84.760")
+    assert out.startswith("Aucune décision portant ce numéro parmi les 50 premiers") and "strict=False" in out
+
+
+def test_decision_number_needs_a_digit(mcp, lexis):
+    assert mcp.call("rechercher_decision", numero="pourvoi").startswith("❌ « pourvoi » n'est pas un numéro") and not lexis.requests

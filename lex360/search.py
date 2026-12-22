@@ -8,8 +8,21 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Any
 
+from lex360.exceptions import UserInputError
 from lex360.models import SearchHit, SearchResponse
 from lex360.transport import Transport
+from lex360.typography import clean
+
+# Borne « sans limite » de `from` : 1er janvier de l'an 1. « 0 » (1er janvier 1970) écartait en
+# silence tout ce qui est plus ancien, jusqu'à l'ordonnance de Villers-Cotterêts (1539) ; Lexis
+# refuse `null` (400) et la chaîne vide (500).
+EARLIEST_MS = "-62135596800000"
+
+# « JurisData n° 2025-017611 », « pourvoi n° 22-84.760 », « RG 19/01466 » : seul le numéro est cherché.
+_NUMBER_PREFIX_RE = re.compile(
+    r"^(?:(?:juris-?data|j\.?d\.|pourvois?|r\.?g\.?|requ[êe]te|affaire|aff\.|d[ée]cision|num[ée]ro|n[°ºo]s?\.?)\s*[:,]?\s*)+(?=\S*\d)",
+    re.I)
+NUMBER_POOL = 50  # résultats examinés pour trouver les décisions qui portent un numéro
 
 _POURVOI_RE = re.compile(r"^(\d{2})-(\d{2})(\d{3})$")  # n° de pourvoi écrit sans son point
 
@@ -26,12 +39,18 @@ class TypeDoc:
 # L'enum DocumentType de l'API ne correspond pas aux types affichés dans les résultats, qui
 # provoquent une erreur 500 s'ils sont envoyés comme filtre : le filtre « DOCTRINE » ramène des
 # « DOCTRINE_FASCICULE » et des « DOCTRINE_SYNTHESE », « REVUES » des « DOCTRINE_REVUE ».
-# Un type absent d'ici est transmis tel quel : JURISPRUDENCE, REVUES, DOCTRINE, FORMULE,
-# FICHES_PRATIQUES, PUBLICATION_OFFICIELLE, ACTUALITIES, CODES, LEGISLATION_FRANCAISE, JORF,
-# CONVENTION_COLLECTIVE, JURISPRUDENCE_COURCASSATION, JURISPRUDENCE_COUAPPEL.
+# Une valeur inconnue provoque la même erreur 500, que rien ne distingue d'une panne : elle est
+# refusée avant toute requête. Valeurs acceptées, vérifiées en direct le 2026-12-22 :
+API_TYPES = ("DOCTRINE", "JURISPRUDENCE", "REVUES", "FICHES_PRATIQUES", "FORMULE", "ACTUALITIES", "CODES",
+             "LEGISLATION_FRANCAISE", "JORF", "PUBLICATION_OFFICIELLE", "CONVENTION_COLLECTIVE")
+# Types affichés des décisions : aucun n'est un filtre (500), le filtre « JURISPRUDENCE » les ramène tous.
+_DECISIONS = ("COURCASSATION", "COURAPP", "CONSEILETAT", "COURADMINAPP", "TA", "TRIBJUD", "CPRUDH",
+              "CONSEILCONSTIT", "COURJUSTICEUNIONEURO", "AUTRE")
 _FASCICULE = TypeDoc("DOCTRINE", "DOCTRINE_FASCICULE")
 _SYNTHESE = TypeDoc("DOCTRINE", "DOCTRINE_SYNTHESE")
 TYPEDOC_ALIASES: dict[str, TypeDoc] = {
+    **{t: TypeDoc(t) for t in API_TYPES},
+    **{f"JURISPRUDENCE_{t}": TypeDoc("JURISPRUDENCE", f"JURISPRUDENCE_{t}") for t in _DECISIONS},
     "DOCTRINE_FASCICULE": _FASCICULE, "FASCICULE": _FASCICULE, "FASCICULES": _FASCICULE,
     "DOCTRINE_SYNTHESE": _SYNTHESE, "SYNTHESE": _SYNTHESE, "SYNTHESES": _SYNTHESE,
     **dict.fromkeys(("ENCYCLOPEDIE", "ENCYCLOPEDIES"), TypeDoc("DOCTRINE")),
@@ -39,16 +58,24 @@ TYPEDOC_ALIASES: dict[str, TypeDoc] = {
     **dict.fromkeys(("PRATIQUE", "FICHE_PRATIQUE"), TypeDoc("FICHES_PRATIQUES")),
     **dict.fromkeys(("CODE", "SOURCES_CODE"), TypeDoc("CODES")),
     **dict.fromkeys(("LEGISLATION", "SOURCES_LEGISLATION"), TypeDoc("LEGISLATION_FRANCAISE")),
-    "JO": TypeDoc("JORF"),
+    "JO": TypeDoc("JORF"), "ACTUALITES": TypeDoc("ACTUALITIES"),
     **dict.fromkeys(("CONVENTIONS_COLLECTIVES", "CONVCOLL", "SOURCES_CONVCOLL"), TypeDoc("CONVENTION_COLLECTIVE")),
 }
 
 
+def find_typedoc(value: str) -> TypeDoc | None:
+    """Type saisi (casse, accents, espaces et tirets indifférents) → filtre de l'API ; None s'il est inconnu."""
+    plain = unicodedata.normalize("NFKD", clean(value).upper())
+    return TYPEDOC_ALIASES.get(re.sub(r"[\s-]+", "_", "".join(c for c in plain if not unicodedata.combining(c))))
+
+
 def resolve_typedoc(value: str) -> TypeDoc:
-    """Type saisi (casse, accents, espaces et tirets indifférents) → filtre de l'API."""
-    plain = unicodedata.normalize("NFKD", value.strip().upper())
-    key = re.sub(r"[\s-]+", "_", "".join(c for c in plain if not unicodedata.combining(c)))
-    return TYPEDOC_ALIASES.get(key, TypeDoc(key))
+    """Comme `find_typedoc` ; UserInputError si le type est inconnu."""
+    found = find_typedoc(value)
+    if found is None:
+        raise UserInputError(f"type_doc « {value} » inconnu. Valeurs : {', '.join(API_TYPES)} ; et, triés à la "
+                             "réception, FASCICULE et SYNTHESE.")
+    return found
 
 
 def _resolve_filters(filters: list[dict[str, Any]] | None) -> tuple[list[dict[str, Any]], set[str]]:
@@ -74,7 +101,7 @@ def search(
     sort_order: str = "DESC",
     offset: int = 0,
     size: int = 10,
-    date_from: str = "0",
+    date_from: str = EARLIEST_MS,
     date_to: str | None = None,
     relevance_profile: str | None = None,
     fields: list[str] | None = None,
@@ -135,12 +162,14 @@ def search_by_number(
     Le numéro est recherché tel quel comme expression exacte, dans la jurisprudence.
 
     Si strict=True (défaut), ne retourne que les décisions dont le numéro
-    apparaît dans le titre ou les signatures (la décision elle-même),
-    excluant les décisions qui ne font que citer ce numéro dans leur corps.
+    est l'un des siens (titre, signatures, numéros JurisData…), excluant les décisions
+    qui ne font que citer ce numéro dans leur corps. `data.total` est alors le nombre de
+    décisions gardées et, si Lexis a d'autres résultats, `data.examined_first` celui des
+    résultats examinés.
     """
-    number = _POURVOI_RE.sub(r"\1-\2.\3", number.strip())  # la recherche exacte exige le point
-    # Demander plus de résultats pour compenser le filtrage strict
-    api_size = size * 3 if strict else size
+    number = _NUMBER_PREFIX_RE.sub("", clean(number))
+    number = _POURVOI_RE.sub(r"\1-\2.\3", number)  # la recherche exacte exige le point
+    api_size = max(size, NUMBER_POOL) if strict else size
     response = search(
         transport,
         f'"{number}"',
@@ -150,16 +179,24 @@ def search_by_number(
     )
 
     if strict:
-        found = [h for h in response.data.hits if _number_matches_hit(number, h)]
-        response.data.hits, response.data.total = found[:size], len(found)
+        data = response.data
+        if data.total > len(data.hits):
+            data.examined_first = len(data.hits)
+        found = [h for h in data.hits if _number_matches_hit(number, h)]
+        data.hits, data.total = found[:size], len(found)
 
     return response
 
 
 def _number_matches_hit(number: str, hit: SearchHit) -> bool:
-    """Vrai si le numéro, entier, figure dans le titre (« n° 22-84.760 ») ou une signature
-    (« 3#2023-11-28|CJ_IJCASS|22-84.760 ») du résultat ; les points ne comptent pas."""
-    texts = [hit.title, *(hit.source.document.get("signatures") or [])]
+    """Vrai si le numéro, entier, est l'un de ceux du résultat ; les points ne comptent pas.
+
+    Il figure dans le titre (« n° 22-84.760 ») ou une signature (« 3#2023-11-28|CJ_IJCASS|22-84.760 ») ;
+    un n° JurisData, seulement dans `numeroJurisprudence` et `ror` (« JurisData 2025-017611 ») : la
+    signature le découpe (« 8#PNO_RJURISDATA|2025|017611 »)."""
+    document, decision = hit.source.document, hit.source.jurisprudence or {}
+    texts = [hit.title, *(document.get("signatures") or []), *(document.get("ror") or []),
+             *(decision.get("numeroJurisprudence") or [])]
     wanted = set(_numbers(number))
     if not wanted:
         return any(number in text for text in texts)

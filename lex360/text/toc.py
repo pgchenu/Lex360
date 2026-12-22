@@ -126,9 +126,16 @@ def extract_sections(uids: list[str], by_uid: dict[str, HeadingNode]) -> str:
 
 
 def _empty_sections_notice(empty: list[str], by_uid: dict[str, HeadingNode]) -> str:
+    """Avis pour les sections réduites à leur titre.
+
+    Une fiche pratique ou un article de revue met tous ses titres au même niveau : un titre suivi
+    d'un autre y annonce d'ordinaire des sous-parties, sans que rien ne manque. Le texte est alors
+    seulement indiqué ; l'anomalie est réservée aux plans hiérarchisés et à la fin du document."""
     if not empty:
         return ""
     order = list(by_uid)
     after = order[order.index(empty[-1]) + 1:][:1]
+    if after and len({node.level for node in by_uid.values()}) == 1:
+        return f"_Titre seul : {', '.join(empty)}. Le plan de ce document n'est pas hiérarchisé : le texte suit, à partir de {after[0]}._"
     return anomaly(f"section(s) sans texte sous leur titre : {', '.join(empty)}."
                    + (f" Le texte se trouve peut-être dans la section suivante ({after[0]})." if after else ""))

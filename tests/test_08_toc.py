@@ -231,17 +231,17 @@ class TestNoWeldedWords:
     def test_markdown_headings_and_inline(self):
         md = html_to_markdown(_WELDED_HTML)
         assert "Jeanne Exemple Professeure à l'université" in md
-        assert "## I. Introduction" in md
-        assert "## 1° Obligation de loyauté" in md
-        assert "## § 2 Enjeu. Mise à jour" in md
+        assert "\n# I. Introduction\n" in md
+        assert "\n### 1° Obligation de loyauté\n" in md
+        assert "\n#### § 2 Enjeu. Mise à jour\n" in md
         assert "§ 3 Texte **gras** et *italique* suivi." in md
         assert "Cour d'appel" in md
         assert "line" not in md  # commentaire HTML
 
     def test_toc_titles(self):
-        roots, _ = build_toc(html_to_markdown(_WELDED_HTML))
-        assert [r.title for r in roots] == ["I. Introduction", "1° Obligation de loyauté",
-                                            "§ 2 Enjeu. Mise à jour"]
+        _, by_uid = build_toc(html_to_markdown(_WELDED_HTML))
+        assert {uid: node.title for uid, node in by_uid.items()} == {
+            "s1": "I. Introduction", "s1.1": "1° Obligation de loyauté", "s1.1.1": "§ 2 Enjeu. Mise à jour"}
 
     def test_paragraph_regex_still_matches(self):
         from lex360.text import extract_paragraphs
@@ -255,6 +255,26 @@ class TestNoWeldedWords:
         assert "Cour de cassation Assemblée plénière" in txt
         assert "Attendu que le moyen." in txt
         assert "line" not in txt
+
+
+class TestLineBreaks:
+
+    @pytest.mark.parametrize("body, expected", [
+        ("<p><br/>Un. <br/>Deux.</p>", "Un.\n\nDeux."),
+        ("<p>Un. <b>Deux.<br/>Trois.</b></p>", "Un. **Deux.**\n\n**Trois.**"),  # gras de part et d'autre
+        ("<p>Un.<br/><br/> <br/>Deux.</p>", "Un.\n\nDeux."),
+        ("<div>Un.<br/>Deux.<p>Trois.</p></div>", "Un.\n\nDeux.\n\nTrois."),  # hors paragraphe
+        ("<table><tr><td>a<br/>b</td></tr></table>", "| a b |\n| --- |"),
+        ("<ul><li>a<br/>b</li></ul>", "- a b"),
+        ("<h2>Titre<br/>long</h2><p>Un.</p>", "## Titre long\n\nUn."),
+    ])
+    def test_kept_as_paragraphs_on_demand(self, body, expected):
+        page = f"<html><body>{body}</body></html>"
+        assert html_to_markdown(page, keep_breaks=True) == expected
+        assert "\ue000" not in html_to_markdown(page)
+
+    def test_only_a_space_otherwise(self):
+        assert html_to_markdown("<html><body><p>Un.<br/>Deux.</p></body></html>") == "Un. Deux."
 
 
 _NESTED_LIST_HTML = (

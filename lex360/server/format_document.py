@@ -120,20 +120,20 @@ def _timeline_entry(entry) -> str:
 
 
 def format_toc(toc: dict) -> str:
-    """Formate la table des matières en Markdown."""
-    lines = _toc_lines(toc, 0)
+    """Formate la table des matières en Markdown : `{"title": …, "root": [{"title": …, "children": […]}]}`."""
+    title, root = (toc.get("title") or "").strip(), toc.get("root")
+    if root == [] and title:  # une décision, par exemple : réponse normale
+        return f"« {title} » n'a pas de table des matières : lisez-le en entier."
+    lines = _toc_lines(root or [], 0)
     if not lines:
         return anomaly("Lexis n'a renvoyé aucune table des matières pour ce document : essayez `lire_doctrine(doc_id)`.")
-    return "\n".join(["# Table des matières\n", *lines])
+    return "\n".join([f"# Table des matières — {title}\n" if title else "# Table des matières\n", *lines])
 
 
-def _toc_lines(node, depth: int) -> list[str]:
-    if isinstance(node, list):
-        return [line for n in node for line in _toc_lines(n, depth)]
-    if not isinstance(node, dict):
-        return []
-    title = node.get("title") or node.get("label") or ""
-    lines = [f"{'  ' * depth}- {title}"] if title else []
-    for child in node.get("children") or node.get("items") or []:
-        lines += _toc_lines(child, depth + 1)
+def _toc_lines(nodes: list[dict], depth: int) -> list[str]:
+    lines = []
+    for node in nodes:
+        title = (node.get("title") or "").strip()
+        lines += [f"{'  ' * depth}- {title}"] if title else []
+        lines += _toc_lines(node.get("children") or [], depth + 1)
     return lines

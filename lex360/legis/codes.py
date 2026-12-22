@@ -100,7 +100,7 @@ def format_codes(filtre: str = "", compact: bool = False) -> str:
     codes = sorted(load_codes(), key=lambda c: c["label"])
     if filtre:
         f = norm(filtre)
-        codes = [c for c in codes if f in norm(c["label"])]
+        codes = [c for c in codes if f in norm(c["label"]) or ABBR.get(f) == c["nc"]]
     if not codes:
         return f"Aucun code ne correspond à « {filtre} »."
     if compact:

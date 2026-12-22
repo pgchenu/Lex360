@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 
 from lex360.client import Lex360Client
+from lex360.exceptions import UserInputError
 from lex360.legis.normalize import norm
 from lex360.server.format_search import collection_counts, format_search_results
 
@@ -31,6 +32,23 @@ def _in_collection(hit, wanted: str) -> bool:
     return bool(key) and key in _collection_key(label)
 
 
+def find_decision(client: Lex360Client, numero: str, *, strict: bool, limite: int) -> str:
+    """Corps de `rechercher_decision`. Le tri par numéro est local : au-delà des résultats examinés,
+    le nombre de décisions n'est qu'un minimum, et une absence n'est pas prouvée."""
+    if not re.search(r"\d", numero):
+        raise UserInputError(f"« {numero} » n'est pas un numéro de décision. Exemples : 22-84.760, 2025-017611, 19/01466.")
+    response = client.search_by_number(numero, strict=strict, size=limite)
+    data = response.data
+    if data.examined_first is None:
+        return format_search_results(response)
+    if not data.hits:
+        return (f"Aucune décision portant ce numéro parmi les {data.examined_first} premiers résultats de Lexis, qui en a d'autres. "
+                "Vérifiez le numéro, ou voyez aussi les décisions qui le citent avec `strict=False`.")
+    return format_search_results(response, header=(
+        f"**Au moins {data.total} résultats** (affichage des {len(data.hits)} premiers) : décisions portant ce numéro parmi "
+        f"les {data.examined_first} premiers résultats de Lexis, qui en a d'autres"))
+
+
 def search_documents(
     client: Lex360Client,
     requete: str,
@@ -44,6 +62,8 @@ def search_documents(
     `collection` : filtre local (après la requête) sur la collection JurisClasseur ; implique
     type_doc=DOCTRINE si aucun type n'est donné. Les COLLECTION_POOL premiers résultats sont examinés.
     """
+    if not requete.strip():
+        raise UserInputError("`requete` est vide : donnez au moins un mot à chercher.")
     sort = "SCORE" if tri == "pertinence" else "DOCUMENT_DATE"
     collection = collection.strip()
     if collection and not type_doc:

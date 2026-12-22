@@ -79,7 +79,7 @@ lex360-mcp = "lex360.mcp_server:main"
 [tool.lex360]
 # Dépendances directes et plages acceptées lors d'une montée de version (scripts/pin_deps.py).
 # Minimums vérifiés (suite hors réseau) : mcp 1.17 est la première où l'annulation et le ping
-# pendant un appel lent passent (test_13), mcp 2 renomme FastMCP ; anyio 4.5 et pydantic 2.11
+# pendant un appel lent passent (test_26), mcp 2 renomme FastMCP ; anyio 4.5 et pydantic 2.11
 # sont exigés par mcp.
 # curl_cffi est fixé à une seule version : l'empreinte « chrome152 »
 # (transport.curl.IMPERSONATE) ne se valide qu'avec un jeton. Ne changer ce numéro qu'après

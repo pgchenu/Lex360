@@ -125,7 +125,7 @@ Le décorateur `tool` (`lex360/server/tooling.py`) enregistre donc une coroutine
 - **Annulation** (`notifications/cancelled`)&nbsp;: une requête curl ne s’interrompt pas&#8239;; le thread va au bout et garde sa place dans le limiteur, puis un point d’annulation (`anyio.lowlevel.checkpoint_if_cancelled`) écarte le résultat. Sans lui, le SDK MCP tentait une seconde réponse («&nbsp;Request already responded to&nbsp;») et le serveur s’arrêtait. À la fermeture du serveur, un appel en cours est de même attendu (≤&nbsp;25&nbsp;s).
 - **État partagé**&nbsp;: `curl_cffi.Session` utilise un handle curl par thread (`use_thread_local_curl=True` par défaut)&#8239;; une session remplacée après un échec réseau n’est pas fermée (un autre thread peut encore l’utiliser) et un seul thread la remplace. La relecture du jeton (`TokenManager`, verrou réentrant), la création du client, le cache HTML de `legis` (13 documents, LRU, lecture/insertion/éviction sous verrou) et l’arbre des codes en mémoire (8 au plus, LRU sous verrou) et l’avis de mise à jour («&nbsp;une seule fois&nbsp;» sous verrou) sont protégés&#8239;; l’arbre d’un code et le jeton s’écrivent sur disque en 0600 par fichier temporaire puis `os.replace` (`lex360/private_files.py`) ; le [cache disque](#cache-disque) partage une connexion SQLite sous verrou. Les ensembles `_links_failed`/`_links_permanent` (échecs de `/links` mémorisés) n’ont besoin que des opérations atomiques du GIL ; plafonnés à 1 000 articles, ils repartent de zéro au-delà. Tous les caches en mémoire sont bornés : HTML 13, arbres 8, bundles de certificats analysés 8 (`lru_cache`), mémos 1 000.
 
-Mesure (2026-12-15, jeton réel, 4 `lire_decision` par `FastMCP.call_tool`)&nbsp;: 0,54&nbsp;s en séquence, 0,14&nbsp;s en parallèle (×&nbsp;3,8)&#8239;; la boucle reste réactive (retard max 3&nbsp;ms sur des ticks de 10&nbsp;ms). Tests hors réseau&nbsp;: `tests/test_13_concurrency.py`.
+Mesure (2026-12-15, jeton réel, 4 `lire_decision` par `FastMCP.call_tool`)&nbsp;: 0,54&nbsp;s en séquence, 0,14&nbsp;s en parallèle (×&nbsp;3,8)&#8239;; la boucle reste réactive (retard max 3&nbsp;ms sur des ticks de 10&nbsp;ms). Tests hors réseau&nbsp;: `tests/test_26_mcp_concurrency.py`.
 
 ## Authentification
 
@@ -158,15 +158,15 @@ Le mécanisme complet (OIDC, WAM par IP, `refresh_token`…) est décrit dans [a
 | Désactiver le journal des requêtes | case à cocher, non | `LEX360_NO_REQUEST_LOG` |
 | Désactiver la vérification des mises à jour | case à cocher, non | `LEX360_NO_UPDATE_CHECK` |
 
-Claude Desktop remplace un booléen par la chaîne `true` ou `false` et applique la valeur par défaut aux réglages jamais modifiés (y compris après la mise à jour d’une ancienne installation) : les variables `LEX360_NO_*` valent donc toujours `false` par défaut. `settings.env_flag` traite `false` (comme `0`, `no`, `off` et la chaîne vide) comme « non défini », et le diagnostic n’affiche un `LEX360_NO_*` dans ses réglages que s’il est actif. Vérifié par `tests/test_07_mcp.py` (correspondance manifeste ↔ variables ↔ `disabled()`).
+Claude Desktop remplace un booléen par la chaîne `true` ou `false` et applique la valeur par défaut aux réglages jamais modifiés (y compris après la mise à jour d’une ancienne installation) : les variables `LEX360_NO_*` valent donc toujours `false` par défaut. `settings.env_flag` traite `false` (comme `0`, `no`, `off` et la chaîne vide) comme « non défini », et le diagnostic n’affiche un `LEX360_NO_*` dans ses réglages que s’il est actif. Vérifié par `tests/test_20_mcp_contract.py` (correspondance manifeste ↔ variables ↔ `disabled()`).
 
 ## Outils MCP (18)
 
-Le serveur (`lex360-mcp`, transport stdio) expose 18 outils (déclarés dans `lex360/server/tools/` et `manifest.json`, dont la liste est vérifiée par `tests/test_07_mcp.py`) et un prompt `guide_lexis360` qui injecte un guide d’orientation en français : pourquoi mobiliser Lexis 360, conventions de `doc_id`, workflows recommandés, économie de jetons.
+Le serveur (`lex360-mcp`, transport stdio) expose 18 outils (déclarés dans `lex360/server/tools/` et `manifest.json`, dont la liste est vérifiée par `tests/test_20_mcp_contract.py`) et un prompt `guide_lexis360` qui injecte un guide d’orientation en français : pourquoi mobiliser Lexis 360, conventions de `doc_id`, workflows recommandés, économie de jetons.
 
 Les outils de législation (`lex360/legis/`) sont conçus pour un agent : le texte se désigne par des **champs structurés** (aucune recherche préalable, aucune analyse de citation obligatoire) et la résolution a lieu dans l’outil. Voir [legislation.md](legislation.md) pour le détail de ce qui a été construit et des limites.
 
-Chaque outil porte un titre lisible et des annotations MCP (décorateur `tool`, vérifiées par `tests/test_07_mcp.py`), qu’un client peut utiliser pour ne pas demander de confirmation : `readOnlyHint` partout sauf `diagnostic`, qui peut vider le cache et effacer le journal (`destructiveHint`, `idempotentHint`) ; `openWorldHint` partout sauf `guide`, `lister_codes` et `signaler_probleme`, qui ne contactent aucun service.
+Chaque outil porte un titre lisible et des annotations MCP (décorateur `tool`, vérifiées par `tests/test_20_mcp_contract.py`), qu’un client peut utiliser pour ne pas demander de confirmation : `readOnlyHint` partout sauf `diagnostic`, qui peut vider le cache et effacer le journal (`destructiveHint`, `idempotentHint`) ; `openWorldHint` partout sauf `guide`, `lister_codes` et `signaler_probleme`, qui ne contactent aucun service.
 
 ### Recherche
 
@@ -309,8 +309,24 @@ uv run pytest
 Trois familles de tests :
 
 - **hors réseau** (la grande majorité) : réponses de Lexis rejouées (`tests/fixtures/`, transport simulé), aucun fichier écrit dans le vrai `~/.lex360` (fixtures de session de `tests/conftest.py`) ;
-- **intégration** (marqueur `integration`, 21 tests) : vrai service, jeton requis, voir [Lancer les tests live sans risque](#lancer-les-tests-live-sans-risque) ;
+- **intégration** (marqueur `integration`, 28 tests) : vrai service, jeton requis, voir [Lancer les tests live sans risque](#lancer-les-tests-live-sans-risque) ;
 - **corpus** (marqueur `corpus`) : conversion HTML sur de vrais documents gardés hors du dépôt, voir [Corpus local de conversion](#corpus-local-de-conversion).
+
+Deux niveaux, visibles au numéro du fichier :
+
+- **`test_01` à `test_19`** : briques internes (jetons, transport, cache, analyse du HTML, références légales) ;
+- **`test_20` à `test_29`** : les outils tels qu’un client les voit. `mcp.call("lire_decision", doc_id=…)` passe par une vraie session client MCP reliée en mémoire au vrai serveur (`tests/mcp_client.py`) ; seul Lexis est simulé, à la place de la session HTTP de curl_cffi (`tests/fake_lexis.py`, contenus de `tests/samples.py`). Le comportement d’un outil se teste ici, pas en appelant sa fonction Python.
+
+```python
+def test_exemple(mcp, lexis):
+    lexis.fail("/document", Resp(503))          # Lexis en panne…
+    assert mcp.call("lire_decision", doc_id="JP_X").startswith("❌")
+```
+
+- **Contrat des outils** (`tests/test_20_mcp_contract.py`) : noms et schémas d’entrée comparés à `tests/fixtures/mcp_contract.json`, longueurs maximales des instructions, descriptions et noms, annotations. Après un changement voulu d’un outil : `uv run pytest tests/test_20_mcp_contract.py --update-contract`, puis relire le diff du fichier.
+- **Bogues connus** (`tests/test_28_mcp_known_bugs.py`) : comportement correct attendu, marqué `xfail(strict=True)`. Corriger un bogue fait échouer son test tant que le marqueur n’est pas retiré.
+- **Garde réseau** (`tests/network_guard.py`) : toute connexion sortante d’un test non marqué `integration` est refusée et le fait échouer, même si le code testé avale l’exception.
+- **Temps** : les délais et reprises se testent en temps virtuel (`fake_lexis.Clock`), la concurrence avec des barrières (`lexis.hold`) ; aucune assertion ne mesure le temps réel.
 
 Les tests d’intégration et du corpus sont ignorés (`skip`) quand le jeton ou le corpus manque. L’en-tête de la session et, même avec `-q`, la dernière ligne disent si les tests d’intégration tournent et sinon pourquoi (« LEX_TOKEN non défini », « LEX_TOKEN expiré le … ») ; `pytest -rs` détaille chaque test ignoré. Fixtures et identifiants de test : `tests/conftest.py`. Voir aussi [Contribuer](#contribuer).
 
@@ -327,7 +343,7 @@ Ruff vérifie E, W, F, B, I, UP, SIM et RUF ; sont écartées, avec leur raison 
 
 `.github/workflows/tests.yml` (sur `main`, les pull requests, et avant chaque publication) :
 
-- **`pytest`** : matrice `ubuntu-latest`, `macos-latest`, `windows-latest` × Python 3.12 (minimum du projet) et 3.14, plus 3.13 sous Ubuntu, `fail-fast: false`, `uv run --locked` (un `uv.lock` périmé fait échouer le job). Sans jeton ni corpus : tests hors réseau seulement. `LEX360_TEST_TIME_SLACK=3` multiplie les bornes hautes des assertions de chronométrage (runners partagés) ; les bornes basses gardent 20 ms de tolérance pour l’horloge monotone de Windows (pas de ~15,6 ms en Python 3.12). `PYTHONUTF8` n’est volontairement pas défini : sous Windows, un fichier ouvert sans `encoding="utf-8"` doit échouer en CI avant d’échouer chez un utilisateur.
+- **`pytest`** : matrice `ubuntu-latest`, `macos-latest`, `windows-latest` × Python 3.12 (minimum du projet) et 3.14, plus 3.13 sous Ubuntu, `fail-fast: false`, `uv run --locked` (un `uv.lock` périmé fait échouer le job). Sans jeton ni corpus : tests hors réseau seulement. `PYTHONUTF8` n’est volontairement pas défini : sous Windows, un fichier ouvert sans `encoding="utf-8"` doit échouer en CI avant d’échouer chez un utilisateur.
 - **`lint`** : `scripts/pin_deps.py` (épingles de `pyproject.toml` conformes au verrou), ruff et mypy (versions épinglées ci-dessus), puis `uvx uv@0.9.7 lock --check` (le uv embarqué par Claude Desktop doit lire le verrou).
 - **`manifest`** : `mcpb validate manifest.json` (version épinglée, comme `release.yml`), construction du bundle et contrôle de son contenu (`scripts/check_bundle.py`).
 - **`all-checks`** : réussit si tous les autres jobs ont réussi ; c’est le seul contrôle à exiger dans la protection de `main`.
@@ -515,7 +531,7 @@ Les utilisateurs de Claude Desktop n’ont pas accès à la ligne de commande : 
 
 **Invitation dans les erreurs** : `handle_error` ajoute une ligne unique — «&nbsp;Si le problème persiste : l’outil `diagnostic` en cherche la cause, et `signaler_probleme` prépare un ticket GitHub pré-rempli (proposez-le à l’utilisateur).&nbsp;» — après l’indice OpenLégi et avant l’avis de mise à jour. Immédiatement pour les erreurs déterministes (certificat, client bloqué, `APIError` générique, exception inattendue), à partir de la deuxième panne passagère de Lexis dans le processus (blocage, réseau, 5xx, réponse incomplète). Jamais pour ce que l’utilisateur corrige lui-même (jeton absent, expiré ou refusé, document introuvable, saisie invalide, 429) ni pour la limite connue du graphe de liens (`GraphTimeoutError`). `guide`, le prompt `guide_lexis360` et les instructions du serveur mentionnent les deux outils.
 
-**Tests** : `tests/test_16_diagnostic.py` (états du jeton, bundle sans R46 fabriqué à partir d’un seul certificat de certifi, test de connexion simulé par un faux `Curl` pour 200 / 401 / 403 HTML / curl 60 / délais / DNS, confidentialité, maintenance, implémentation commune CLI/outil, réponse pendant un limiteur saturé, lien d’issue décodé, plafond de longueur). `tests/conftest.py` remplace `diagnostic.connection_test._curl_factory` pour toute la session : aucun test ne contacte Lexis par ce chemin.
+**Tests** : `tests/test_16_diagnostic.py` (états du jeton, bundle sans R46 fabriqué à partir d’un seul certificat de certifi, test de connexion simulé par un faux `Curl` pour 200 / 401 / 403 HTML / curl 60 / délais / DNS, confidentialité, maintenance, implémentation commune CLI/outil, lien d’issue décodé, plafond de longueur) ; `tests/test_24_mcp_support.py` et `tests/test_26_mcp_concurrency.py` (outils appelés par MCP, réponse pendant un limiteur saturé). `tests/conftest.py` remplace `diagnostic.connection_test._curl_factory` pour toute la session : aucun test ne contacte Lexis par ce chemin.
 
 ## Politique de dépendances
 
@@ -532,7 +548,7 @@ python3 scripts/pin_deps.py write --upgrade-package <nom> --exclude-newer <date>
 
 Un `uv lock --upgrade` seul ne monte rien : les épingles l’en empêchent. Pas de mise à jour automatique : les tests d’intégration exigent un jeton valide, donc une mise à jour se vérifie à la main. Tous les un ou deux mois : la montée de versions ci-dessus (`--exclude-newer` écarte les versions trop récentes, garde-fou contre les paquets compromis), puis la suite complète avec un jeton (`uv run pytest`), puis commit. Les alertes de sécurité GitHub restent actives.
 
-**curl_cffi** est fixé à `0.17.0` (première version avec `chrome152`) et la montée de versions ne le touche pas : pour en changer, modifier `[tool.lex360]`, lancer `pin_deps.py write` puis les tests d’intégration. Empreinte et certificats revérifiés en direct le 2026-12-16 avec curl_cffi 0.17.0 (`chrome152`, bundle certifi passé explicitement) : les 22 tests d’intégration passent, sans 403 d’empreinte ni curl 60. `mcp` est borné à `<2` (la 2.x renomme `FastMCP`) ; la migration est à faire séparément. Les minimums de `[tool.lex360]` sont ceux que la suite hors réseau valide (vérifié le 2026-12-16) : `mcp>=1.17` (en dessous, `test_13` échoue : ping et annulation pendant un appel lent), `anyio>=4.5` et `pydantic>=2.11` (exigés par `mcp`).
+**curl_cffi** est fixé à `0.17.0` (première version avec `chrome152`) et la montée de versions ne le touche pas : pour en changer, modifier `[tool.lex360]`, lancer `pin_deps.py write` puis les tests d’intégration. Empreinte et certificats revérifiés en direct le 2026-12-16 avec curl_cffi 0.17.0 (`chrome152`, bundle certifi passé explicitement) : les 22 tests d’intégration passent, sans 403 d’empreinte ni curl 60. `mcp` est borné à `<2` (la 2.x renomme `FastMCP`) ; la migration est à faire séparément. Les minimums de `[tool.lex360]` sont ceux que la suite hors réseau valide (vérifié le 2026-12-16) : `mcp>=1.17` (en dessous, `test_26` échoue : ping et annulation pendant un appel lent), `anyio>=4.5` et `pydantic>=2.11` (exigés par `mcp`).
 
 Le paquet est construit à chaque installation, et `uv.lock` ne couvre pas cette étape : le backend et ses dépendances sont épinglés dans `[build-system] requires`, à monter à la main en même temps que le reste.
 
@@ -582,7 +598,7 @@ Le fichier `.mcpbignore` (syntaxe `.gitignore`) exclut du bundle les tests, `scr
 
 ### Lancer les tests live sans risque
 
-Les tests d’intégration sont marqués `@pytest.mark.integration` et ignorés (`skip`) si `LEX_TOKEN` est absent, mal formé ou expiré (`pytest_collection_modifyitems` de `tests/conftest.py`, sur le marqueur). Sont concernés : tout `tests/test_11_legis_live.py` et les tests marqués dans `test_01_auth.py`, `test_02_search.py`, `test_03_documents.py`, `test_04_navigation.py` et `test_07_mcp.py`.
+Les tests d’intégration sont marqués `@pytest.mark.integration` et ignorés (`skip`) si `LEX_TOKEN` est absent, mal formé ou expiré (`pytest_collection_modifyitems` de `tests/conftest.py`, sur le marqueur). Ils sont tous dans `tests/test_29_mcp_live.py` et appellent les outils par MCP, avec le vrai transport.
 
 Le jeton n’est lu que dans `LEX_TOKEN`, à passer à la commande sans l’écrire dans le dépôt :
 
@@ -595,7 +611,7 @@ LEX_TOKEN="$(python3 -c 'import json,os;print(json.load(open(os.path.expanduser(
   uv run --locked pytest
 ```
 
-Si les 21 tests restent ignorés, lisez la raison affichée en fin de session : le plus souvent le jeton a expiré (validité ~24 h, et la marge de 5 minutes avant `exp` compte déjà comme expiré). Vérifié le 2026-12-16 : avec un jeton frais, les 22 tests d’alors passent (environ 13 s).
+Si les 28 tests restent ignorés, lisez la raison affichée en fin de session : le plus souvent le jeton a expiré (validité ~24 h, et la marge de 5 minutes avant `exp` compte déjà comme expiré). Dernier passage avec un jeton frais : le 2026-12-16, sur les 22 tests d’alors (environ 13 s), avant leur réécriture au niveau MCP.
 
 Pendant la session de tests, `~/.lex360/token.json` est neutralisé (chemin par défaut redirigé vers un fichier inexistant) : aucun test ne peut utiliser ce fichier par accident.
 
@@ -607,7 +623,7 @@ Ces tests envoient de vraies requêtes depuis votre compte nominatif. Gardez le 
 LEX_TOKEN=eyJ... uv run python scripts/refresh_codes.py   # environ 80 requêtes (1 agrégat + 1 par code)
 ```
 
-Cela écrit `~/.lex360/codes.json`, prioritaire sur l’instantané livré. Pour mettre à jour l’instantané du dépôt : copier ce fichier vers `lex360/data/codes.json`, lancer le test de dérive (`LEX_TOKEN=eyJ... uv run pytest tests/test_11_legis_live.py::test_code_table_matches_lexis`), puis commiter. Les abréviations (`ABBR` dans `lex360/legis/codes.py`) restent à compléter à la main.
+Cela écrit `~/.lex360/codes.json`, prioritaire sur l’instantané livré. Pour mettre à jour l’instantané du dépôt : copier ce fichier vers `lex360/data/codes.json`, lancer le test de dérive (`LEX_TOKEN=eyJ... uv run pytest tests/test_29_mcp_live.py::test_code_table_matches_lexis`), puis commiter. Les abréviations (`ABBR` dans `lex360/legis/codes.py`) restent à compléter à la main.
 
 ### Déboguer dans Claude Desktop
 

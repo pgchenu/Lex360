@@ -39,11 +39,8 @@ jobs:
         include:
           - os: ubuntu-latest
             python-version: "3.13"
-    env:
-      # Shared runners: upper bounds of the timing assertions x3 (tests/conftest.py).
-      LEX360_TEST_TIME_SLACK: "3"
-      # No PYTHONUTF8 on purpose: Windows users run with the legacy code page, so a file
-      # opened without encoding="utf-8" must fail here first.
+    # No PYTHONUTF8 on purpose: Windows users run with the legacy code page, so a file
+    # opened without encoding="utf-8" must fail here first.
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:

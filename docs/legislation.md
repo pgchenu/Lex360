@@ -95,4 +95,4 @@ Le guide (`guide`, prompt `guide_lexis360`, instructions du serveur) enseigne «
 
 ## 7. Tests
 
-`tests/test_11_legis.py` (hors réseau, rejeu de fixtures anonymes `tests/fixtures/` : résolution, ids, alias, annotations, versions, plan, formatage, caches et droits des fichiers) ; `tests/test_11_legis_live.py` (tâches du benchmark, jeton requis : voir [Lancer les tests live](technique.md#lancer-les-tests-live-sans-risque)) ; `tests/test_07_mcp.py` (liste d’outils = `manifest.json`) ; `tests/test_17_corpus.py` (articles annotés du corpus local, hors dépôt).
+`tests/test_23_mcp_legislation.py` (outils de législation appelés par MCP, rejeu de fixtures anonymes `tests/fixtures/`) ; `tests/test_11_legis.py` (briques : références, ids, alias, annotations, versions, plan, caches et droits des fichiers) ; `tests/test_29_mcp_live.py` (tâches du benchmark, jeton requis : voir [Lancer les tests live](technique.md#lancer-les-tests-live-sans-risque)) ; `tests/test_17_corpus.py` (articles annotés du corpus local, hors dépôt).

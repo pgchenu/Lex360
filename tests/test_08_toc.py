@@ -1,4 +1,5 @@
-"""Tests des primitives ToC + extraction de sections (lex360.text + client + MCP)."""
+"""Table des matières, extraction de sections et de §, conversion HTML (lex360.text) ; l'outil
+`lire_doctrine` lui-même : test_22_mcp_documents."""
 
 from __future__ import annotations
 
@@ -6,14 +7,12 @@ import json
 
 import pytest
 
-from lex360.server.tools.documents import read_doctrine
 from lex360.text import (
     build_toc,
     extract_sections,
     html_to_markdown,
     toc_to_dict,
 )
-from tests.conftest import sse_stream, stub_client
 
 SAMPLE_HTML = """
 <html><body>
@@ -157,115 +156,11 @@ class TestTocToDict:
 
 
 # ──────────────────────────────────────────────
-# Wiring MCP : read_doctrine avec stub client
+# Paragraphes « § » demandés, pagination
 # ──────────────────────────────────────────────
 
 
-def _client(html: str):
-    """Vrai client dont le transport rejoue `html`."""
-    return stub_client(get_text=sse_stream(html))
-
-
-# Document long pour forcer la ToC (au-dessus du seuil de 3000)
-LONG_HTML = (
-    "<html><body>"
-    + "".join(
-        f"<h1>Section {i}</h1><p>{'Lorem ipsum ' * 80}</p>"
-        for i in range(1, 8)
-    )
-    + "</body></html>"
-)
-
-
-class TestReadDoctrine:
-
-    def test_default_returns_toc_json(self):
-        out = read_doctrine(_client(LONG_HTML), "EN_TEST")
-        assert isinstance(out, str)
-        data = json.loads(out)
-        assert data["doc_id"] == "EN_TEST"
-        assert data["sections"][0]["uid"] == "s1"
-
-    def test_sections_star_returns_full_markdown(self):
-        out = read_doctrine(_client(LONG_HTML), "EN_TEST", sections=["*"])
-        assert isinstance(out, str)
-        assert "# Section 1" in out
-        assert "# Section 7" in out
-        # Pas du JSON
-        with pytest.raises(json.JSONDecodeError):
-            json.loads(out)
-
-    def test_sections_uid_returns_subtree(self):
-        out = read_doctrine(_client(LONG_HTML), "EN_TEST", sections=["s2"])
-        assert out.startswith("<!-- s2 — Section 2 -->")
-        assert "Section 2" in out
-        assert "Section 3" not in out  # frère exclu
-
-    def test_short_doc_fast_path(self):
-        out = read_doctrine(_client(SHORT_HTML), "EN_TEST")
-        # Fast-path : pas de JSON, retourne le markdown brut
-        assert "Quelques mots." in out
-        with pytest.raises(json.JSONDecodeError):
-            json.loads(out)
-
-
-# ──────────────────────────────────────────────
-# Fascicule JurisClasseur : dates, paragraphes « § », pagination
-# ──────────────────────────────────────────────
-
-# Forme du HTML Lexis d'un fascicule (contenu fictif) : en-tête `dateDoc`, accès aux mises à jour,
-# paragraphes `<span class="pnum">§ n </span>`, bloc de mise à jour titré « § n… » après le paragraphe.
-FASCICULE_HTML = (
-    '<html><body><div class="bold fascInfos">JurisClasseur Exemple</div>'
-    '<div class="dateDoc"><span>Première publication : 15 février 2023</span><br/>'
-    '<span>Dernière mise à jour : 1er mars 2026</span></div>'
-    '<div><p>Accès direct aux sections mises à jour</p>'
-    '<p>Mise à jour du 1er mars 2026 - § 2 Régime. Conditions</p></div>'
-    '<h2>Introduction</h2>'
-    '<div><a class="noColor paraNum" name="PNUM_1"><span class="pnum">§ 1 </span></a>'
-    '<span>Notion. ' + "Texte du premier paragraphe. " * 40 + '</span></div>'
-    '<h2>I. Régime</h2>'
-    '<div><a class="noColor paraNum" name="PNUM_2"><span class="pnum">§ 2 </span></a>'
-    '<span>Conditions. ' + "Texte du deuxième paragraphe. " * 40 + '</span>'
-    '<p>Suite du deuxième paragraphe.</p></div>'
-    '<h3>§ 2 Régime. Conditions</h3><p>Note de mise à jour : arrêt récent.</p>'
-    '<div><a class="noColor paraNum" name="PNUM_3"><span class="pnum">§ 3 </span></a>'
-    '<span>Effets. ' + "Texte du troisième paragraphe. " * 40 + '</span></div>'
-    '<h2>II. Sanctions</h2>'
-    '<div><a class="noColor paraNum" name="PNUM_12"><span class="pnum">§ 12 </span></a>'
-    '<span>Sanctions. ' + "Texte du douzième paragraphe. " * 40 + '</span></div>'
-    '</body></html>'
-)
-
-
-def _fascicule_client():
-    return _client(FASCICULE_HTML)
-
-
-class TestFascicule:
-
-    def test_toc_carries_dates_and_paragraph_range(self):
-        data = json.loads(read_doctrine(_fascicule_client(), "EN_TEST"))
-        assert data["premiere_publication"] == "15 février 2023"
-        assert data["derniere_mise_a_jour"] == "1er mars 2026"
-        assert data["paragraphes"] == "§ 1 à § 12"
-        assert data["paragraphes_mis_a_jour"] == [2]
-        assert list(data)[-1] == "sections" and data["sections"][0]["title"] == "Introduction"
-
-    def test_paragraph_with_its_update_block(self):
-        out = read_doctrine(_fascicule_client(), "EN_TEST", paragraphes="2")
-        assert out.startswith("<!-- § 2 — I. Régime -->\n§ 2")
-        assert "Suite du deuxième paragraphe." in out
-        assert "Note de mise à jour : arrêt récent." in out  # bloc « § 2 » rattaché
-        assert "premier paragraphe" not in out and "troisième" not in out
-
-    def test_paragraph_ranges_and_missing(self):
-        out = read_doctrine(_fascicule_client(), "EN_TEST", paragraphes="§ 1 à 3, 12, 99")
-        for n in (1, 2, 3, 12):
-            assert f"<!-- § {n} — " in out
-        assert "<!-- § 99 not found -->" in out
-        assert out.count("\n\n---\n\n") == 4
-        assert "<!-- § 12 — II. Sanctions -->" in out
+class TestParagraphs:
 
     @pytest.mark.parametrize("spec, expected", [
         ("16", [16]), ("16-18", [16, 17, 18]), ("16 à 18", [16, 17, 18]), ("18-16", [16, 17, 18]),
@@ -280,37 +175,6 @@ class TestFascicule:
         from lex360.text import parse_paragraph_spec
         with pytest.raises(ValueError):
             parse_paragraph_spec(spec)
-
-    def test_markdown_is_paginated(self):
-        c = _fascicule_client()
-        p1 = read_doctrine(c, "EN_TEST", sections=["*"], max_car=1000)
-        assert "_[page 1/" in p1 and p1.endswith("— suite : même appel avec `page=2`]_")
-        assert p1.count("page=2") == 1  # une seule indication de suite
-        p2 = read_doctrine(c, "EN_TEST", sections=["*"], max_car=1000, page=2)
-        assert "_[page 2/" in p2 and p2 != p1
-        # défaut 8000 : sections courtes non paginées
-        assert "_[page" not in read_doctrine(c, "EN_TEST", sections=["s1"])
-
-    def test_toc_title_is_the_fascicle_title(self):
-        """Méta `hierlev` (collection soudée au n° de fascicule) plutôt que « Points-clés »."""
-        html = FASCICULE_HTML.replace(
-            "<body>", '<body><div id="Fascicule"><meta name="hierlev" content="JurisClasseur '
-            'ExempleFasc. 18-40 : Droit d&#x2019;exemple&#xA;   "/><h2>Points-clés</h2>', 1)
-        data = json.loads(read_doctrine(_client(html), "EN_TEST"))
-        assert data["title"] == "Fasc. 18-40 : Droit d’exemple"
-        assert data["sections"][0]["title"] == "Points-clés"
-        # sans méta (article de revue) : premier titre, comme avant
-        data = json.loads(read_doctrine(_fascicule_client(), "EN_TEST"))
-        assert data["title"] == "Introduction"
-
-    def test_page_beyond_last_is_explicit(self):
-        c = _fascicule_client()
-        p1 = read_doctrine(c, "EN_TEST", sections=["*"], max_car=1000)
-        total = int(p1.rsplit("_[page 1/", 1)[1].split(" ")[0])
-        out = read_doctrine(c, "EN_TEST", sections=["*"], max_car=1000, page=total + 5)
-        assert out == f"_Page {total + 5} inexistante : {total} pages au total (`page=1` à `page={total}`)._"
-        short = read_doctrine(c, "EN_TEST", sections=["s1"], page=3)
-        assert short == "_Page 3 inexistante : 1 page au total (`page=1`)._"
 
     def test_paragraph_header_never_ends_a_page(self):
         """`<!-- § n — … -->` reporté avec son texte sur la page suivante."""

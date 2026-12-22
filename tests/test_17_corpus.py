@@ -13,38 +13,26 @@ bloc) : une soudure déjà présente chez Lexis (« domaniauxObligation ») n'es
 from __future__ import annotations
 
 import json
-import os
 import re
-from pathlib import Path
 
 import pytest
 from bs4 import BeautifulSoup, NavigableString, Tag
 
 from lex360.legis.article import parse_article_html
 from lex360.text import (
-    build_toc,
     document_html,
     fascicule_info,
     fascicule_title,
     html_to_markdown,
     html_to_text,
 )
-from tests.conftest import stub_client
+from tests.samples import corpus_dir, corpus_ids, corpus_stream
 
 pytestmark = pytest.mark.corpus
 
-
-def _corpus_dir() -> Path:
-    env = os.environ.get("LEX360_CORPUS_DIR", "").strip()
-    return Path(env).expanduser() if env else Path.home() / ".lex360" / "corpus"
-
-
-CORPUS = _corpus_dir()
-FILES = sorted(CORPUS.glob("*.sse")) if CORPUS.is_dir() else []
-if not FILES:
-    pytest.skip(f"corpus absent ({CORPUS}) : voir scripts/corpus.py", allow_module_level=True)
-
-IDS = [p.stem for p in FILES]
+IDS = corpus_ids()
+if not IDS:
+    pytest.skip(f"corpus absent ({corpus_dir()}) : voir scripts/corpus.py", allow_module_level=True)
 
 # Éléments qu'un navigateur affiche sur leur propre ligne.
 _BLOCK = {"p", "div", "section", "article", "aside", "header", "footer", "main", "nav",
@@ -64,7 +52,7 @@ _MD = re.compile(r"[*^|]")
 
 
 def _html(doc_id: str) -> str:
-    return document_html((CORPUS / f"{doc_id}.sse").read_text(encoding="utf-8"), doc_id)
+    return document_html(corpus_stream(doc_id), doc_id)
 
 
 def reference_text(html: str) -> str:
@@ -222,18 +210,13 @@ def test_paragraph_range_matches_pnum(docs, doc_id):
 
 
 @pytest.mark.parametrize("doc_id", FASCICULES)
-def test_toc_title_is_fascicle_title(doc_id):
-    html = _html(doc_id)
-    raw = (CORPUS / f"{doc_id}.sse").read_text(encoding="utf-8")
-    c = stub_client(get_text=raw)
-    toc = c.get_doctrine(doc_id)
-    if isinstance(toc, str):
+def test_toc_title_is_fascicle_title(mcp, lexis, doc_id):
+    lexis.streams[doc_id] = corpus_stream(doc_id)
+    out = mcp.call("lire_doctrine", doc_id=doc_id)
+    if not out.startswith("{"):
         pytest.skip("document court : rendu entier, sans table des matières")
-    expected = fascicule_title(html)
+    expected = fascicule_title(_html(doc_id))
     if not expected:
         pytest.skip("pas de titre « Fasc. » dans hierlev")
-    assert toc["title"] == expected
-    assert re.match(r"Fasc\. ?\S+ ?: \S", toc["title"]), toc["title"]
-    assert toc["title"] != "Points-clés"
-    roots, _ = build_toc(html)
-    assert roots and json.dumps(toc, ensure_ascii=False)
+    title = json.loads(out)["title"]
+    assert title == expected and re.match(r"Fasc\. ?\S+ ?: \S", title)

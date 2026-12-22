@@ -1,11 +1,15 @@
-"""Fixtures et aides partagées : tests d'intégration (jeton requis) et tests hors réseau."""
+"""Fixtures et aides partagées.
+
+- `mcp` + `lexis` : le vrai serveur appelé par le protocole MCP, devant un faux Lexis (test_2x) ;
+- `live_mcp`, `client` : tests d'intégration, vrai Lexis (LEX_TOKEN requis) ;
+- fixtures automatiques : aucun réseau hors intégration, rien d'écrit dans le vrai ~/.lex360.
+"""
 
 import base64
 import functools
 import json
 import os
 import time
-from pathlib import Path
 
 import pytest
 
@@ -21,21 +25,16 @@ from lex360.auth import (
     is_well_formed,
 )
 from lex360.client import Lex360Client
+from lex360.diagnostic import actions, connection_test, facts
 from lex360.exceptions import MalformedTokenError
-from lex360.transport import CurlCffiTransport
-
-# DocIds de test connus
-DOC_ID_FASCICULE = "EN_KEJC-238100_0KR8"  # Fasc. 212 Alsace-Moselle
-DOC_ID_JP_CASS = "JP_KODCASS-0519779_0KRH"  # Cass. Ass. plén. 28/06/2024
-
-# Réponses de l'API rejouées hors réseau (données juridiques publiques)
-FIXTURES = Path(__file__).parent / "fixtures"
-
-# Marge des assertions de chronométrage : 1 en local ; la CI la relève (runners partagés,
-# horloge de ~15 ms sous Windows) avec LEX360_TEST_TIME_SLACK. Seules les bornes hautes
-# sont multipliées : les bornes basses (attente minimale réellement faite) restent exactes.
-TIME_SLACK = max(1.0, float(os.environ.get("LEX360_TEST_TIME_SLACK") or 1))
-
+from lex360.legis import fetch, links_graph, tree
+from lex360.server import errors, session
+from lex360.transport import attempts, curl
+from lex360.transport.certificates import CA_BUNDLE_ENV_VARS
+from tests import samples
+from tests.fake_lexis import FakeLexis
+from tests.mcp_client import connect
+from tests.network_guard import NetworkGuard
 
 # ──────────────────────────────────────────────
 # Aides hors réseau
@@ -52,13 +51,8 @@ def make_jwt(exp: float | None) -> str:
     return f"{_b64({'alg': 'none'})}.{_b64(payload)}.c2ln"
 
 
-def sse_stream(html: str) -> str:
-    """Reproduit le flux SSE de /api/document/records : une ligne `data:` par ligne de HTML."""
-    return "id: x\nevent: DOCVIEW\n" + "\n".join("data: " + line for line in html.split("\n")) + "\n"
-
-
 class StubTransport:
-    """Transport rejoué : renvoie des réponses prédéfinies et enregistre les appels."""
+    """Transport rejoué, pour les tests unitaires sous le niveau des outils (sinon : `mcp`)."""
 
     def __init__(self, post=None, get=None, get_text=None):
         self._post, self._get, self._get_text = post, get, get_text
@@ -83,6 +77,74 @@ def stub_client(**kw) -> Lex360Client:
     c.transport = StubTransport(**kw)
     c._started = True
     return c
+
+
+# ──────────────────────────────────────────────
+# Outils par le protocole MCP
+# ──────────────────────────────────────────────
+
+_guard = NetworkGuard()
+_ENV_KNOBS = ("LEX360_TIMEOUT_SCALE", "LEX360_MAX_ATTEMPTS", "LEX360_DEBUG", *CA_BUNDLE_ENV_VARS, *facts.PROXY_VARS)
+
+
+@pytest.fixture
+def fresh_server(monkeypatch, tmp_path):
+    """Serveur dans l'état de son démarrage : tout ce que le processus mémorise est oublié."""
+    monkeypatch.setattr(session, "_client", None)
+    monkeypatch.setattr(errors, "_lexis_failures", 0)
+    monkeypatch.setattr(actions, "_last_probe", None)
+    monkeypatch.setattr(settings, "USER_DIR", tmp_path / "lex360-home")
+    for memo in (tree._tree_mem, fetch._html_cache, links_graph._links_failed, links_graph._links_permanent):
+        memo.clear()
+
+
+@pytest.fixture
+def lexis(monkeypatch, fresh_server):
+    """Faux Lexis (tests/fake_lexis.py), rempli par tests/samples.py ; jeton valide."""
+    fake = FakeLexis(make_jwt(time.time() + 10 * 3600))
+    samples.load_default_content(fake)
+    for name in _ENV_KNOBS:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("LEX_TOKEN", fake.token)
+    monkeypatch.setattr(curl, "Session", lambda **kw: fake.session())
+    monkeypatch.setattr(attempts, "time", fake.clock)
+    monkeypatch.setattr(connection_test, "_curl_factory", fake.probe_curl)
+    yield fake
+    assert not fake.unexpected, f"requêtes que FakeLexis ne connaît pas : {fake.unexpected}"
+
+
+@pytest.fixture
+def mcp(lexis):
+    """Client MCP connecté au vrai serveur, devant le faux Lexis (tests/mcp_client.py)."""
+    with connect() as client:
+        yield client
+
+
+@pytest.fixture
+def live_mcp(token, fresh_server, monkeypatch):
+    """Client MCP connecté au vrai serveur, devant le vrai Lexis (tests d'intégration)."""
+    monkeypatch.setenv("LEX_TOKEN", token)
+    with connect() as client:
+        yield client
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _network_guard():
+    """Aucune connexion hors de la machine, sauf pendant un test d'intégration."""
+    mp = pytest.MonkeyPatch()
+    _guard.install(mp)
+    yield
+    mp.undo()
+
+
+@pytest.fixture(autouse=True)
+def _no_network_attempt(request, _network_guard):
+    """Échec du test qui a tenté une connexion, même si le code testé a avalé l'erreur."""
+    _guard.allowed = "integration" in request.keywords
+    yield
+    _guard.allowed = False
+    attempted = _guard.take_attempts()
+    assert not attempted, f"le test a tenté de joindre le réseau : {attempted}"
 
 
 # ──────────────────────────────────────────────
@@ -128,6 +190,11 @@ def integration_skip_reason() -> str | None:
                 f"(dans moins de {EXPIRY_BUFFER_SECONDS // 60} minutes)" + suffix
             )
     return None
+
+
+def pytest_addoption(parser):
+    parser.addoption("--update-contract", action="store_true",
+                     help="réécrit l'instantané des outils MCP (tests/test_20_mcp_contract.py)")
 
 
 def pytest_report_header(config):
@@ -236,38 +303,6 @@ def _no_user_dir(tmp_path_factory):
     mp.undo()
 
 
-class _NoNetworkCurl:
-    """Remplace curl dans le test de connexion de `diagnostic` : aucune requête réelle."""
-
-    def setopt(self, *a):
-        pass
-
-    def impersonate(self, *a, **kw):
-        pass
-
-    def perform(self):
-        from curl_cffi import CurlError
-        raise CurlError("réseau interdit pendant les tests", 7)
-
-    def getinfo(self, *a):
-        return 0
-
-    def close(self):
-        pass
-
-
-@pytest.fixture(scope="session", autouse=True)
-def _no_diagnostic_network():
-    """Le test de connexion de `diagnostic` ne contacte jamais Lexis pendant les tests ;
-    les tests du diagnostic remplacent eux-mêmes `_curl_factory`."""
-    from lex360.diagnostic import connection_test
-
-    mp = pytest.MonkeyPatch()
-    mp.setattr(connection_test, "_curl_factory", _NoNetworkCurl)
-    yield
-    mp.undo()
-
-
 @pytest.fixture(scope="session")
 def token():
     """Jeton JWT valide lu dans LEX_TOKEN. Skip le test si absent, mal formé ou expiré."""
@@ -278,19 +313,11 @@ def token():
 
 
 @pytest.fixture(scope="session")
-def transport(token):
-    """Transport curl_cffi démarré avec un token valide."""
-    t = CurlCffiTransport()
-    t.start(token)
-    yield t
-    t.close()
-
-
-@pytest.fixture(scope="session")
-def client(token, transport, _no_token_file):
-    """Client Lex360 réutilisant le transport existant (jeton issu de LEX_TOKEN uniquement)."""
+def client(token, _no_token_file):
+    """Client Lex360 démarré avec le jeton de LEX_TOKEN, pour ce qu'aucun outil MCP n'expose."""
     c = Lex360Client(token_path=_no_token_file)
     c.auth.set_token(token)
-    c.transport = transport
+    c.transport.start(token)
     c._started = True
     yield c
+    c.close()

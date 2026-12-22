@@ -1,0 +1,423 @@
+"""Outils de législation, appelés par MCP : lecture, plan, décisions et doctrine liées, codes."""
+
+import re
+
+import pytest
+
+from tests.fake_lexis import Resp
+from tests.samples import (
+    ID_700,
+    ID_700_V2,
+    ID_1240,
+    ID_DECISION,
+    ID_ORD,
+    ID_SAPIN,
+    article_hit,
+    corpus_ids,
+    corpus_stream,
+    decision,
+    fascicule,
+    hit,
+    ms,
+    text_hit,
+)
+
+ID_442_1 = "LG_SLD-LEGIARTI000054716237_0WJN"
+CONSO = "Code de la consommation"
+
+# Désignations d'un texte communes à lire_texte_legal, jurisprudence_citant et doctrine_liee.
+DESIGNATIONS = [
+    ({"code": "Code civil", "article": "1240"}, ID_1240),
+    ({"code": "CPC", "article": "700"}, ID_700),
+    ({"id": "LEGIARTI000045268436"}, ID_700),  # id Légifrance
+    ({"id": ID_1240}, ID_1240),
+    ({"nature": "ordonnance", "numero": "2016-131"}, ID_ORD),  # et non sa loi de ratification
+    ({"nature": "loi", "numero": "2016-1691"}, ID_SAPIN),
+    ({"nor": "ECFM1605542L"}, ID_SAPIN),
+    ({"reference": "art. 1240 C. civ."}, ID_1240),
+]
+
+
+def ids(out: str) -> list[str]:
+    """Ids entre accents graves en fin de titre d'une liste (« - titre — `id` »)."""
+    return re.findall(r"^- .*? — `([^`]+)`", out, re.M)
+
+
+# ──────────────────────────────────────────────
+# lire_texte_legal
+# ──────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("target, doc_id", DESIGNATIONS)
+def test_every_way_to_designate_a_text(mcp, target, doc_id):
+    assert f"`{doc_id}`" in "\n".join(mcp.call("lire_texte_legal", **target).split("\n")[:2])
+
+
+class TestLireArticle:
+
+    def test_article_in_force(self, mcp, lexis):
+        out = mcp.call("lire_texte_legal", code="Code civil", article="1240")
+        assert out.startswith(f"## Code civil, art. 1240 — `{ID_1240}` (Légifrance LEGIARTI000032041571)\n"
+                              "_Version en vigueur depuis le 1 octobre 2016_")
+        assert "Tout fait quelconque de l'homme" in out and "Annotations LexisNexis" in out
+        assert "JP_LIEN_ANNEXE" not in out
+        assert len(lexis.requests) == 2  # recherche, contenu : jamais /links pour l'article courant
+        assert lexis.requests[0].filters == {"typeDoc": ["CODES"], "code": ["Code civil"]}
+
+    def test_annotations_modes(self, mcp):
+        def read(annotations):
+            return mcp.call("lire_texte_legal", code="CPC", article="700", annotations=annotations, max_car=60000)
+        plan, full, none = read("plan"), read("tout"), read("non")
+        assert plan == mcp.call("lire_texte_legal", code="CPC", article="700", max_car=60000)  # défaut
+        assert "- s1 Bibliographie" in plan and "Gaz. Pal. 22 mars 2022" not in plan
+        assert "Gaz. Pal. 22 mars 2022" in full and len(full) > 2 * len(plan)
+        assert "Annotations" not in none and "Le juge condamne la partie tenue aux dépens" in none
+        section, keyword = read("s1"), read("référés")
+        assert "Gaz. Pal. 22 mars 2022" in section and len(section) < len(full)
+        assert "filtre « référés »" in keyword and "Gaz. Pal. 22 mars 2022" not in keyword
+        assert "Aucune section" in read("zzzzqqq")
+
+    def test_pages(self, mcp):
+        def read(page):
+            return mcp.call("lire_texte_legal", code="CPC", article="700", annotations="tout", max_car=3000, page=page)
+        first, second = read(1), read(2)
+        assert "_[page 1/" in first and "`page=2`" in first and len(first) < 3300
+        assert "_[page 2/" in second and second[:100] != first[:100]
+        assert "inexistante" in read(99)
+
+    def test_past_version(self, mcp, lexis):
+        out = mcp.call("lire_texte_legal", code="CPC", article="700", date="2005-01-01")
+        assert f"— `{ID_700_V2}`" in out.split("\n")[0]
+        assert "_Version en vigueur du 1 janvier 1992 au 31 décembre 2013_" in out
+        assert "Le juge condamne la partie tenue aux dépens ou qui perd" not in out  # texte actuel
+        assert re.search(rf"1992-01-01 → 2013-12-31 `{ID_700_V2}` ← lue", out)
+
+    @pytest.mark.parametrize("date, version", [
+        ("1991-12-31", "LG_SLD-LEGIARTI000006411119_0WJN"), ("1992-01-01", ID_700_V2), ("2013-12-30", ID_700_V2),
+        ("2022-02-27", ID_700), ("2024-05-01", ID_700),
+    ])
+    def test_version_boundaries(self, mcp, lexis, date, version):
+        """Une version vaut du jour de son entrée en vigueur à la veille de la suivante."""
+        lexis.documents.setdefault(version, lexis.documents[ID_700_V2])
+        out = mcp.call("lire_texte_legal", code="CPC", article="700", date=date)
+        assert f"— `{version}`" in out.split("\n")[0] and "non récupérable" not in out
+
+    def test_unavailable_version_is_never_served_silently(self, mcp, lexis):
+        """2013-2022 : version que Lexis n'indexe pas, pour un article cité plus d'un million de fois."""
+        def read():
+            return mcp.call("lire_texte_legal", code="CPC", article="700", date="2019-01-01")
+        out = read()
+        assert "⚠ **Version au 2019-01-01 non récupérable" in out and "à ne PAS utiliser" in out
+        assert "plus d’un million de fois" in out and "limite connue de Lexis" in out
+        assert "Légifrance" in out and "2013-12-31 → 2022-02-27" in out  # trou explicité
+        assert not lexis.paths("/links/") and len(lexis.paths("/aggregate")) == 1
+        read()
+        assert len(lexis.paths("/aggregate")) == 1  # mémorisé
+
+    def test_very_cited_article_tries_the_link_graph_once(self, mcp, lexis):
+        lexis.citations[ID_700] = 999_999
+        out = mcp.call("lire_texte_legal", code="CPC", article="700", date="2019-01-01")
+        assert "non récupérable (article très cité" in out and "plus d’un million" not in out
+        tried = len(lexis.paths("/links/"))
+        assert tried == 2  # une reprise après l'échec du calcul
+        mcp.call("lire_texte_legal", code="CPC", article="700", date="2019-01-01")
+        assert len(lexis.paths("/links/")) == tried
+
+    def test_version_found_in_the_link_graph(self, mcp, lexis):
+        """Article peu cité : la version qui manque aux ids consécutifs vient de /links."""
+        found = "LG_SLD-LEGIARTI000028422083_0WJN"
+        lexis.citations[ID_700] = 12
+        lexis.links[ID_700] = [{"title": "Versions", "qualif": "COMBINING", "links": [
+            {"docId": found, "date": ms("2013-12-31"), "metas": {"legislation": {
+                "dateFinValidite": ms("2022-02-27"), "statutJuridique": "MODIFIE"}}}]}]
+        lexis.documents[found] = lexis.documents[ID_700_V2]
+        out = mcp.call("lire_texte_legal", code="CPC", article="700", date="2019-01-01")
+        assert f"— `{found}`" in out.split("\n")[0] and "non récupérable" not in out
+
+    def test_history(self, mcp):
+        out = mcp.call("lire_texte_legal", code="CPC", article="700", historique=True)
+        assert "### Versions connues (3)" in out and f"`{ID_700}` ← lue" in out
+        assert "Versions connues" not in mcp.call("lire_texte_legal", code="CPC", article="700")
+
+    def test_repealed_version_is_flagged(self, mcp):
+        out = mcp.call("lire_texte_legal", id=ID_700_V2, date="2020-01-01")
+        assert "⚠ Cette version est abrogée/remplacée depuis 2013-12-31." in out
+
+    def test_unknown_article_suggests_neighbours(self, mcp):
+        out = mcp.call("lire_texte_legal", code="Code civil", article="99999")
+        assert out.startswith("Article « 99999 » introuvable dans Code civil.")
+        assert ids(out)[0] == ID_1240 and len(ids(out)) == 5
+
+    @pytest.mark.corpus
+    @pytest.mark.parametrize("doc_id", corpus_ids("LG_SLD-LEGIARTI") or [
+        pytest.param("", marks=pytest.mark.skip(reason="corpus absent"))])
+    def test_real_articles(self, mcp, lexis, doc_id):
+        lexis.streams[doc_id] = corpus_stream(doc_id)
+        lexis.index("CODES", [article_hit(doc_id, "Code du travail", "NC_CTRAVA", "L. 1", "2020-01-01")], q="corpus")
+        out = mcp.call("lire_texte_legal", id=doc_id, annotations="non")
+        assert "_(texte vide)_" not in out and len(out) > 300
+
+
+class TestLireTexteNonCodifie:
+
+    def test_article_with_its_neighbours(self, mcp):
+        out = mcp.call("lire_texte_legal", nature="ordonnance", numero="2016-131", article="9")
+        assert out.startswith("## Ordonnance n° 2016-131 du 10 février 2016")
+        assert "NOR JUSC1522466R" in out and "Article 9.- (Modifié par" in out
+        assert "entreront en vigueur le 1er octobre 2016" in out
+        assert "_précédent : 8 — suivant : 10_" in out
+
+    def test_article_of_a_text_found_by_nor(self, mcp):
+        out = mcp.call("lire_texte_legal", nor="ECFM1605542L", article="17")
+        assert "prendre les mesures destinées à prévenir et à détecter la commission" in out
+
+    def test_without_article_gives_the_outline(self, mcp):
+        out = mcp.call("lire_texte_legal", nature="loi", numero="2016-1691")
+        assert "3 article(s). Plan" in out and "- Chapitre III" in out and "(art. 17–18)" in out
+
+    def test_unknown_article_lists_those_present(self, mcp):
+        out = mcp.call("lire_texte_legal", id=ID_ORD, article="99")
+        assert "Article « 99 » introuvable dans ce texte (3 articles : 8, 9, 10…)" in out
+
+    def test_date_is_refused_openly(self, mcp):
+        out = mcp.call("lire_texte_legal", id=ID_ORD, article="9", date="2016-05-01")
+        assert "⚠ `date` ignorée" in out and "Légifrance" in out
+
+    def test_collective_agreement(self, mcp):
+        out = mcp.call("lire_texte_legal", nature="convention collective", numero="1486")
+        assert out.startswith("## Convention collective des Bureaux d'études techniques")
+        assert "`CC_SCC-301800_0_0QCZ`" in out and "Préavis de trois mois" in out
+
+    def test_unknown_collective_agreement_lists_candidates(self, mcp, lexis):
+        lexis.index("CONVENTION_COLLECTIVE", [
+            hit("CC_SCC-1", "SOURCES_CONVCOLL", "Convention A"), hit("CC_SCC-2", "SOURCES_CONVCOLL", "Convention B")],
+            q="IDCC 9999")
+        out = mcp.call("lire_texte_legal", nature="convention collective", numero="9999")
+        assert out.startswith("Conventions collectives trouvées") and ids(out) == ["CC_SCC-1", "CC_SCC-2"]
+
+    def test_ambiguous_text_lists_candidates(self, mcp, lexis):
+        lexis.index("LEGISLATION_FRANCAISE", [text_hit(f"LG_FULLTNC-SLD-JORFTEXT00000000000{n}_0Y6X", f"Décret n° 2099-{n}", "2025-01-01")
+                                              for n in (2, 3)], q="2099-1")
+        out = mcp.call("lire_texte_legal", nature="décret", numero="2099-1")
+        assert out.startswith("Référence ambiguë ou introuvable (décret n° 2099-1).") and len(ids(out)) == 2
+
+
+@pytest.mark.parametrize("args, message", [
+    ({}, "Précisez `code` + `article`"),
+    ({"code": "Code civil"}, "plan_texte(code=\"Code civil\")"),
+    ({"code": "code du travial", "article": "L. 1"}, "Libellés proches : Code du travail"),
+    ({"nature": "loi", "numero": "2099-1"}, "Aucun texte pour « loi n° 2099-1 »"),
+    ({"nor": "XXXX0000000X"}, "Aucun texte pour le NOR XXXX0000000X"),
+    ({"id": "coucou toi"}, "Identifiant « coucou toi » non reconnu"),
+    ({"id": "LEGIARTI000000000001"}, "Aucun document Lexis pour l'id"),
+    ({"id": ID_DECISION}, "utilisez `lire_doctrine`, `lire_decision`"),
+])
+def test_unusable_designations_are_explained(mcp, args, message):
+    out = mcp.call("lire_texte_legal", **args)
+    assert message in out and "Détails techniques" not in out
+
+
+@pytest.mark.parametrize("tool, args", [
+    ("lire_texte_legal", {"date": "01/01/2019"}),
+    ("jurisprudence_citant", {"depuis": "hier"}),
+    ("jurisprudence_citant", {"jusqua": "2024-13-01"}),
+])
+def test_invalid_dates_are_explained(mcp, tool, args):
+    out = mcp.call(tool, code="Code civil", article="1240", **args)
+    assert out.startswith("❌ Date invalide") and "AAAA-MM-JJ" in out and "Détails techniques" not in out
+
+
+# ──────────────────────────────────────────────
+# plan_texte
+# ──────────────────────────────────────────────
+
+
+class TestPlanTexte:
+    LIVRE_I = "LG_SLD-LEGISCTA000032227358_0WJN"
+
+    def test_root(self, mcp):
+        out = mcp.call("plan_texte", code=CONSO)
+        assert out.startswith(f"## Plan — {CONSO}\n")
+        assert "- Partie législative nouvelle [LIMINAIRE → L. 823-2] `LG_SLD-LEGISCTA000032227360_0WJN`" in out
+        assert "- Partie réglementaire nouvelle" in out and "Livre Ier" not in out
+
+    def test_node_and_depth(self, mcp, lexis):
+        shallow = mcp.call("plan_texte", code=CONSO, noeud=self.LIVRE_I)
+        assert shallow.startswith(f"## Plan — {CONSO} › Livre Ier : INFORMATION")
+        assert "- Titre Ier : INFORMATION" in shallow and "Chapitre" not in shallow
+        assert "  - Chapitre Ier : Obligation générale" in mcp.call(
+            "plan_texte", code=CONSO, noeud=self.LIVRE_I, profondeur=2)
+        assert "partie" not in shallow.lower()
+        assert len(lexis.paths("/navigation/codes/")) == 1  # arbre gardé en mémoire
+
+    def test_legifrance_section_id(self, mcp):
+        assert "› Livre Ier" in mcp.call("plan_texte", code=CONSO, noeud="LEGISCTA000032227358")
+
+    def test_long_plan_is_cut_openly(self, mcp):
+        assert "… (tronqué" in mcp.call("plan_texte", code=CONSO, profondeur=4)
+
+    @pytest.mark.parametrize("target", [
+        {"nature": "loi", "numero": "2016-1691"}, {"id": ID_SAPIN}, {"nor": "ECFM1605542L"}])
+    def test_uncodified_text(self, mcp, target):
+        out = mcp.call("plan_texte", **target)
+        assert out.startswith("## Plan — LOI n° 2016-1691") and "Chapitre III" in out and "(art. 17–18)" in out
+
+    @pytest.mark.parametrize("args, message", [
+        ({}, "Précisez `code`"),
+        ({"code": CONSO, "noeud": "LG_SLD-LEGISCTA000000000000_0WJN"}, "introuvable dans Code de la consommation"),
+        ({"code": "code du travial"}, "Libellés proches : Code du travail"),
+        ({"nature": "loi", "numero": "2099-1"}, "Aucun texte pour « loi n° 2099-1 »"),
+        ({"id": ID_DECISION}, "n'a pas d'arborescence"),
+    ])
+    def test_unusable_requests_are_explained(self, mcp, args, message):
+        assert message in mcp.call("plan_texte", **args)
+
+    def test_empty_tree(self, mcp, lexis):
+        lexis.trees.clear()
+        lexis.fail("/navigation/codes/", Resp(200, "{}"))
+        assert "Plan indisponible" in mcp.call("plan_texte", code=CONSO)
+
+
+# ──────────────────────────────────────────────
+# jurisprudence_citant
+# ──────────────────────────────────────────────
+
+
+class TestJurisprudenceCitant:
+
+    @pytest.fixture(autouse=True)
+    def decisions(self, lexis):
+        lexis.index("JURISPRUDENCE", [
+            decision("JP_2019", "Cour de cassation, 1 mars 2019 – n° 18-1", "2019-03-01"),
+            decision("JP_2024_0KRH", "Cour de cassation, 1 mars 2024 – n° 23-1", "2024-03-01", codePublication="CPU_CPUBBULL"),
+            decision("JP_2024_1_0KRH", "Cour de cassation, 1 mars 2024 – n° 23-1", "2024-03-01"),  # analyse du même arrêt
+            decision("JU_2025", "Cour d'appel de Lyon, 5 mai 2025 – n° 24/1", "2025-05-05", court="Cour d'appel"),
+        ], citing=ID_1240)
+
+    def cite(self, mcp, **args) -> str:
+        return mcp.call("jurisprudence_citant", code="Code civil", article="1240", **args)
+
+    def test_most_recent_first_without_duplicates(self, mcp, lexis):
+        out = self.cite(mcp)
+        assert out.startswith("## Décisions citant Code civil, art. 1240\n4 décision(s) — page 1\n")
+        assert ids(out) == ["JU_2025", "JP_2024_0KRH", "JP_2019"]
+        assert "[CPU_CPUBBULL]" in out
+        assert lexis.last_search.filters == {"typeDoc": ["JURISPRUDENCE"], "legiFiltre": [ID_1240]}
+
+    @pytest.mark.parametrize("target, doc_id", DESIGNATIONS)
+    def test_every_way_to_designate_a_text(self, mcp, lexis, target, doc_id):
+        mcp.call("jurisprudence_citant", **target)
+        assert lexis.last_search.filters["legiFiltre"] == [doc_id]
+
+    @pytest.mark.parametrize("args, expected", [
+        ({"depuis": "2024-01-01"}, ["JU_2025", "JP_2024_0KRH"]),
+        ({"jusqua": "2024-03-01"}, ["JP_2024_0KRH", "JP_2019"]),  # jour inclus
+        ({"depuis": "2019-03-02", "jusqua": "2024-12-31"}, ["JP_2024_0KRH"]),
+        ({"juridiction": "Cour d'appel"}, ["JU_2025"]),
+        ({"juridiction": "Cass."}, ["JP_2024_0KRH", "JP_2019"]),
+        ({"tri": "ancien"}, ["JP_2019", "JP_2024_0KRH", "JU_2025"]),
+        ({"tri": "pertinence"}, ["JP_2019", "JP_2024_0KRH", "JU_2025"]),
+        ({"taille": 1}, ["JU_2025"]),
+        ({"taille": 1, "page": 2}, ["JP_2024_0KRH"]),
+    ])
+    def test_filters_sort_and_paging(self, mcp, args, expected):
+        assert ids(self.cite(mcp, **args)) == expected
+
+    def test_header_recalls_the_filters(self, mcp, lexis):
+        out = self.cite(mcp, juridiction="CA", depuis="2024-01-01", jusqua="2025-12-31", q="référé")
+        assert "(Cour d'appel, depuis 2024-01-01, jusqu'au 2025-12-31, mot-clé « référé »)" in out
+        assert lexis.last_search.body["q"] == "référé"
+
+    def test_next_page_is_announced(self, mcp):
+        assert "`page=2`" in self.cite(mcp, taille=2)
+        assert "page=" not in self.cite(mcp, taille=2, page=2)
+
+    def test_over_the_lexis_cap(self, mcp, lexis):
+        lexis.index("JURISPRUDENCE", [], citing=ID_1240, total=10_000)
+        out = self.cite(mcp)
+        assert "≥ 10 000 décisions" in out and "NON exhaustive" in out and "`q`" in out
+
+    def test_no_decision(self, mcp):
+        assert mcp.call("jurisprudence_citant", nature="loi", numero="2016-1691").endswith("\nAucune décision.")
+
+    def test_repealed_version(self, mcp):
+        assert "Version abrogée le 2013-12-31" in mcp.call("jurisprudence_citant", id=ID_700_V2)
+
+    @pytest.mark.parametrize("args, message", [
+        ({"code": "Code civil"}, "Indiquez un article précis"), ({}, "Précisez `code` + `article`"),
+        ({"code": "Code civil", "article": "99999"}, "introuvable dans Code civil")])
+    def test_unusable_designations_are_explained(self, mcp, args, message):
+        assert message in mcp.call("jurisprudence_citant", **args)
+
+
+# ──────────────────────────────────────────────
+# doctrine_liee
+# ──────────────────────────────────────────────
+
+
+class TestDoctrineLiee:
+
+    @pytest.fixture(autouse=True)
+    def doctrine(self, lexis):
+        q = '"L. 442-1" "code de commerce"'
+        lexis.index("CODES", [article_hit(ID_442_1, "Code de commerce", "NC_CCOMMER", "L. 442-1", "2026-08-15")],
+                    q="Code de commerce L. 442-1")
+        lexis.index("DOCTRINE", [fascicule("EN_B", "Autre sujet", cites=["L. 441-1"]),
+                                 fascicule("EN_A", "Fasc. 270 : Article L. 442-1", cites=["L. 442-1"])], q=q, total=713)
+        lexis.index("REVUES", [hit("PS_C", "DOCTRINE_REVUE", "Chronique", "2025-03-01")], q=q)
+
+    def test_citing_documents_first(self, mcp):
+        out = mcp.call("doctrine_liee", code="Code de commerce", article="L. 442-1")
+        assert out.startswith("## Doctrine liée à Code de commerce, art. L. 442-1\n713 résultat(s)")
+        assert ids(out) == ["EN_A", "EN_B"]
+        assert "`EN_A` [JurisClasseur Commercial] (2026) ✓ cite l'article\n" in out
+        assert out.count("✓ cite l'article") == 1
+
+    def test_reviews(self, mcp, lexis):
+        out = mcp.call("doctrine_liee", code="Code de commerce", article="L. 442-1", type_doc="revues")
+        assert ids(out) == ["PS_C"] and lexis.last_search.filters == {"typeDoc": ["REVUES"]}
+
+    @pytest.mark.parametrize("target, q", [
+        ({"nature": "loi", "numero": "2016-1691"}, '"LOI n° 2016-1691"'),
+        ({"nor": "ECFM1605542L"}, '"LOI n° 2016-1691"'),
+        ({"id": ID_1240}, '"1240" "code civil"'),
+        ({"reference": "art. 1240 C. civ."}, '"1240" "code civil"'),
+    ])
+    def test_query_for_each_designation(self, mcp, lexis, target, q):
+        mcp.call("doctrine_liee", **target)
+        assert lexis.last_search.body["q"] == q
+
+    def test_same_number_different_nature(self, mcp, lexis):
+        texts = {"loi": "LOI n° 2099-7 du 1er mars 2099", "décret": "Décret n° 2099-7 du 1er mai 2099"}
+        lexis.index("LEGISLATION_FRANCAISE", [
+            text_hit(f"LG_FULLTNC-SLD-JORFTEXT00000000000{n}_0Y6X", title, "2025-01-01")
+            for n, title in enumerate(texts.values())], q="2099-7")
+        for nature, title in texts.items():
+            out = mcp.call("doctrine_liee", nature=nature, numero="2099-7")
+            assert out.startswith(f"## Doctrine liée à {title}")
+
+    def test_page_and_size(self, mcp, lexis):
+        lexis.index("DOCTRINE", [fascicule(f"EN_{n:02}", f"Fasc. {n}") for n in range(40)], q='"1240" "code civil"')
+        first = ids(mcp.call("doctrine_liee", code="Code civil", article="1240", taille=5))
+        second = ids(mcp.call("doctrine_liee", code="Code civil", article="1240", taille=5, page=2))
+        assert len(first) == len(second) == 5 and not set(first) & set(second)
+
+    @pytest.mark.parametrize("args, message", [
+        ({"code": "Code civil"}, "Indiquez un article"), ({}, "Précisez `code` + `article`"),
+        ({"code": "Code civil", "article": "1240"}, "Aucun résultat.")])
+    def test_without_result(self, mcp, args, message):
+        assert message in mcp.call("doctrine_liee", **args)
+
+
+# ──────────────────────────────────────────────
+# lister_codes
+# ──────────────────────────────────────────────
+
+
+def test_lister_codes(mcp, lexis):
+    out = mcp.call("lister_codes")
+    assert out.startswith("77 code(s).") and "- Code civil  (abrév. : " in out
+    filtered = mcp.call("lister_codes", filtre="travail")
+    assert "- Code du travail " in filtered and "Code civil" not in filtered
+    assert "Aucun code" in mcp.call("lister_codes", filtre="zzzz")
+    assert not lexis.requests

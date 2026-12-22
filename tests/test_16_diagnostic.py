@@ -1,12 +1,11 @@
-"""Diagnostic (lex360.diagnostic) et signalement (lex360.issue_report), hors réseau.
+"""Contenu du diagnostic (lex360.diagnostic) et du signalement (lex360.issue_report) ; les outils
+eux-mêmes : test_24_mcp_support.
 
 Le test de connexion est simulé par un faux objet curl ; journal, cache, cache de mise à
 jour et fichier de jeton pointent vers des chemins temporaires.
 """
 
-import asyncio
 import re
-import threading
 import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -16,14 +15,7 @@ import pytest
 from click.testing import CliRunner
 from curl_cffi import CurlError, CurlInfo, CurlOpt
 
-from lex360 import (
-    __version__,
-    diagnostic,
-    disk_cache,
-    issue_report,
-    legis,
-    settings,
-)
+from lex360 import __version__, diagnostic, disk_cache, issue_report
 from lex360 import request_log as rl
 from lex360 import update_check as uc
 from lex360.auth import TokenManager
@@ -39,15 +31,10 @@ from lex360.exceptions import (
     ServerError,
     TokenRejectedError,
 )
-from lex360.mcp_server import mcp
-from lex360.server import errors, session
+from lex360.server import errors
 from lex360.server.errors import REPORT_HINT, handle_error
-from lex360.server.guide import build_guide
-from lex360.server.guide import prompt as guide_prompt
-from lex360.server.tooling import MAX_CONCURRENT_CALLS
-from tests.conftest import TIME_SLACK, _b64, stub_client
+from tests.conftest import _b64
 
-TOOLS = mcp._tool_manager._tools
 HOME = str(Path.home())
 DOC_ID = "JP_KODCASS-0519779_0KRH"
 SECRET_SUB = "sub-tres-secret-42"
@@ -121,15 +108,6 @@ def _log(policy="document", outcome="ok", status=200, attempts=1, ts=None):
     rl.append(rl.build_record(policy=policy, method="GET", outcome=outcome, status=status,
                               duration=0.3, attempt_list=[[0.3, None, None]] * attempts,
                               nbytes=100, ts=ts))
-
-
-def _text(result) -> str:
-    content = result[0] if isinstance(result, tuple) else result
-    return "".join(getattr(c, "text", "") for c in content)
-
-
-async def _call(name, args):
-    return _text(await mcp.call_tool(name, args))
 
 
 def assert_safe(out: str, token: str | None = None):
@@ -410,86 +388,17 @@ class TestReport:
 # ──────────────────────────────────────────────
 
 
-class TestToolAndCli:
-    def test_destructive_params_default_false(self):
-        props = TOOLS["diagnostic"].parameters["properties"]
-        assert props["test_reseau"]["default"] is True
-        assert props["vider_cache"]["default"] is False
-        assert props["effacer_journal"]["default"] is False
-        assert "explicitement" in TOOLS["diagnostic"].description
+def test_cli_and_tool_share_implementation(mcp, monkeypatch):
+    seen = []
 
-    def test_default_call_keeps_data(self, iso):
-        _log()
-        disk_cache.store("k", "decision", "<body>x</body>")
-        out = asyncio.run(_call("diagnostic", {"test_reseau": False}))
-        assert "# Diagnostic Lex360" in out
-        assert rl.LOG_PATH.exists() and disk_cache.stats()["entries"] == 1
-
-    def test_maintenance_when_asked(self, iso, monkeypatch):
-        _log()
-        _log()
-        disk_cache.store("k", "decision", "<body>x</body>")
-        tree =iso / "lex360" / "cache" / "tree_X.json"
-        tree.parent.mkdir(parents=True)
-        tree.write_text("{}", encoding="utf-8")
-        monkeypatch.setattr(settings, "USER_DIR", iso / "lex360")
-        out = asyncio.run(_call("diagnostic", {"vider_cache": True, "effacer_journal": True}))
-        assert "Journal effacé : 2 entrée(s)" in out and "Cache vidé : 1 entrée(s)" in out
-        assert "Arbres de codes supprimés : 1 fichier(s)" in out and not tree.exists()
-        assert not rl.LOG_PATH.exists() and disk_cache.stats()["entries"] == 0
-        assert_safe(out)
-
-    def test_cli_and_tool_share_implementation(self, monkeypatch):
-        seen = []
-
-        def fake_run(**kw):
-            seen.append(kw)
-            return "RAPPORT-COMMUN"
-        monkeypatch.setattr(diagnostic, "run", fake_run)
-        assert "RAPPORT-COMMUN" in CliRunner().invoke(cli_main, ["diagnostic"]).output
-        assert "RAPPORT-COMMUN" in CliRunner().invoke(cli_main, ["diagnostic", "--hors-ligne"]).output
-        assert asyncio.run(_call("diagnostic", {})) == "RAPPORT-COMMUN"
-        assert [k["network"] for k in seen] == [True, False, True]
-        assert seen[2]["in_flight"] == (0, MAX_CONCURRENT_CALLS)
-
-    def test_no_update_notice_appended(self, iso, monkeypatch):
-        monkeypatch.delenv(uc.ENV_DISABLE, raising=False)
-        monkeypatch.setattr(uc, "_latest", "99.0.0")
-        monkeypatch.setattr(uc, "_shown", False)
-        out = asyncio.run(_call("diagnostic", {"test_reseau": False}))
-        assert "Mise à jour disponible" in out and "nouvelle version de Lex360" not in out
-        assert uc._shown is False
-
-    def test_answers_while_limiter_is_saturated(self, iso, monkeypatch):
-        """diagnostic et signaler_probleme répondent pendant que 5 appels Lexis occupent
-        les 4 places du limiteur, et voient les appels en cours."""
-        monkeypatch.setenv(uc.ENV_DISABLE, "1")
-        client = stub_client()
-        client.get_document = lambda doc_id, format: (time.sleep(1.0), "ok")[1]
-        monkeypatch.setattr(session, "get_client", lambda: client)
-
-        async def main():
-            slow = [asyncio.create_task(_call("lire_decision", {"doc_id": str(i)}))
-                    for i in range(MAX_CONCURRENT_CALLS + 1)]
-            await asyncio.sleep(0.1)
-            t0 = time.monotonic()
-            diag = await _call("diagnostic", {})
-            report = await _call("signaler_probleme", {"description": "lent"})
-            dt = time.monotonic() - t0
-            await asyncio.gather(*slow)
-            return diag, report, dt
-
-        diag, report, dt = asyncio.run(main())
-        assert dt < 0.6 * TIME_SLACK, dt
-        assert f"appels Lexis en cours : 4/{MAX_CONCURRENT_CALLS}" in diag
-        assert "Ouvrir le ticket pré-rempli" in report
-
-    def test_guide_and_instructions_mention_tools(self):
-        guide = build_guide()
-        assert "`diagnostic`" in guide and "`signaler_probleme`" in guide
-        assert "`diagnostic`" in mcp.instructions
-        assert "signaler_probleme" in mcp.instructions
-        assert "`diagnostic`" in guide_prompt()
+    def fake_run(**kw):
+        seen.append(kw)
+        return "RAPPORT-COMMUN"
+    monkeypatch.setattr(diagnostic, "run", fake_run)
+    assert "RAPPORT-COMMUN" in CliRunner().invoke(cli_main, ["diagnostic"]).output
+    assert "RAPPORT-COMMUN" in CliRunner().invoke(cli_main, ["diagnostic", "--hors-ligne"]).output
+    assert mcp.call("diagnostic") == "RAPPORT-COMMUN"
+    assert [k["network"] for k in seen] == [True, False, True]
 
 
 # ──────────────────────────────────────────────
@@ -519,20 +428,6 @@ class TestErrorHint:
     def test_never_for_user_fixable_errors(self, iso, err):
         for _ in range(3):
             assert self.HINT not in handle_error(err, tool_name="lire_decision")
-
-    def test_order_error_details_openlegi_hint_notice(self, iso, monkeypatch):
-        monkeypatch.delenv(uc.ENV_DISABLE, raising=False)
-        monkeypatch.setattr(uc, "_latest", "99.0.0")
-        monkeypatch.setattr(uc, "_shown", False)
-        monkeypatch.setattr(uc, "_thread", threading.Thread())
-
-        def fail(*a, **kw):
-            raise CertificateError("/x.pem").with_context(method="GET", path="/api/x", curl_code=60)
-        monkeypatch.setattr(session, "get_client", stub_client)
-        monkeypatch.setattr(legis, "read_legal", fail)
-        out = asyncio.run(_call("lire_texte_legal", {"code": "Code civil", "article": "1240"}))
-        assert (out.index("❌") < out.index("Détails techniques") < out.index("OpenLégi")
-                < out.index(self.HINT) < out.index("nouvelle version de Lex360"))
 
 
 # ──────────────────────────────────────────────
@@ -589,16 +484,6 @@ class TestIssueReport:
         out = issue_report.render(r)
         assert "Rapport de diagnostic à coller dans le ticket" in out and "y" * 9000 in out
 
-    def test_tool_output(self, iso):
-        out = asyncio.run(_call("signaler_probleme", {
-            "description": "rechercher renvoie une erreur 500", "outil_concerne": "rechercher",
-            "message_erreur": "❌ Lexis 360 rencontre un problème temporaire (HTTP 500)."}))
-        assert "[Ouvrir le ticket pré-rempli](https://github.com/pgchenu/Lex360/issues/new?" in out
-        assert "Rien n'a été envoyé" in out and "compte GitHub" in out
-        assert "ne l'ouvrez pas et ne le soumettez pas" in out
-        assert "nouvelle version de Lex360" not in out
-        assert_safe(out)
-
     def test_reuses_recent_probe(self, iso, monkeypatch):
         calls = []
         monkeypatch.setattr(connection_test, "_curl_factory", fake_curl(status=401, body=b"", calls=calls))
@@ -606,7 +491,3 @@ class TestIssueReport:
         r = issue_report.build("x")
         assert len(calls) == 1  # pas de nouvelle requête
         assert "test effectué il y a" in r["body"]
-
-    def test_tool_description_forbids_confidential_details(self):
-        desc = TOOLS["signaler_probleme"].description
-        assert "JAMAIS" in desc and "confidentiel" in desc and "rien n'est envoyé" in desc

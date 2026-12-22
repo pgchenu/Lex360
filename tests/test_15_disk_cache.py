@@ -16,7 +16,6 @@ import pytest
 from click.testing import CliRunner
 
 from lex360 import cli, disk_cache
-from lex360.client import Lex360Client
 from lex360.exceptions import (
     CertificateError,
     GraphTimeoutError,
@@ -27,10 +26,9 @@ from lex360.exceptions import (
     ServerError,
     TokenRejectedError,
 )
-from lex360.server import session
-from lex360.server.tools.documents import lire_decision
 from lex360.transport import CurlCffiTransport
-from tests.conftest import _b64, sse_stream
+from tests.conftest import _b64
+from tests.fake_lexis import sse_stream
 
 DAY = 86400
 
@@ -300,41 +298,6 @@ class TestStale:
             "⚠️ Lexis 360 ne répond pas : version en cache du 12/12/2026 "
             "(peut ne pas refléter les dernières modifications).")
         assert disk_cache.stale_note([]) == ""
-
-
-def _tool_client(transport):
-    c = Lex360Client()
-    c.transport = transport
-    c._started = True
-    return c
-
-
-class TestToolOutput:
-    @pytest.mark.parametrize("exc", [*FAILURES[:4], None], ids=lambda e: type(e).__name__ if e else "Incomplete")
-    def test_tool_serves_stale_with_note_and_no_hint(self, cache, clock, monkeypatch, exc):
-        bad = exc if exc is not None else res("id: x\ndata: {}\n")
-        t = Scripted(res(SSE), bad)
-        monkeypatch.setattr(session, "get_client", lambda: _tool_client(t))
-        first = lire_decision("JP_KODCASS-0519779_0KRH")
-        assert "Attendu que la Cour" in first and "⚠️" not in first
-        clock.advance(31 * DAY)
-        out = lire_decision("JP_KODCASS-0519779_0KRH")
-        assert out.startswith("⚠️ Lexis 360 ne répond pas : version en cache du ")
-        assert "Attendu que la Cour" in out
-        assert "OpenLégi" not in out and "❌" not in out
-
-    def test_tool_error_without_copy_keeps_hint(self, cache, monkeypatch):
-        t = Scripted(LexisHangError(4, 24.5, ["no_byte"]))
-        monkeypatch.setattr(session, "get_client", lambda: _tool_client(t))
-        out = lire_decision("JP_KODCASS-0519779_0KRH")
-        assert out.startswith("❌") and "OpenLégi" in out and "version en cache" not in out
-
-    def test_fresh_hit_has_no_note(self, cache, monkeypatch):
-        t = Scripted(res(SSE))
-        monkeypatch.setattr(session, "get_client", lambda: _tool_client(t))
-        lire_decision("JP_KODCASS-0519779_0KRH")
-        out = lire_decision("JP_KODCASS-0519779_0KRH")
-        assert "⚠️" not in out and len(t.calls) == 1
 
 
 # ── clé, compte, confidentialité ──

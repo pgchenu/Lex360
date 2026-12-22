@@ -1,4 +1,4 @@
-"""Tests de la gestion des tokens JWT (hors réseau) et du jeton réel (intégration)."""
+"""Tests de la gestion des tokens JWT."""
 
 import json
 import os
@@ -96,10 +96,3 @@ def test_restrict_never_raises_on_windows(tmp_path, monkeypatch):
     private_files.restrict(tmp_path / "absent.json")
     private_files.write_private(tmp_path / "f.json", "{}")
     assert (tmp_path / "f.json").read_text(encoding="utf-8") == "{}"
-
-
-@pytest.mark.integration
-def test_live_token_is_accepted(token, client):
-    """Auth de bout en bout : le jeton réel n'est pas expiré et /whoami répond."""
-    assert not is_token_expired(token), "Le token de test est expiré"
-    assert client.transport.get("/api/user/whoami")

@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import certifi
 import pytest
-from curl_cffi.requests.exceptions import CertificateVerifyError, Timeout
+from curl_cffi.requests.exceptions import CertificateVerifyError
 
 from lex360.exceptions import (
     CertificateError,
@@ -31,54 +31,19 @@ from lex360.transport import attempts, curl, policies
 from lex360.transport.certificates import CA_BUNDLE_ENV_VARS, ca_bundle
 from lex360.transport.curl import IMPERSONATE, CurlCffiTransport
 from lex360.transport.policies import max_attempts, policy_for, timeout_scale
+from tests.fake_lexis import (
+    CONNECT,
+    GRAPH_500,
+    HANG,
+    Clock,
+    Resp,
+    Stall,
+    play,
+    total,
+)
 
 META = "/api/document/metadata/DOC_1"
 LINKS = "/api/navigation/links/DOC_1"
-GRAPH_500 = '{"message":"api-graph Gateway Timeout"}'
-
-
-class Resp:
-    def __init__(self, status=200, text="{}", headers=None, content=None):
-        self.status_code, self.text, self.headers = status, text, headers or {}
-        self.content = content if content is not None else text.encode()
-
-    def iter_content(self):
-        yield self.content[:3]
-        yield self.content[3:]
-
-    def close(self):
-        pass
-
-
-HANG = "hang"  # en-têtes puis plus rien : le plafond total de curl expire, 0 octet
-CONNECT = "connect"  # connexion jamais établie : le délai de connexion expire
-
-
-class Stall:
-    """Quelques octets reçus, puis plus rien : le plafond total expire."""
-
-    def __init__(self, nbytes):
-        self.nbytes = nbytes
-
-
-def total(timeout):
-    """Plafond total appliqué par curl_cffi hors stream : connexion + reste."""
-    return sum(timeout) if isinstance(timeout, tuple) else timeout
-
-
-class Clock:
-    """Horloge virtuelle remplaçant le module `time` de transport.attempts : sleep avance
-    monotonic au lieu d'attendre. `lag` : dépassement ajouté à chaque délai curl expiré,
-    pour simuler une machine lente."""
-
-    def __init__(self):
-        self.now, self.lag = 0.0, 0.0
-
-    def monotonic(self):
-        return self.now
-
-    def sleep(self, seconds):
-        self.now += max(0.0, seconds)
 
 
 class Fake:
@@ -87,29 +52,10 @@ class Fake:
     def __init__(self, script, calls, clock=None):
         self.script, self.calls, self.clock = script, calls, clock or Clock()
 
-    def _expire(self, seconds):
-        self.clock.sleep(seconds + self.clock.lag)
-
     def _do(self, method, url, timeout=None, **kw):
         step = self.script.pop(0) if len(self.script) > 1 else self.script[0]
         self.calls.append((method, url, timeout, self.clock.monotonic()))
-        t = total(timeout)
-        if step is HANG:  # le serveur ignore la requête : le délai curl expire
-            self._expire(t)
-            raise Timeout("Failed to perform, curl: (28) Operation timed out after %d milliseconds "
-                          "with 0 out of 100000 bytes received." % (t * 1000), 28)
-        if step is CONNECT:
-            c = timeout[0] if isinstance(timeout, tuple) else timeout
-            self._expire(c)
-            raise Timeout("Failed to perform, curl: (28) Connection timed out after %d milliseconds."
-                          % (c * 1000), 28)
-        if isinstance(step, Stall):
-            self._expire(t)
-            raise Timeout("Failed to perform, curl: (28) Operation timed out after %d milliseconds "
-                          "with %d out of 100000 bytes received." % (t * 1000, step.nbytes), 28)
-        if isinstance(step, BaseException):
-            raise step
-        return step
+        return play(step, timeout, self.clock)
 
     def get(self, url, **kw):
         return self._do("get", url, **kw)

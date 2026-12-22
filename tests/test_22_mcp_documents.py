@@ -1,0 +1,289 @@
+"""Outils qui partent de l'identifiant d'un document, appelés par MCP."""
+
+import copy
+import json
+
+import pytest
+
+from tests.fake_lexis import GRAPH_500, Resp
+from tests.samples import (
+    FASCICULE_HTML,
+    FASCICULE_META,
+    ID_700,
+    ID_1240,
+    ID_DECISION,
+    ID_FASCICULE,
+    corpus_ids,
+    corpus_stream,
+    html,
+    ms,
+)
+
+
+def toc(out: str) -> dict:
+    return json.loads(out)
+
+
+# ──────────────────────────────────────────────
+# lire_doctrine
+# ──────────────────────────────────────────────
+
+
+class TestLireDoctrine:
+
+    def test_table_of_contents_first(self, mcp):
+        data = toc(mcp.call("lire_doctrine", doc_id=ID_FASCICULE))
+        assert data["doc_id"] == ID_FASCICULE and data["title"] == "Introduction"
+        assert [(s["uid"], s["title"]) for s in data["sections"]] == [
+            ("s1", "Introduction"), ("s2", "I. Régime"), ("s3", "II. Sanctions")]
+        assert data["sections"][1]["children"][0]["uid"] == "s2.1"
+        assert all(s["chars"] > 0 for s in data["sections"])
+        # propres aux fascicules
+        assert data["premiere_publication"] == "15 février 2023"
+        assert data["derniere_mise_a_jour"] == "1er mars 2026"
+        assert data["paragraphes"] == "§ 1 à § 12" and data["paragraphes_mis_a_jour"] == [2]
+        assert list(data)[-1] == "sections"
+
+    def test_title_is_the_fascicle_title(self, mcp, lexis):
+        """Méta `hierlev` (collection soudée au n° de fascicule) plutôt que « Points-clés »."""
+        lexis.documents["EN_TITRE"] = FASCICULE_HTML.replace(
+            "<body>", '<body><div id="Fascicule"><meta name="hierlev" content="JurisClasseur '
+            'ExempleFasc. 18-40 : Droit d&#x2019;exemple&#xA;   "/><h2>Points-clés</h2>', 1)
+        data = toc(mcp.call("lire_doctrine", doc_id="EN_TITRE"))
+        assert data["title"] == "Fasc. 18-40 : Droit d’exemple"
+        assert data["sections"][0]["title"] == "Points-clés"
+
+    def test_short_document_is_returned_whole(self, mcp, lexis):
+        lexis.documents["FP_COURT"] = html("<h1>Fiche</h1><p>Quelques mots.</p>")
+        assert mcp.call("lire_doctrine", doc_id="FP_COURT") == "# Fiche\n\nQuelques mots."
+
+    def test_sections(self, mcp):
+        out = mcp.call("lire_doctrine", doc_id=ID_FASCICULE, sections=["s2"])
+        assert out.startswith("<!-- s2 — I. Régime -->")
+        assert "deuxième paragraphe" in out and "Note de mise à jour" in out  # descendants inclus
+        assert "premier paragraphe" not in out and "douzième" not in out
+
+    def test_several_sections_and_unknown_one(self, mcp):
+        out = mcp.call("lire_doctrine", doc_id=ID_FASCICULE, sections=["s3", "s1", "s99"])
+        assert "douzième paragraphe" in out and "premier paragraphe" in out and "deuxième" not in out
+        assert out.endswith("<!-- s99 not found -->")
+
+    def test_whole_document(self, mcp):
+        out = mcp.call("lire_doctrine", doc_id=ID_FASCICULE, sections=["*"])
+        assert out.index("premier paragraphe") < out.index("deuxième") < out.index("douzième")
+
+    def test_paragraph_with_its_update_note(self, mcp):
+        out = mcp.call("lire_doctrine", doc_id=ID_FASCICULE, paragraphes="2")
+        assert out.startswith("<!-- § 2 — I. Régime -->\n§ 2")
+        assert "Suite du deuxième paragraphe." in out and "Note de mise à jour : arrêt récent." in out
+        assert "premier paragraphe" not in out and "troisième" not in out
+
+    def test_paragraph_ranges_and_missing_paragraph(self, mcp):
+        out = mcp.call("lire_doctrine", doc_id=ID_FASCICULE, paragraphes="§ 1 à 3, 12, 99")
+        assert [n for n in range(1, 13) if f"<!-- § {n} — " in out] == [1, 2, 3, 12]
+        assert "<!-- § 99 not found -->" in out
+
+    def test_unreadable_paragraphs_are_explained(self, mcp, lexis):
+        out = mcp.call("lire_doctrine", doc_id=ID_FASCICULE, paragraphes="abc")
+        assert out.startswith("❌") and "abc" in out and "Détails techniques" not in out
+        assert not lexis.requests
+
+    def test_pages(self, mcp):
+        def read(**kw):
+            return mcp.call("lire_doctrine", doc_id=ID_FASCICULE, sections=["*"], max_car=1000, **kw)
+        first, second = read(), read(page=2)
+        assert "_[page 1/" in first and first.endswith("— suite : même appel avec `page=2`]_")
+        assert "_[page 2/" in second and second[:200] != first[:200]
+        total = int(first.rsplit("_[page 1/", 1)[1].split(" ")[0])
+        assert "suite" not in read(page=total).rsplit("_[page", 1)[1]
+        assert read(page=total + 5) == (
+            f"_Page {total + 5} inexistante : {total} pages au total (`page=1` à `page={total}`)._")
+        section = mcp.call("lire_doctrine", doc_id=ID_FASCICULE, sections=["s1"])  # tient en une page
+        assert "_[page" not in section
+        assert mcp.call("lire_doctrine", doc_id=ID_FASCICULE, sections=["s1"], page=3) == (
+            "_Page 3 inexistante : 1 page au total (`page=1`)._")
+
+    @pytest.mark.corpus
+    @pytest.mark.parametrize("doc_id", corpus_ids("EN_", "FP_") or [
+        pytest.param("", marks=pytest.mark.skip(reason="corpus absent"))])
+    def test_real_documents(self, mcp, lexis, doc_id):
+        """Corpus local : le plan d'un vrai document mène à des sections lisibles."""
+        lexis.streams[doc_id] = corpus_stream(doc_id)
+        out = mcp.call("lire_doctrine", doc_id=doc_id)
+        if not out.startswith("{"):
+            return  # document court : rendu entier
+        section = toc(out)["sections"][-1]
+        text = mcp.call("lire_doctrine", doc_id=doc_id, sections=[section["uid"]])
+        assert text.startswith(f"<!-- {section['uid']} — ") and len(text) > len(section["title"]) + 20
+
+
+# ──────────────────────────────────────────────
+# lire_decision, lire_texte
+# ──────────────────────────────────────────────
+
+
+def test_lire_decision_is_plain_text(mcp, lexis):
+    out = mcp.call("lire_decision", doc_id=ID_DECISION)
+    assert "Attendu que la responsabilité suppose une faute" in out and "REJETTE le pourvoi" in out
+    assert not {"<", "#", "*"} & set(out)
+    assert "JP_LIEN_ANNEXE" not in out  # événements de liens du flux SSE
+    assert lexis.paths() == [f"/api/document/records/{ID_DECISION}"]
+
+
+@pytest.mark.parametrize("doc_id, expected", [
+    ("LG_ANNEXE", "## Annexe\n\nTarif **réglementé**."),  # document structuré : Markdown
+    ("JO_ANNEXE", "Annexe\n\nTarif réglementé."),
+])
+def test_lire_texte_format_depends_on_the_document(mcp, lexis, doc_id, expected):
+    lexis.documents[doc_id] = html("<h2>Annexe</h2><p>Tarif <b>réglementé</b>.</p>")
+    out = mcp.call("lire_texte", doc_id=doc_id)
+    assert [line for line in out.split("\n") if line] == [line for line in expected.split("\n") if line]
+
+
+# ──────────────────────────────────────────────
+# metadata_document
+# ──────────────────────────────────────────────
+
+
+class TestMetadataDocument:
+
+    def test_decision(self, mcp):
+        out = mcp.call("metadata_document", doc_id=ID_DECISION)
+        assert out.startswith("# Cour de cassation, Assemblée plénière, 28 Juin 2024 – n° 22-84.760\n")
+        for line in ("- **Type** : JURISPRUDENCE_COURCASSATION", f"- **ID** : {ID_DECISION}",
+                     "- **Date** : 28/06/2024", "- **Juridiction** : Cour de cassation",
+                     "- **N° pourvoi** : 22-84.760", "- **Type de litige** : Responsabilité civile"):
+            assert line in out
+        assert "Collection" not in out
+
+    def test_review_article(self, mcp):
+        out = mcp.call("metadata_document", doc_id="PS_KPRE-715798_0KU0")
+        assert out.startswith("# Panorama de jurisprudence\n")
+        assert "- **Type** : DOCTRINE_REVUE" in out and "- **Numéro** : 7" in out
+
+    def test_code_article(self, mcp):
+        out = mcp.call("metadata_document", doc_id=ID_700)
+        assert "- **Type** : SOURCES_CODE" in out
+        assert "Dernière mise à jour" not in out and "Collection" not in out
+
+    def test_fascicule(self, mcp):
+        out = mcp.call("metadata_document", doc_id=ID_FASCICULE)
+        for line in ("- **Collection** : JurisClasseur Alsace-Moselle (ENOI_ELNFAL0)",
+                     "- **Fascicule n°** : 212", "- **Auteur(s)** : Elsa WOELFLI, Jean-Materne STAUB",
+                     # publié le 1er juillet 2024 (minuit UTC, quel que soit le fuseau), intégré en septembre
+                     "- **Date de publication** : 01/07/2024", "- **Thématique** : Public"):
+            assert line in out
+        assert "CT_CTFR" not in out
+        assert "lire_texte_legal" in out  # rappel : vérifier le droit positif postérieur
+
+    def test_fascicule_date_and_number_variants(self, mcp, lexis):
+        def read(change):
+            meta = copy.deepcopy(FASCICULE_META)
+            change(meta)
+            lexis.metadata["EN_VARIANTE"] = meta
+            return mcp.call("metadata_document", doc_id="EN_VARIANTE")
+
+        def updated(meta):  # intégré en 2020, daté de 2024
+            meta["document"]["creationDate"] = ms("2020-04-26")
+
+        def undated(meta):
+            del meta["document"]["creationDate"], meta["doctrine"]
+            meta["encyclo"]["matricule"] = ""
+
+        assert "- **Dernière mise à jour** : 01/07/2024" in read(updated)
+        out = read(undated)
+        assert "- **Date (publication ou dernière mise à jour)** : 01/07/2024" in out
+        assert "- **Thématique** : CT_CTFR" in out  # pas de libellé : code brut
+        assert "- **Fascicule n°** : 212" in out  # repris de document.signatures
+
+
+# ──────────────────────────────────────────────
+# liens_document, frise_chronologique, table_des_matieres
+# ──────────────────────────────────────────────
+
+
+class TestLiensDocument:
+
+    @pytest.fixture(autouse=True)
+    def links(self, lexis):
+        lexis.links[ID_DECISION] = [{"title": "Commentaires", "links": [
+            {"docId": "EN_A", "title": "Fasc. 10", "type": "DOCTRINE_FASCICULE", "date": ms("2024-06-28")},
+            *({"docId": f"EN_{n}", "title": f"Fasc. {n}", "type": "DOCTRINE_FASCICULE"} for n in range(11, 33)),
+        ]}]
+
+    def test_sections_and_cap(self, mcp):
+        out = mcp.call("liens_document", doc_id=ID_DECISION)
+        assert out.startswith("## Commentaires\n\n- **Fasc. 10** (28/06/2024)\n  `EN_A`\n- **Fasc. 11**\n  `EN_11`")
+        assert "_… et 3 autres liens_" in out and "EN_30" not in out
+
+    @pytest.mark.parametrize("args, jp", [({}, "false"), ({"jurisprudence": True}, "true")])
+    def test_case_law_mode(self, mcp, lexis, args, jp):
+        mcp.call("liens_document", doc_id=ID_DECISION, **args)
+        assert [r.params for r in lexis.requests] == [{"jp": jp}]  # une décision : pas de pré-contrôle
+
+    def test_no_link(self, mcp):
+        assert mcp.call("liens_document", doc_id="JP_SEULE") == "Aucun lien trouvé pour ce document."
+
+    def test_article_cited_over_a_million_times(self, mcp, lexis):
+        """/links échoue toujours : refus immédiat, mémorisé, sans l'appeler."""
+        out = mcp.call("liens_document", doc_id=ID_700)
+        assert out.startswith("❌") and "plus d’un million de fois" in out
+        assert "inutile de réessayer" in out and "jurisprudence_citant" in out and "Statut HTTP" not in out
+        assert not lexis.paths("/links/") and len(lexis.paths("/aggregate")) == 1
+        assert mcp.call("liens_document", doc_id=ID_700) == out
+        assert len(lexis.requests) == 1
+
+    def test_less_cited_article(self, mcp, lexis):
+        lexis.citations[ID_1240] = 900
+        lexis.links[ID_1240] = lexis.links[ID_DECISION]
+        assert "EN_A" in mcp.call("liens_document", doc_id=ID_1240)
+
+    def test_failed_count_does_not_block(self, mcp, lexis):
+        lexis.citations[ID_1240] = 900
+        lexis.fail("/aggregate", Resp(500, "{}"))
+        assert mcp.call("liens_document", doc_id=ID_1240) == "Aucun lien trouvé pour ce document."
+
+    def test_graph_still_computing(self, mcp, lexis):
+        lexis.fail("/links/", Resp(500, GRAPH_500))
+        out = mcp.call("liens_document", doc_id=ID_DECISION)
+        assert out.startswith("❌ Lexis 360 n’a pas fini de calculer les liens de ce document")
+        assert "réessayez dans quelques secondes" in out and "inutile de réessayer" not in out
+
+
+def test_frise_chronologique(mcp, lexis):
+    lexis.timelines[ID_DECISION] = [
+        {"docId": "JU_1", "title": "Arrêt d'appel", "classeJuridiction": "Cour d'appel", "date": [2022, 5, 3],
+         "numeros": ["19/01466"], "solutionLabel": "Confirmation"},
+        {"docId": ID_DECISION, "title": "Arrêt", "classeJuridiction": "Cour de cassation", "date": [2024, 6, 28],
+         "numeros": ["22-84.760"], "solutionLabel": "Cassation"}]
+    out = mcp.call("frise_chronologique", doc_id=ID_DECISION)
+    assert "- **3/5/2022** — Cour d'appel — Confirmation (n° 19/01466)\n  Arrêt d'appel\n  `JU_1`" in out
+    assert out.index("JU_1") < out.index("Cassation (n° 22-84.760)")
+    assert mcp.call("frise_chronologique", doc_id="JP_SEULE") == "Aucune frise chronologique disponible."
+
+
+def test_table_des_matieres(mcp, lexis):
+    lexis.tocs[ID_FASCICULE] = {"title": "Fascicule", "children": [
+        {"title": "I. Principes", "children": [{"title": "A. Domaine"}]}, {"title": "II. Effets"}]}
+    out = mcp.call("table_des_matieres", doc_id=ID_FASCICULE)
+    assert out.endswith("- Fascicule\n  - I. Principes\n    - A. Domaine\n  - II. Effets")
+    assert mcp.call("table_des_matieres", doc_id="EN_SANS") == "Aucune table des matières disponible."
+
+
+# ──────────────────────────────────────────────
+# lire_article_code (déprécié)
+# ──────────────────────────────────────────────
+
+
+def test_lire_article_code_is_an_alias(mcp):
+    out = mcp.call("lire_article_code", doc_id=ID_1240)
+    assert out == mcp.call("lire_texte_legal", id=ID_1240)
+    assert "Tout fait quelconque" in out and "Annotations LexisNexis" in out
+    assert "Annotations" not in mcp.call("lire_article_code", doc_id=ID_1240, annotations=False)
+
+
+@pytest.mark.parametrize("tool", ["lire_doctrine", "lire_decision", "lire_texte", "metadata_document"])
+def test_unknown_document(mcp, tool):
+    out = mcp.call(tool, doc_id="JP_INCONNU")
+    assert out.startswith("❌") and "JP_INCONNU" in out
+    assert "OpenLégi" not in out  # l'identifiant est faux, Lexis n'est pas en panne

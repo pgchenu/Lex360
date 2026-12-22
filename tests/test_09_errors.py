@@ -1,4 +1,4 @@
-"""Tests de classification des erreurs (sans réseau, sans vrai jeton)."""
+"""Classification et texte des erreurs (telles que l'agent les reçoit : test_25_mcp_errors)."""
 
 import time
 
@@ -19,10 +19,8 @@ from lex360.exceptions import (
     ServerError,
     TokenRejectedError,
 )
-from lex360.mcp_server import mcp
-from lex360.server import errors, session
+from lex360.server import errors
 from lex360.server.errors import handle_error
-from lex360.server.guide import build_guide
 from lex360.transport import CurlCffiTransport
 from lex360.transport.responses import check_status
 from tests.conftest import make_jwt
@@ -151,12 +149,6 @@ class TestHandleError:
         tok = make_jwt(1)
         out = handle_error(ValueError(f"boom {tok}"))
         assert tok not in out and "ValueError" in out
-
-    def test_get_client_expired(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("LEX_TOKEN", make_jwt(time.time() - 60))
-        monkeypatch.setattr(session, "_client", None)
-        with pytest.raises(ExpiredTokenError):
-            session.get_client()
 
 
 class _Resp:
@@ -310,71 +302,6 @@ class TestOpenlegiFallbackHint:
         out = lire_doctrine()
         assert self.HINT in out and self.NO_DOCTRINE not in out
 
-    @pytest.mark.parametrize("tool, expected, absent", [
-        ("lire_doctrine", NO_DOCTRINE, HINT),
-        ("lire_decision", HINT, NO_DOCTRINE),
-    ])
-    def test_tool_name_from_tool_wrapper_via_call_tool(self, monkeypatch, tool, expected, absent):
-        """Le nom vient du décorateur `@tool`, posé dans le thread de travail (FastMCP call_tool)."""
-        import asyncio
-
-        from lex360 import update_check as uc
-        from tests.conftest import stub_client
-
-        monkeypatch.setenv(uc.ENV_DISABLE, "1")
-
-        def boom(*a, **kw):
-            raise NetworkError("réseau coupé")
-
-        client = stub_client()
-        client.get_document = client.get_doctrine = boom
-        monkeypatch.setattr(session, "get_client", lambda: client)
-        result = asyncio.run(mcp.call_tool(tool, {"doc_id": "X"}))
-        content = result[0] if isinstance(result, tuple) else result
-        out = "".join(getattr(c, "text", "") for c in content)
-        assert expected in out and absent not in out
-        assert errors.current_tool.get() is None
-
-    def test_order_message_details_hint_then_update_notice_once(self, monkeypatch, tmp_path):
-        """Via call_tool : ❌ message → détails → indice OpenLégi → avis de mise à jour (une fois)."""
-        import asyncio
-        import threading
-
-        from lex360 import update_check as uc
-        from tests.conftest import stub_client
-
-        monkeypatch.delenv(uc.ENV_DISABLE, raising=False)
-        monkeypatch.setattr(uc, "__version__", "0.4.0")
-        monkeypatch.setattr(uc, "CACHE_PATH", tmp_path / "update_check.json")
-        monkeypatch.setattr(uc, "fetch_latest", lambda *a, **kw: {
-            "version": "0.5.0", "url": uc.RELEASES_URL, "published_at": None})
-
-        def boom(*a, **kw):
-            raise ServerError("HTTP 503", status_code=503).with_context(method="GET", path="/api/x")
-
-        client = stub_client()
-        client.get_document = boom
-        monkeypatch.setattr(session, "get_client", lambda: client)
-        uc._reset()
-        uc.check()
-        uc._thread = threading.Thread()  # start() : vérification déjà faite
-        try:
-            async def main():
-                outs = []
-                for _ in range(2):
-                    result = await mcp.call_tool("lire_decision", {"doc_id": "X"})
-                    content = result[0] if isinstance(result, tuple) else result
-                    outs.append("".join(getattr(c, "text", "") for c in content))
-                return outs
-
-            first, second = asyncio.run(main())
-        finally:
-            uc._reset()
-        notice = "nouvelle version de Lex360"
-        assert (first.index("❌") < first.index("Détails techniques") < first.index(self.HINT)
-                < first.index(notice))
-        assert self.HINT in second and notice not in second
-
     def test_hint_after_details_and_message(self):
         err = ServerError("HTTP 500", status_code=500).with_context(method="GET", path="/api/x")
         out = handle_error(err, tool_name="lire_texte_legal")
@@ -385,11 +312,3 @@ class TestOpenlegiFallbackHint:
     def test_certificate_hint_after_fix_message(self):
         out = handle_error(CertificateError(), tool_name="lire_texte_legal")
         assert out.index("SSL_CERT_FILE") < out.index(self.HINT)
-
-    def test_instructions_state_the_rule(self):
-        instr = mcp.instructions
-        assert "OpenLégi" in instr and "source principale" in instr
-
-    def test_guide_states_the_rule(self):
-        out = build_guide("responsabilité civile")
-        assert "OpenLégi" in out and "repli" in out

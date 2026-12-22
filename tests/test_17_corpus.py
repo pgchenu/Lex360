@@ -199,7 +199,7 @@ def test_no_lost_paragraph(docs, doc_id):
 @pytest.mark.parametrize("doc_id", [i for i in IDS if not i.startswith("LG_")])
 @pytest.mark.parametrize("convert", [html_to_markdown, html_to_text], ids=["markdown", "texte"])
 def test_both_converters(docs, doc_id, convert):
-    """`lire_texte`/`lex360 doc read -f` peuvent rendre tout document dans l'un ou l'autre mode."""
+    """`Lex360Client.get_document` peut rendre tout document dans l'un ou l'autre mode."""
     html, _ = docs(doc_id)
     out = convert(html)
     assert len(out) > 200

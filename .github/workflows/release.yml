@@ -82,7 +82,7 @@ jobs:
             fail=1
           fi
           # Must ship
-          for required in manifest.json pyproject.toml uv.lock lex360/data/codes.json; do
+          for required in manifest.json pyproject.toml uv.lock lex360/data/codes.json lex360/data/guide.md; do
             if ! grep -qx "$required" <<<"$files"; then
               echo "::error::Bundle is missing $required"
               fail=1

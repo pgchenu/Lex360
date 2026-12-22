@@ -458,7 +458,7 @@ class TestReadCode:
 # ──────────────────────────────────────────────
 
 class TestLinksGuard:
-    """liens_document / CLI : pré-contrôle du nombre de décisions citantes (articles de code seulement)."""
+    """liens_document : pré-contrôle du nombre de décisions citantes (articles de code seulement)."""
 
     def test_code_article_over_a_million_is_refused_without_links(self):
         fc = FakeClient(citing_total=2_305_745)

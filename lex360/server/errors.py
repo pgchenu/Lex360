@@ -38,7 +38,7 @@ _DOCTRINE_TOOLS = frozenset({"lire_doctrine", "doctrine_liee"})
 # Nom de l'outil MCP en cours, posé par le décorateur `tool` pour la durée de l'appel
 # (dans le thread qui exécute le corps) : `handle_error` choisit ainsi la variante de
 # l'indice sans inspecter la pile d'appels.
-current_tool:contextvars.ContextVar[str | None] = contextvars.ContextVar("lex360_current_tool", default=None)
+current_tool: contextvars.ContextVar[str | None] = contextvars.ContextVar("lex360_current_tool", default=None)
 
 
 def _openlegi_fallback_hint(e: Exception, tool_name: str | None = None, doctrine: bool = False) -> str:

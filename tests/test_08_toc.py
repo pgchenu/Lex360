@@ -1,4 +1,4 @@
-"""Tests des primitives ToC + extraction de sections (text.py + client + MCP)."""
+"""Tests des primitives ToC + extraction de sections (lex360.text + client + MCP)."""
 
 from __future__ import annotations
 

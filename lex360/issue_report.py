@@ -82,13 +82,17 @@ def _title(desc: str, outil: str, erreur: str) -> str:
     return title if len(title) <= 100 else title[:99] + "…"
 
 
+def _shortened(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[:limit] + "… _(texte raccourci pour tenir dans le lien)_"
+
+
 def _fit_without_report(title: str, desc: str, outil: str, erreur: str) -> tuple[str, str]:
     """(url, corps) sans le diagnostic ; description puis message d'erreur raccourcis tant que
     le lien dépasse MAX_URL."""
     placeholder = ("_(rapport trop long pour le lien : collez ici le rapport de diagnostic "
                    "fourni par Claude)_")
     url = body = ""
-    for e, d in product((erreur, erreur[:1500], erreur[:500]), (desc, desc[:1500], desc[:500])):
+    for e, d in product((erreur, _shortened(erreur, 1500), _shortened(erreur, 500)), (desc, _shortened(desc, 1500), _shortened(desc, 500))):
         body = _body(d, outil, e, placeholder)
         url = _url(title, body)
         if len(url) <= MAX_URL:
@@ -98,7 +102,8 @@ def _fit_without_report(title: str, desc: str, outil: str, erreur: str) -> tuple
 
 def build(description: str = "", outil: str = "", message_erreur: str = "", *,
           diag: str | None = None) -> dict:
-    """{"url", "title", "body", "report", "detached"} ; `detached` : diagnostic hors du lien."""
+    """{"url", "title", "body", "report", "short", "detached"} ; `short` : diagnostic réduit à
+    l'essentiel dans le lien ; `detached` : diagnostic hors du lien."""
     desc = sanitize(description, 2000)
     outil = re.sub(r"[^\w\-]", "", outil or "")[:40]
     erreur = sanitize(message_erreur, 3000)
@@ -108,17 +113,22 @@ def build(description: str = "", outil: str = "", message_erreur: str = "", *,
     title = _title(desc, outil, erreur)
     body = _body(desc, outil, erreur, report)
     url = _url(title, body)
-    if len(url) > MAX_URL:
+    short = len(url) > MAX_URL
+    if short:
         body = _body(desc, outil, erreur, short_report(report))
         url = _url(title, body)
     detached = len(url) > MAX_URL
     if detached:
         url, body = _fit_without_report(title, desc, outil, erreur)
-    return {"url": url, "title": title, "body": body, "report": report, "detached": detached}
+    return {"url": url, "title": title, "body": body, "report": report, "short": short and not detached,
+            "detached": detached}
 
 
 def render(r: dict) -> str:
     """Réponse de l'outil `signaler_probleme`."""
+    diag = ("trop long pour le lien : à coller, voir ci-dessous" if r["detached"] else
+            "raccourci pour tenir dans le lien ; rapport complet : outil `diagnostic`" if r["short"] else
+            "complet, inclus dans le lien")
     out = [
         "# Signaler le problème sur GitHub", "",
         f"**[Ouvrir le ticket pré-rempli]({r['url']})**", "",
@@ -131,7 +141,7 @@ def render(r: dict) -> str:
         "le ticket ; ne l'ouvrez pas et ne le soumettez pas à sa place._", "",
         f"## Aperçu — {r['title']}", "", "~~~~markdown",
         r["body"].split("\n## Diagnostic\n")[0].rstrip(),
-        "", "## Diagnostic", "", "_(rapport de diagnostic complet, inclus dans le lien)_", "~~~~",
+        "", "## Diagnostic", "", f"_(rapport de diagnostic {diag})_", "~~~~",
     ]
     if r["detached"]:
         out += ["", "## Rapport de diagnostic à coller dans le ticket", "",

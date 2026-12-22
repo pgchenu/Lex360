@@ -17,7 +17,7 @@ from lex360.transport import build_url
 from tests.conftest import make_jwt
 from tests.fake_lexis import CONNECT, HANG, Late, Resp, Stall
 from tests.mcp_client import TIMEOUT
-from tests.samples import ID_700, ID_DECISION, ID_FASCICULE
+from tests.samples import ID_700, ID_DECISION, ID_FASCICULE, ID_ORD, text_hit
 
 OPENLEGI = "serveur MCP OpenLégi (Légifrance) est connecté"
 NO_DOCTRINE = "OpenLégi ne contient pas de doctrine"
@@ -332,6 +332,44 @@ def test_complete_answer_just_before_the_limit_has_no_notice(mcp, lexis, monkeyp
     monkeypatch.setenv("LEX360_CALL_TIMEOUT", "10")
     lexis.fail("/records/", Late(9.8))
     assert "⚠" not in mcp.call("lire_texte_legal", code="Code civil", article="1240")
+
+
+class TestStagedSearch:
+    """Texte non codifié : recherche au jour de signature, puis dans l'année, puis sans borne."""
+    INTERRUPTED = "⚠ Anomalie : recherche interrompue"
+
+    @pytest.fixture(autouse=True)
+    def texts(self, lexis):
+        """`near` : autre loi, trouvée dès la recherche dans l'année ; le décret ne l'est qu'à la dernière étape."""
+        self.near = "LG_FULLTNC-SLD-JORFTEXT000000000001_0Y6X"
+        lexis.index("LEGISLATION_FRANCAISE", [text_hit(self.near, "LOI n° 2016-1000 du 1er août 2016", "2016-08-01")], q="2016-99999")
+        lexis.index("LEGISLATION_FRANCAISE", [text_hit(ID_ORD, "Décret n° 67-999 du 2 janvier 1968", "1975-01-01")], q="67-999")
+
+    def test_three_slow_searches_and_a_slow_document_fit_in_the_limit(self, mcp, lexis):
+        lexis.fail("/search", *[HANG, HANG, None] * 3)
+        lexis.fail("/records/", HANG, HANG, None)
+        out = mcp.call("lire_texte_legal", reference="décret n° 67-999 du 2 janvier 1968")
+        assert out.startswith("## Décret n° 67-999") and "⚠" not in out
+        assert len(lexis.paths("/search")) == 9 and 25 < lexis.clock.now < 40
+
+    def test_neighbours_already_found_are_kept(self, mcp, lexis):
+        lexis.fail("/search", None, HANG)
+        head, _, text = mcp.call("lire_texte_legal", nature="loi", numero="2016-99999").partition("\n\n")
+        assert head.startswith(self.INTERRUPTED) and "\n" not in head and "refaites l'appel" in head
+        assert text.startswith("Référence ambiguë ou introuvable") and self.near in text
+
+    def test_interrupted_by_the_limit(self, mcp, lexis, monkeypatch):
+        monkeypatch.setenv("LEX360_CALL_TIMEOUT", "10")
+        lexis.fail("/search", Late(9), HANG)
+        head, _, text = mcp.call("lire_texte_legal", nature="loi", numero="2016-99999").partition("\n\n")
+        late, interrupted = head.split("\n")
+        assert late.startswith(LATE_NOTICE) and interrupted.startswith(self.INTERRUPTED) and self.near in text
+        assert lexis.clock.now == pytest.approx(10)
+
+    def test_nothing_found_before_the_failure_is_an_error(self, mcp, lexis):
+        """Sinon : « Aucun texte », alors que la recherche n'a pas abouti."""
+        lexis.fail("/search", None, HANG)
+        assert mcp.call("lire_texte_legal", nature="décret", numero="67-999").startswith("❌ Lexis 360 n'a pas répondu")
 
 
 def test_waiting_for_a_slot_counts(mcp, lexis):

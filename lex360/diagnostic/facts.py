@@ -180,7 +180,7 @@ def log_info(now: float | None = None) -> dict:
 def settings_info() -> dict:
     # Claude Desktop passe toujours les interrupteurs de user_config (« false » par défaut) :
     # un LEX360_NO_* à false n'est pas un réglage particulier.
-    knobs = {k: os.environ[k].strip()[:20] for k in KNOBS
-             if os.environ.get(k, "").strip() and (k not in FLAG_KNOBS or env_flag(k))}
+    knobs = {k: v if len(v) <= 20 else v[:19] + "…" for k in KNOBS
+             if (v := os.environ.get(k, "").strip()) and (k not in FLAG_KNOBS or env_flag(k))}
     proxies = sorted({v.upper() for v in PROXY_VARS if os.environ.get(v, "").strip()})
     return {"knobs": knobs, "proxies": proxies}

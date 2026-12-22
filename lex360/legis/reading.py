@@ -20,6 +20,7 @@ from lex360.models import LegisTarget
 from lex360.notices import EMPTY_DOCUMENT, anomaly, prepend
 from lex360.pagination import DEFAULT_CAP, paginate
 from lex360.text import html_to_markdown
+from lex360.wording import counted
 
 LEGIFRANCE_HINT = ("Pour le texte exact à cette date, utilisez un MCP Légifrance (article + historique des versions) "
                    "ou consultez legifrance.gouv.fr.")
@@ -84,12 +85,14 @@ def _article_heading(label: str, shown_id: str, banner: list[str]) -> list[str]:
 
 
 def _article_content(parsed: dict, annotations: str) -> list[str]:
-    """Texte de l'article, NOTA, liens relatifs (`annotations="tout"` seulement) et annotations."""
+    """Texte de l'article, NOTA, liens relatifs (leur nombre seul, sauf `annotations="tout"`) et annotations."""
     out = ["", parsed["corps"] or "_(texte vide)_"]
     if parsed["nota"]:
         out += ["", f"**NOTA** : {parsed['nota']}"]
-    if parsed["related"] and annotations.strip().lower() == "tout":
-        out += ["", "**Liens relatifs** : " + " / ".join(parsed["related"])[:600]]
+    if parsed["related"]:
+        whole = annotations.strip().lower() == "tout"
+        out += ["", "**Liens relatifs** : " + (" / ".join(parsed["related"]) if whole else
+                                              f"{len(parsed['related'])}, à lire avec `annotations=\"tout\"`.")]
     ann = format_annotations(parsed["annotations"], annotations, parsed["ann_updated"], parsed["ann_author"])
     return [*out, "", ann] if ann else out
 
@@ -150,7 +153,7 @@ def _read_uncodified(client, t: LegisTarget, article: str, date: str) -> tuple[l
     arts, outline = split_articles(html)
     label = meta.get("combining-label")
     out = [
-        f"## {(t.label or head)[:300]}",
+        f"## {t.label or head}",
         f"`{t.id}` (Légifrance {t.legi or legi_of(t.id) or '?'})" + (f" — NOR {meta['nor']}" if meta.get("nor") else ""),
         f"_Consolidation : {label}. Les textes non codifiés n'ont pas de version datée dans Lexis._" if label else "",
     ]
@@ -165,20 +168,18 @@ def _read_uncodified(client, t: LegisTarget, article: str, date: str) -> tuple[l
     elif article:
         out += _article_lines(arts, outline, article)
     else:
-        out += ["", f"{len(arts)} article(s). Plan (précisez `article=\"…\"` pour lire un article) :", *outline[:80]]
-        if not outline:
-            out.append("Articles : " + ", ".join(list(arts)[:60]))
+        out += ["", f"{counted(len(arts), 'article')}. Plan (précisez `article=\"…\"` pour lire un article) :",
+                *(outline or ["Articles : " + ", ".join(arts)])]
     return notices, "\n".join(out)
 
 
 def _article_lines(arts: dict[str, str], outline: list[str], article: str) -> list[str]:
-    """Texte de l'article et ses voisins ; à défaut, un échantillon des numéros et le plan."""
+    """Texte de l'article et ses voisins ; à défaut, les numéros existants et le plan."""
     key, text = find_article(arts, article)
     numbers = list(arts)
     if text is None or key is None:
-        sample = ", ".join(numbers[:12])
-        return [f"Article « {article} » introuvable dans ce texte ({len(arts)} articles : {sample}…).",
-                "\n".join(outline[:40])]
+        return [f"Article « {article} » introuvable dans ce texte ({counted(len(arts), 'article')} : {', '.join(numbers)}).",
+                *outline]
     i = numbers.index(key)
     nav = [f"précédent : {numbers[i - 1]}" if i > 0 else "", f"suivant : {numbers[i + 1]}" if i + 1 < len(numbers) else ""]
     return ["", text, "\n_" + " — ".join(x for x in nav if x) + "_"]

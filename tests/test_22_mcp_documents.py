@@ -289,10 +289,10 @@ class TestLiensDocument:
             *({"docId": f"EN_{n}", "title": f"Fasc. {n}", "type": "DOCTRINE_FASCICULE"} for n in range(11, 33)),
         ]}]
 
-    def test_sections_and_cap(self, mcp):
+    def test_every_link_of_a_section(self, mcp):
         out = mcp.call("liens_document", doc_id=ID_DECISION)
-        assert out.startswith("## Commentaires\n\n- **Fasc. 10** (28/06/2024)\n  `EN_A`\n- **Fasc. 11**\n  `EN_11`")
-        assert "_… et 3 autres liens_" in out and "EN_30" not in out
+        assert out.startswith("## Commentaires\n\n- **Fasc. 10** (28/06/2024) `EN_A`\n- **Fasc. 11** `EN_11`")
+        assert out.count("\n- ") == 23 and "`EN_32`" in out
 
     @pytest.mark.parametrize("args, jp", [({}, "false"), ({"jurisprudence": True}, "true")])
     def test_case_law_mode(self, mcp, lexis, args, jp):

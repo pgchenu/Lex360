@@ -9,6 +9,7 @@ from pathlib import Path
 
 from lex360 import settings
 from lex360.legis.normalize import norm
+from lex360.wording import counted
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 
@@ -92,8 +93,9 @@ def find_code(text: str) -> tuple[dict | None, list[dict]]:
         return sub[0], []
     pool = sub or codes
     labs = {norm(c["label"]): c for c in pool}
-    close = difflib.get_close_matches(t, list(labs), n=5, cutoff=0.5 if not sub else 0.0)
-    return None, [labs[k] for k in close][:5]
+    # Tous les libellés qui contiennent la saisie ; à défaut, les cinq qui lui ressemblent le plus.
+    close = difflib.get_close_matches(t, list(labs), n=len(sub) or 5, cutoff=0.5 if not sub else 0.0)
+    return None, [labs[k] for k in close]
 
 
 def format_codes(filtre: str = "", compact: bool = False) -> str:
@@ -108,8 +110,8 @@ def format_codes(filtre: str = "", compact: bool = False) -> str:
     rev: dict[str, list[str]] = {}
     for ab, nc in ABBR.items():
         rev.setdefault(nc, []).append(ab)
-    lines = [f"{len(codes)} code(s). Passez le **libellé exact** dans `code` (les abréviations usuelles sont aussi acceptées).\n"]
+    lines = [f"{counted(len(codes), 'code')}. Passez le **libellé exact** dans `code` (les abréviations usuelles sont aussi acceptées).\n"]
     for c in codes:
-        abbr = ", ".join(sorted(rev.get(c["nc"], []), key=len)[:3])
+        abbr = ", ".join(sorted(rev.get(c["nc"], []), key=len))
         lines.append(f"- {c['label']}" + (f"  (abrév. : {abbr})" if abbr else ""))
     return "\n".join(lines)

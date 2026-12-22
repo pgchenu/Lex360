@@ -1,9 +1,11 @@
 """Outils d'assistance (`guide`, `diagnostic`, `effacer_donnees_locales`, `signaler_probleme`) et
 textes ajoutés aux réponses (avis de mise à jour, copie périmée), par MCP."""
 
+import os
 import re
 import sqlite3
 import threading
+import zlib
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -14,7 +16,7 @@ from lex360 import update_check as uc
 from lex360.doc_ids import FAMILIES, LEGIFRANCE_PREFIXES
 from tests.fake_lexis import HANG, Resp
 from tests.mcp_client import TIMEOUT
-from tests.samples import ID_1240, ID_DECISION
+from tests.samples import ID_1240, ID_DECISION, html
 
 NOTICE = "nouvelle version de Lex360"
 
@@ -162,8 +164,8 @@ class TestDiagnostic:
 class TestEffacerDonneesLocales:
 
     @pytest.mark.parametrize("args, done, kept", [
-        ({"vider_cache": True}, ("Cache vidé : 2 entrée(s)", "Arbres de codes supprimés : 1 fichier(s)"), "journal"),
-        ({"effacer_journal": True}, ("Journal effacé : 2 entrée(s)",), "cache"),
+        ({"vider_cache": True}, ("Cache vidé : 2 entrées supprimées (", "Arbres de codes supprimés : 1 fichier ("), "journal"),
+        ({"effacer_journal": True}, ("Journal effacé : 2 entrées supprimées (",), "cache"),
         ({"vider_cache": True, "effacer_journal": True}, ("Journal effacé", "Cache vidé"), ""),
         ({}, ("❌ Précisez `vider_cache=True`", "rien n'a été supprimé"), "cache journal"),
     ])
@@ -290,6 +292,33 @@ class TestUpdateNotice:
         repeated = mcp.call("lire_decision", doc_id=ID_DECISION)
         assert repeated.index("Détails techniques") < repeated.index("OpenLégi") < repeated.index("`signaler_probleme`")
         assert NOTICE not in repeated
+
+
+# ──────────────────────────────────────────────
+# Document trop gros pour le cache
+# ──────────────────────────────────────────────
+
+
+def test_document_too_big_for_the_cache_is_given_whole(mcp, lexis, user_files, monkeypatch):
+    """Plus du quart du plafond une fois compressé : rendu en entier, jamais enregistré."""
+    monkeypatch.setenv(disk_cache.ENV_MAX_MB, "1")
+    paragraphs = [f"{n} : {os.urandom(1000).hex()}" for n in range(400)]  # incompressible : ~400 Ko
+    lexis.documents[ID_DECISION] = html("".join(f"<p>{p}</p>" for p in paragraphs))
+    assert len(zlib.compress(lexis.documents[ID_DECISION].encode())) > disk_cache.max_bytes() // 4
+
+    def read() -> list[str]:
+        out = [mcp.call("lire_decision", doc_id=ID_DECISION, max_car=60000)]
+        while f"`page={len(out) + 1}`" in out[-1]:
+            out.append(mcp.call("lire_decision", doc_id=ID_DECISION, max_car=60000, page=len(out) + 1))
+        return out
+
+    first = read()
+    assert [line for page in first for line in page.split("\n") if re.match(r"\d+ : ", line)] == paragraphs
+    assert disk_cache.stats()["entries"] == 0 and "⚠" not in "".join(first)
+    asked = len(lexis.requests)
+    assert asked == len(first) > 1 and read() == first and len(lexis.requests) == 2 * asked  # Lexis à chaque fois
+    mcp.call("metadata_document", doc_id=ID_DECISION)
+    assert disk_cache.stats()["entries"] == 1  # le cache sert encore aux autres réponses
 
 
 # ──────────────────────────────────────────────

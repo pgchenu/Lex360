@@ -9,6 +9,7 @@ from lex360.exceptions import UserInputError
 from lex360.notices import anomaly, prepend
 from lex360.text.dom import WS_RE
 from lex360.text.toc import HEADING_LINE_RE
+from lex360.wording import agree
 
 # Un paragraphe de fascicule est rendu en début de ligne « § 16 Diversité des sanctions… »
 # (`<span class="pnum">§ 16 </span>` dans le HTML de Lexis). Les blocs « Mise à jour » propres
@@ -67,7 +68,7 @@ def extract_paragraphs(full_markdown: str, numbers: list[int]) -> str:
     return prepend([
         anomaly(f"{_MAX_PARAGRAPHS} paragraphes au plus par appel : la suite, à partir du § {left[0]}, n'est pas donnée ici. "
                 f"Pour la lire : même appel avec `paragraphes=\"{left[0]}-{left[-1]}\"`.") if left else "",
-        anomaly(f"paragraphe(s) introuvable(s) dans ce document : § {', '.join(map(str, missing))}.") if missing else "",
+        anomaly(f"{agree(len(missing), 'paragraphe introuvable')} dans ce document : § {', '.join(map(str, missing))}.") if missing else "",
     ], "\n\n---\n\n".join(parts))
 
 

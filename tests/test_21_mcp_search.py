@@ -26,7 +26,7 @@ def ids(out: str) -> list[str]:
 
 @pytest.fixture
 def doctrine(lexis):
-    lexis.index("DOCTRINE", DOCTRINE_HITS, q="sanction", total=1234)
+    lexis.index("DOCTRINE", DOCTRINE_HITS, q="sanction")
     lexis.index("REVUES", [REVUE_HIT], q="sanction")
     lexis.index("FICHES_PRATIQUES", [samples.PRATIQUE_HIT], q="sanction")
 
@@ -167,7 +167,8 @@ def test_collection_filter(mcp, lexis, doctrine, collection, expected):
     out = mcp.call("rechercher", requete="sanction", collection=collection, limite=5)
     assert lexis.last_search.filters == {"typeDoc": ["DOCTRINE"]}  # implicite
     assert lexis.last_search.body["size"] == 50
-    assert out.startswith(f"**{len(expected)} résultat(s) de la collection « {collection} »** parmi les 3 premiers")
+    count = "1 résultat" if len(expected) == 1 else f"{len(expected)} résultats"
+    assert out.startswith(f"**{count} de la collection « {collection} »** parmi les 3 premiers examinés")
     assert "filtre local" in out and ids(out) == expected
 
 
@@ -177,7 +178,7 @@ def test_collection_filter_respects_the_limit(mcp, doctrine):
 
 def test_collection_without_match_lists_those_present(mcp, doctrine):
     out = mcp.call("rechercher", requete="sanction", collection="Alsace")
-    assert "**0 résultat(s)" in out
+    assert out.startswith("**0 résultat de la collection « Alsace »**")
     assert "Collections présentes : JurisClasseur Travail Traité (2) ; JurisClasseur Civil Code (1)" in out
 
 

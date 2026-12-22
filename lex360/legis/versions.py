@@ -130,7 +130,7 @@ def format_versions(vl: VersionLookup, read_id: str | None = None) -> str:
     prev = None
     for v in vl.versions:
         if prev is not None and prev.fin_ms and v.debut_ms and prev.fin_ms < v.debut_ms:
-            lines.append(f"- ⚠ {ms_date(prev.fin_ms)} → {ms_date(v.debut_ms)} : version(s) NON récupérable(s) via Lexis")
+            lines.append(f"- ⚠ {ms_date(prev.fin_ms)} → {ms_date(v.debut_ms)} : période NON récupérable via Lexis (une ou plusieurs versions)")
         fin = ms_date(v.fin_ms) or ("fin inconnue" if v is not vl.versions[-1] else
                                     "sans fin prévue" if _is_future(v.debut_ms) else "en vigueur")
         mark = (" (à venir)" if _is_future(v.debut_ms) else "") + (" ← lue" if v.id == read_id else "")

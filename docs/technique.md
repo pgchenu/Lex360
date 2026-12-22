@@ -51,6 +51,7 @@ Package Python `lex360` (Python >= 3.12, dépendances : `curl_cffi`, `pydantic`,
 | `lex360/disk_cache.py` | Cache disque SQLite des réponses brutes de Lexis, durée de fraîcheur par type de contenu, copie périmée servie pendant une panne (voir [Cache disque](#cache-disque)) |
 | `lex360/typography.py` | Apostrophes, guillemets, tirets et espaces d’une saisie ramenés à une forme unique (`clean`), avant toute comparaison |
 | `lex360/notices.py` | Avis « ⚠ Anomalie : … » en tête d’une réponse inhabituelle ou incomplète (voir [Avis d’anomalie](#avis-danomalie)) |
+| `lex360/wording.py` | Nombres accordés (« 1 résultat », « 2 résultats ») et mention de ce qu’une limite laisse de côté (voir [Réponses abrégées](#réponses-abrégées)) |
 | `lex360/diagnostic/` | Rapport de diagnostic commun à l’outil MCP `diagnostic` et à `lex360 diagnostic` : version, certificats, jeton, test de connexion, journal, cache, réglages, interprétation (voir [Diagnostic et signalement](#diagnostic-et-signalement)) |
 | `lex360/issue_report.py` | Outil `signaler_probleme` : lien GitHub « nouvelle issue » pré-rempli avec le diagnostic |
 | `lex360/private_files.py` | Fichiers privés sous `~/.lex360` : dossier 0700, fichiers 0600 écrits atomiquement (fichier temporaire propre au processus et au thread, puis `os.replace`), droits trop ouverts resserrés à la lecture (`restrict`) ; sans effet sous Windows (ACL du profil) |
@@ -137,11 +138,29 @@ Une réponse inhabituelle ou incomplète le dit, au lieu d’avoir l’air norma
 | Référence incertaine, champ ignoré parce qu’un autre l’emporte | `legis/resolution.py` (`Resolution.doubt`) |
 | Version à une date introuvable ou incertaine, abrogée ou remplacée à cette date ; historique incomplet ; `date` ou `article` sans effet | `legis/reading.py` |
 | Décisions citant l’article d’une loi, cherché de façon approchée ou non pris en compte | `legis/citing.py` |
-| Résultats annoncés par Lexis mais non renvoyés ; type absent des premiers résultats (tri à la réception) | `format_search.py`, `legis/citing.py` |
+| Résultats annoncés par Lexis mais non renvoyés, en tout ou partie ; type absent des premiers résultats (tri à la réception) | `format_search.py`, `legis/citing.py` |
+| Recherche d’un texte interrompue après une première étape qui a donné des candidats | `legis/resolution.py` (`Resolution.doubt`) |
 | Copie en cache servie pendant une panne | `disk_cache.stale_note` |
 | Durée totale de l’appel atteinte, réponse peut-être incomplète | `transport/deadline.py` (`CallLimit.notice`) |
 
 Dans les outils de lecture paginés (`lire_texte_legal`, `lire_doctrine`, `lire_decision`, `lire_texte`), l’avis est répété sur chaque page. Tests : `tests/test_27_mcp_notices.py`, qui vérifie aussi que les réponses normales et les documents du corpus local n’en portent pas.
+
+### Réponses abrégées
+
+Aucune réponse n’est coupée en silence. Tout ce que Lex360 limite dit ce qui manque et comment l’obtenir (`lex360/wording.py`, `lex360/pagination.py`) ; ce que Lexis n’a pas renvoyé vaut un avis d’anomalie. Tests : `tests/test_30_mcp_truncation.py`.
+
+| Limite | Ce que dit la réponse |
+|--------|-----------------------|
+| Textes, plans (`plan_texte`, `lire_texte_legal` sans `article`), liens (`liens_document`) | pages d’environ 8 000 caractères : `[page 1/3 — suite : même appel avec page=2]` |
+| `taille` (25 décisions, 20 documents de doctrine), `profondeur` (4) | « `taille` : 25 au lieu de 100 (de 1 à 25). » |
+| `limite` de `rechercher` et `rechercher_decision` (50 au plus : au-delà, l’appel est refusé) | « … 130 autres résultats : `limite` plus grand (50 au plus) ou requête plus précise. » |
+| Tri à la réception (type, collection) | nombre retenu, nombre affiché, nombre examiné et total de Lexis |
+| Plafond de Lexis, 10 000 résultats | « ≥ 10 000 résultats (plafond Lexis) » |
+| Candidats d’une référence ambiguë (5), libellés de codes proches (5), collections (6 ou 8) | « … et 4 autres » |
+| Documents de même titre dans une page de décisions citantes | leur nombre et leurs identifiants |
+| Paragraphes d’un fascicule (40 par appel) | avis d’anomalie, avec le paramètre à passer pour la suite |
+| Valeur refusée, corps d’une réponse en erreur, titre très long, auteurs (3) | « … » ou « et al. » à l’endroit de la coupure |
+| Ticket de `signaler_probleme`, limité par la longueur du lien | « texte raccourci pour tenir dans le lien », « rapport de diagnostic raccourci » ou « à coller » |
 
 ### Appels d’outils concurrents
 
@@ -239,8 +258,8 @@ Champs communs de ciblage (tous optionnels, aucun obligatoire individuellement) 
 | Outil | Paramètres propres | Description |
 |-------|-------------------|-------------|
 | `lire_texte_legal` | `date`, `annotations = "plan"`, `historique = False`, `max_car = 8000`, `page = 1` | Article de code, loi, ordonnance, décret, arrêté, circulaire ou fiche de convention collective, avec les **annotations LexisNexis** : `plan` (titres numérotés `s1`, `s2`… et taille), `tout`, `non`, `s3,s5` ou un mot-clé. `date` (AAAA-MM-JJ, codes seulement) lit la version en vigueur à cette date (voir limites). Sans `article`, un texte non codifié renvoie son plan. Sortie paginée. |
-| `plan_texte` | `noeud`, `profondeur = 1` | Table des matières paresseuse : parties/livres puis, avec `noeud=<id>`, les sous-sections et leurs plages d’articles (`[L. 211-1 → L. 253-2]`), 120 lignes et ~7 000 caractères max. |
-| `jurisprudence_citant` | `juridiction`, `depuis`, `jusqua`, `q`, `page`, `taille`, `tri = "date"` | Décisions citant un article ou un texte (recherche `legiFiltre`), plus récentes d’abord. Au-delà de 10 000 résultats (plafond Lexis), le total est présenté comme `≥ 10 000` et l’agent est invité à filtrer. Les doublons texte intégral / analyse JurisData sont écartés. |
+| `plan_texte` | `noeud`, `profondeur = 1` (à 4), `page = 1` | Table des matières paresseuse : parties/livres puis, avec `noeud=<id>`, les sous-sections et leurs plages d’articles (`[L. 211-1 → L. 253-2]`). Sortie paginée. |
+| `jurisprudence_citant` | `juridiction`, `depuis`, `jusqua`, `q`, `page`, `taille`, `tri = "date"` | Décisions citant un article ou un texte (recherche `legiFiltre`), plus récentes d’abord. Au-delà de 10 000 résultats (plafond Lexis), le total est présenté comme `≥ 10 000` et l’agent est invité à filtrer. Les doublons texte intégral / analyse JurisData ne sont pas répétés ; leurs identifiants sont donnés en fin de liste. |
 | `doctrine_liee` | `type_doc = "fascicules"` ou `"revues"`, `page`, `taille` | Fascicules JurisClasseur (ou revues) commentant l’article ; ceux qui le citent expressément (vérifié sur `taxo.leg_refcited_article`) sont marqués `✓` et classés en tête. |
 | `lister_codes` | `filtre` | Les 77 libellés de codes et leurs abréviations. |
 | `lire_article_code` | `doc_id`, `annotations = True` | **Déprécié**, supprimé dans une prochaine version : redirige vers `lire_texte_legal(id=doc_id)`. |
@@ -262,7 +281,7 @@ Champs communs de ciblage (tous optionnels, aucun obligatoire individuellement) 
 
 | Outil | Paramètres | Description |
 |-------|-----------|-------------|
-| `liens_document` | `doc_id: str`, `jurisprudence: bool = False` | Doctrine citant, décisions liées, textes visés, articles connexes. `jurisprudence=True` active le mode JP (commentaires, décisions dans le même sens). Pour un article de code très cité, l’appel peut échouer côté Lexis : utiliser `jurisprudence_citant` / `doctrine_liee`. |
+| `liens_document` | `doc_id: str`, `jurisprudence: bool = False`, `page: int = 1` | Doctrine citant, décisions liées, textes visés, articles connexes. Sortie paginée. `jurisprudence=True` active le mode JP (commentaires, décisions dans le même sens). Pour un article de code très cité, l’appel peut échouer côté Lexis : utiliser `jurisprudence_citant` / `doctrine_liee`. |
 | `frise_chronologique` | `doc_id: str` | Parcours procédural de l’affaire (TGI, CA, Cass.) avec dates, solutions, numéros. |
 | `table_des_matieres` | `doc_id: str` | Arborescence des sections d’un document de doctrine (fascicule, fiche pratique), lue sous la clé `root` de la réponse (`[]` pour une décision, qui n’en a pas). Pour un code ou un texte : `plan_texte`. |
 
@@ -372,7 +391,7 @@ Trois familles de tests :
 Deux niveaux, visibles au numéro du fichier :
 
 - **`test_01` à `test_19`** : briques internes (jetons, transport, cache, analyse du HTML, références légales) ;
-- **`test_20` à `test_29`** : les outils tels qu’un client les voit. `mcp.call("lire_decision", doc_id=…)` passe par une vraie session client MCP reliée en mémoire au vrai serveur (`tests/mcp_client.py`) ; seul Lexis est simulé, à la place de la session HTTP de curl_cffi (`tests/fake_lexis.py`, contenus de `tests/samples.py`). Le comportement d’un outil se teste ici, pas en appelant sa fonction Python.
+- **`test_20` à `test_30`** : les outils tels qu’un client les voit. `mcp.call("lire_decision", doc_id=…)` passe par une vraie session client MCP reliée en mémoire au vrai serveur (`tests/mcp_client.py`) ; seul Lexis est simulé, à la place de la session HTTP de curl_cffi (`tests/fake_lexis.py`, contenus de `tests/samples.py`). Le comportement d’un outil se teste ici, pas en appelant sa fonction Python.
 
 ```python
 def test_exemple(mcp, lexis):
@@ -494,6 +513,7 @@ Le budget ci-dessus borne une requête, pas un outil : `lire_texte_legal(histori
 - **Départ à la réception de l’appel** : l’attente derrière les 4 appels simultanés compte, comme pour le client. Un appel qui obtient sa place trop tard répond aussitôt, sans requête (sauf copie fraîche dans le cache disque).
 - **Dans le transport** : l’échéance est dans une `ContextVar`, qu’anyio copie dans le thread de l’outil. `RequestRun` prend le plus court du budget de la requête et du temps restant ; s’il reste moins de 0,4 s, la requête ne part pas. Ces cas lèvent `CallTimeoutError`, une `NetworkError` : copie périmée, indice OpenLégi et traitement des échecs partiels sont ceux d’une panne de Lexis.
 - **Réponse** : si l’outil peut répondre quand même (article lu mais historique incomplet, copie en cache), la réponse porte en tête `⚠ Anomalie : délai total de l’appel atteint (45 s)…`, ajouté par le décorateur `tool`, donc pour tout outil. Sinon, c’est une erreur `❌ Délai total de l’appel dépassé (45 s…)`.
+- **Recherche par étapes d’un texte non codifié** (jour de signature, puis année, puis sans borne) : avec deux requêtes ignorées à chaque étape et deux autres pour le document, l’appel aboutit en moins de 40 s, sans avis. Si une étape échoue alors qu’une précédente a trouvé des textes voisins, ils sont proposés avec un avis « recherche interrompue » ; sinon, c’est une erreur, jamais « aucun texte ». Tests : `TestStagedSearch` (`tests/test_25_mcp_errors.py`).
 - **Annulation** : un appel annulé garde sa place jusqu’à la fin de son thread, donc 45 s au plus après sa réception ; de même à la fermeture du serveur.
 - **Hors champ** : les outils locaux, `diagnostic` (test plafonné à 6 s) et le client Python n’ont pas de durée totale. L’analyse des réponses, une fois reçues, n’est pas interrompue.
 
@@ -573,7 +593,8 @@ En tête, alors que l’avis de mise à jour est en fin : la note qualifie le co
 
 **Stockage.** SQLite en mode WAL, une table `entries` (clé, type, dates d’enregistrement, d’expiration, de fin de conservation et de dernier accès, taille, corps compressé zlib) et une table `stats` (compteurs `hit`, `miss`, `expired`, `stale`, `store`, `evicted`). Une connexion par processus, partagée par les threads sous un verrou (`check_same_thread=False`) : les opérations durent quelques millisecondes, négligeables devant une requête réseau. Deux processus (Claude Desktop et Claude Code) partagent le fichier grâce au WAL et à `busy_timeout` (2 s).
 
-- **Taille** : plafond `LEX360_CACHE_MAX_MB` (défaut 100, bornes 1 à 10 000) sur la somme des corps compressés ; au-delà, éviction des entrées les moins récemment lues jusqu’à 90 % du plafond. Une réponse plus grosse que le quart du plafond n’est pas stockée. Les entrées dont la conservation a expiré sont purgées à chaque écriture. Mesuré : une décision fait 3 à 5 Ko compressés, un article de code annoté ~20 Ko, soit plusieurs milliers de documents pour 100 Mo.
+- **Taille** : plafond `LEX360_CACHE_MAX_MB` (défaut 100, bornes 1 à 10 000) sur la somme des corps compressés ; au-delà, éviction des entrées les moins récemment lues jusqu’à 90 % du plafond. Une réponse plus grosse que le quart du plafond n’est pas stockée, mais elle est rendue en entier. Les entrées dont la conservation a expiré sont purgées à chaque écriture. Mesuré : une décision fait 3 à 5 Ko compressés, un article de code annoté ~20 Ko, soit plusieurs milliers de documents pour 100 Mo.
+- **Jamais de copie partielle** : chaque écriture est une transaction. Une erreur ou l’arrêt du processus en cours d’écriture laisse l’ancienne copie, ou aucune ; l’éviction supprime des entrées entières (`TestNeverCut`, `tests/test_15_disk_cache.py`).
 - **Droits** : fichier créé en 0600 avant ouverture par SQLite (les fichiers `-wal` et `-shm` en héritent), répertoire `~/.lex360` créé ou ramené en 0700.
 - **Défaillances** : toute erreur (disque plein, emplacement inutilisable, verrou) fait retomber silencieusement sur « pas de cache » (log debug ; 60 s de pause après une erreur inattendue, une simple base occupée n’ignore que la requête en cours). Une base corrompue (« not a database », « malformed ») est supprimée et recréée.
 - **Confidentialité** : le contenu reste sur la machine de l’utilisateur, pour son propre usage, comme une page consultée dans le navigateur ; aucune clé, aucun chemin ni identifiant n’est écrit dans les logs ou le [journal des requêtes](#journal-des-requêtes), qui ne compte que les vraies requêtes réseau (un succès du cache n’y figure pas).

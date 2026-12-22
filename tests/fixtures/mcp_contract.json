@@ -169,6 +169,11 @@
     "description": "Numéro NOR d'un texte, ex. « ECFM1605542L ».",
     "title": "Nor",
     "type": "string"
+   },
+   "page": {
+    "default": 1,
+    "title": "Page",
+    "type": "integer"
    }
   },
   "title": "plan_texteArguments",
@@ -269,6 +274,7 @@
    },
    "taille": {
     "default": 10,
+    "description": "Décisions par page (1 à 25).",
     "title": "Taille",
     "type": "integer"
    },
@@ -363,6 +369,7 @@
    },
    "taille": {
     "default": 10,
+    "description": "Documents par page (1 à 20).",
     "title": "Taille",
     "type": "integer"
    }
@@ -547,6 +554,11 @@
     "default": false,
     "title": "Jurisprudence",
     "type": "boolean"
+   },
+   "page": {
+    "default": 1,
+    "title": "Page",
+    "type": "integer"
    }
   },
   "required": [

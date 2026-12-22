@@ -78,7 +78,7 @@ def lire_texte_legal(
     description=(
         "Table des matières PARESSEUSE d'un code ou d'un texte : un niveau à la fois, avec la plage d'articles de chaque "
         "section et les `id` à réutiliser. Sans `noeud` : parties et livres. Avec `noeud` (id d'une section reçu plus haut) : "
-        "ses sous-éléments ; `profondeur` (1 à 4) en montre davantage ; 120 lignes max. "
+        "ses sous-éléments ; `profondeur` (1 à 4) en montre davantage. Sortie ~8 000 car. max, `page=2` pour la suite. "
         "Exemples : plan_texte(code=\"Code de la consommation\") ; "
         "plan_texte(code=\"Code de la consommation\", noeud=\"LG_SLD-LEGISCTA000032227021_0WJN\", profondeur=2) ; "
         "plan_texte(nature=\"décret\", numero=\"2019-1333\") pour un texte non codifié. "
@@ -87,11 +87,11 @@ def lire_texte_legal(
 )
 def plan_texte(
     code: _P_CODE = "", noeud: Annotated[str, Field(description="Id d'une section (LG_SLD-LEGISCTA…) obtenue par un appel précédent.")] = "",
-    profondeur: int = 1, nature: _P_NATURE = None, numero: _P_NUMERO = "", id: _P_ID = "", nor: _P_NOR = "",
+    profondeur: int = 1, nature: _P_NATURE = None, numero: _P_NUMERO = "", id: _P_ID = "", nor: _P_NOR = "", page: int = 1,
 ) -> str:
     """Plan paresseux d'un code ou d'un texte."""
     return legis.plan(session.get_client(), code=code, nature=nature or "", numero=numero, nor=nor, id=id,
-                      noeud=noeud, profondeur=profondeur)
+                      noeud=noeud, profondeur=profondeur, page=page)
 
 
 @tool(
@@ -116,7 +116,8 @@ def jurisprudence_citant(
     juridiction: Annotated[str, Field(description="Libellé de juridiction (« Cour de cassation », « Cour d'appel »…) ; abréviations Cass., CA, CE acceptées.")] = "",
     depuis: Annotated[str, Field(description="AAAA-MM-JJ")] = "", jusqua: Annotated[str, Field(description="AAAA-MM-JJ")] = "",
     q: Annotated[str, Field(description="Mot-clé à retrouver dans les décisions citantes.")] = "",
-    page: int = 1, taille: int = 10, tri: Literal["date", "ancien", "pertinence"] = "date",
+    page: int = 1, taille: Annotated[int, Field(description="Décisions par page (1 à 25).")] = 10,
+    tri: Literal["date", "ancien", "pertinence"] = "date",
 ) -> str:
     """Décisions citant un article ou un texte."""
     return legis.citing_decisions(
@@ -141,7 +142,7 @@ def doctrine_liee(
     code: _P_CODE = "", article: _P_ARTICLE = "", nature: _P_NATURE = None, numero: _P_NUMERO = "",
     nor: _P_NOR = "", id: _P_ID = "", reference: _P_REF = "",
     type_doc: Annotated[str, Field(description="fascicules (défaut) ou revues")] = "fascicules",
-    page: int = 1, taille: int = 10,
+    page: int = 1, taille: Annotated[int, Field(description="Documents par page (1 à 20).")] = 10,
 ) -> str:
     """Doctrine liée à un article ou un texte."""
     return legis.related_doctrine(

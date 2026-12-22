@@ -276,11 +276,11 @@ class TestLireTexteNonCodifie:
 
     def test_without_article_gives_the_outline(self, mcp):
         out = mcp.call("lire_texte_legal", nature="loi", numero="2016-1691")
-        assert "3 article(s). Plan" in out and "- Chapitre III" in out and "(art. 17–18)" in out
+        assert "3 articles. Plan" in out and "- Chapitre III" in out and "(art. 17–18)" in out
 
     def test_unknown_article_lists_those_present(self, mcp):
         out = mcp.call("lire_texte_legal", id=ID_ORD, article="99")
-        assert "Article « 99 » introuvable dans ce texte (3 articles : 8, 9, 10…)" in out
+        assert "Article « 99 » introuvable dans ce texte (3 articles : 8, 9, 10)" in out
 
     def test_date_is_refused_openly(self, mcp):
         out = mcp.call("lire_texte_legal", id=ID_ORD, article="9", date="2016-05-01")
@@ -497,9 +497,6 @@ class TestPlanTexte:
     def test_legifrance_section_id(self, mcp):
         assert "› Livre Ier" in mcp.call("plan_texte", code=CONSO, noeud="LEGISCTA000032227358")
 
-    def test_long_plan_is_cut_openly(self, mcp):
-        assert "… (tronqué" in mcp.call("plan_texte", code=CONSO, profondeur=4)
-
     @pytest.mark.parametrize("target", [
         {"nature": "loi", "numero": "2016-1691"}, {"id": ID_SAPIN}, {"nor": "ECFM1605542L"}])
     def test_uncodified_text(self, mcp, target):
@@ -552,8 +549,9 @@ class TestJurisprudenceCitant:
 
     def test_most_recent_first_without_duplicates(self, mcp, lexis):
         out = self.cite(mcp)
-        assert out.startswith("## Décisions citant Code civil, art. 1240\n4 décision(s) — page 1\n")
+        assert out.startswith("## Décisions citant Code civil, art. 1240\n4 décisions — page 1\n")
         assert ids(out) == ["JU_2025", "JP_2024_0KRH", "JP_2019"]
+        assert "_1 document de même titre qu'une décision ci-dessus, non répété : `JP_2024_1_0KRH`._" in out
         assert "`JP_2024_0KRH` [publié au Bulletin]" in out and "CPU_" not in out
         assert lexis.last_search.filters == {"typeDoc": ["JURISPRUDENCE"], "legiFiltre": [ID_1240]}
 
@@ -661,12 +659,12 @@ class TestDoctrineLiee:
         lexis.index("CODES", [article_hit(ID_442_1, "Code de commerce", "NC_CCOMMER", "L. 442-1", "2026-08-15")],
                     q="Code de commerce L. 442-1")
         lexis.index("DOCTRINE", [fascicule("EN_B", "Autre sujet", cites=["L. 441-1"]),
-                                 fascicule("EN_A", "Fasc. 270 : Article L. 442-1", cites=["L. 442-1"])], q=q, total=713)
+                                 fascicule("EN_A", "Fasc. 270 : Article L. 442-1", cites=["L. 442-1"])], q=q)
         lexis.index("REVUES", [hit("PS_C", "DOCTRINE_REVUE", "Chronique", "2025-03-01")], q=q)
 
     def test_citing_documents_first(self, mcp):
         out = mcp.call("doctrine_liee", code="Code de commerce", article="L. 442-1")
-        assert out.startswith("## Doctrine liée à Code de commerce, art. L. 442-1\n713 résultat(s)")
+        assert out.startswith("## Doctrine liée à Code de commerce, art. L. 442-1\n2 résultats plein texte")
         assert ids(out) == ["EN_A", "EN_B"]
         assert "`EN_A` [JurisClasseur Commercial] (2026) ✓ cite l'article\n" in out
         assert out.count("✓ cite l'article") == 1
@@ -765,7 +763,7 @@ class TestDoctrineLiee:
 
 def test_lister_codes(mcp, lexis):
     out = mcp.call("lister_codes")
-    assert out.startswith("77 code(s).") and "- Code civil  (abrév. : " in out
+    assert out.startswith("77 codes.") and "- Code civil  (abrév. : " in out
     filtered = mcp.call("lister_codes", filtre="travail")
     assert "- Code du travail " in filtered and "Code civil" not in filtered
     assert "Aucun code" in mcp.call("lister_codes", filtre="zzzz")

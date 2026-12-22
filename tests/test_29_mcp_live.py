@@ -22,6 +22,8 @@ from tests.samples import ID_DECISION, ID_FASCICULE
 
 pytestmark = pytest.mark.integration
 
+NOT_FILLED = "liste incomplète, à redemander"  # une page que Lexis remplit d'ordinaire ne porte pas cet avis
+
 
 def ids(out: str) -> list[str]:
     return re.findall(r"ID : `([^`]+)`", out)
@@ -71,7 +73,8 @@ def test_search_sort_by_date(live_mcp):
     "CONVENTION_COLLECTIVE"])
 def test_documented_type_doc_values_are_accepted(live_mcp, type_doc):
     """Valeurs annoncées par la description de `rechercher` : Lexis répond 500 à une valeur inconnue."""
-    assert ids(live_mcp.call("rechercher", requete="responsabilité", type_doc=type_doc, limite=1))
+    out = live_mcp.call("rechercher", requete="responsabilité", type_doc=type_doc, limite=10)
+    assert ids(out) and NOT_FILLED not in out, out[:300]
 
 
 def test_decision_by_number(live_mcp):
@@ -190,10 +193,10 @@ def test_convention_collective_syntec_by_idcc(live_mcp):
 def test_cassation_citing_1240_since_2024(live_mcp):
     out = live_mcp.call("jurisprudence_citant", code="Code civil", article="1240",
                         juridiction="Cour de cassation", depuis="2024-01-01")
-    assert re.search(r"\d{3,} décision\(s\)", out) or "≥ 10 000" in out  # le volume dérive : on teste la forme
-    assert "JP_KODCASS" in out
+    assert re.search(r"\d{3,} décisions", out) or "≥ 10 000" in out  # le volume dérive : on teste la forme
+    assert "JP_KODCASS" in out and NOT_FILLED not in out
 
 
 def test_doctrine_jurisclasseur_on_L442_1(live_mcp):
     out = live_mcp.call("doctrine_liee", code="Code de commerce", article="L. 442-1")
-    assert "JurisClasseur" in out and "✓ cite l'article" in out and "EN_" in out
+    assert "JurisClasseur" in out and "✓ cite l'article" in out and "EN_" in out and NOT_FILLED not in out

@@ -128,7 +128,7 @@ def handle_json_response(result: dict, url: str) -> dict[str, Any] | list:
         raise APIError(
             f"Lexis 360 a renvoyé une réponse inattendue (non-JSON) pour {safe_path(url)}.",
             status_code=result["status"],
-            body=result["body"][:500],
+            body=result["body"],
         ).with_context(
             method=result.get("method"), path=safe_path(url), status=result["status"],
             headers=useful_headers(result.get("headers") or {}),

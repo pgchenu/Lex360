@@ -305,7 +305,7 @@ def test_summarize_aggregates(synthetic_log):
 def test_diagnostic_command_output(synthetic_log):
     out = CliRunner().invoke(cli_main, ["diagnostic", "--hors-ligne"]).output
     assert "## Journal des requêtes" in out
-    assert "- 4 requête(s)" in out
+    assert "- 4 requêtes, du " in out
     assert "| recherche | 2 | 100% | 0.20 s | 0.40 s | 0.40 s | 0% | — |" in out
     assert "| contenu | 2 | 0% | 3.00 s | 6.00 s | 6.00 s | 50% | HTTP 500 ×1, aucun octet reçu" in out
     assert f"Lex360 {__version__}" in out and "Certificats : certifi" in out
@@ -319,5 +319,5 @@ def test_diagnostic_empty_log(log_path):
 def test_diagnostic_effacer(synthetic_log):
     result = CliRunner().invoke(cli_main, ["diagnostic", "--effacer"])
     assert result.exit_code == 0
-    assert "Journal effacé : 4 entrée(s)" in result.output
+    assert "Journal effacé : 4 entrées supprimées (" in result.output
     assert not synthetic_log.exists()

@@ -17,6 +17,7 @@ from lex360.diagnostic.labels import (
     size,
 )
 from lex360.transport.curl_errors import TIMEOUT_LABELS
+from lex360.wording import counted
 
 ISSUES_URL = "https://github.com/pgchenu/Lex360/issues"
 
@@ -61,7 +62,7 @@ def _render_environment(env: dict, up: dict, cert: dict) -> list[str]:
         f"- Python {env['python']} — {env['platform']}",
         f"- curl_cffi {env.get('curl_cffi')} (libcurl {env.get('libcurl')}, empreinte "
         f"{env['impersonate']}) — certifi {env.get('certifi')}",
-        f"- Certificats : {cert['source']} ({home(cert['path'])}), {cert['count']} racines, {r46}",
+        f"- Certificats : {cert['source']} ({home(cert['path'])}), {counted(cert['count'], 'racine')}, {r46}",
     ]
 
 
@@ -154,7 +155,7 @@ def _render_log(log: dict, now: float) -> list[str]:
     ok_recent = sum(p["ok"] for p in r["policies"].values())
     recent = (f" ; 24 h : {r['count']}, {ok_recent / r['count']:.0%} de succès"
               if r["count"] else " ; aucune ces dernières 24 h")
-    lines += [f"- {s['count']} requête(s){span}{recent}", "", *_policy_table(s["policies"]), ""]
+    lines += [f"- {counted(s['count'], 'requête')}{span}{recent}", "", *_policy_table(s["policies"]), ""]
     lf = log["last_failure"]
     if lf:
         when = f"{local(lf['ts'])} (il y a {duration(now - lf['ts'])})" if lf["ts"] else "?"
@@ -194,7 +195,7 @@ def _render_cache(c: dict) -> list[str]:
     head = "- Désactivé (LEX360_NO_CACHE)" if c["disabled"] else "- Activé"
     if not c["exists"]:
         return [head + ", vide (aucun fichier)."]
-    head += (f" : {c['entries']} entrée(s), {size(c['bytes'])} sur {size(c['max_bytes'])} "
+    head += (f" : {counted(c['entries'], 'entrée')}, {size(c['bytes'])} sur {size(c['max_bytes'])} "
              f"(fichier {size(c['file_bytes'])})")
     lines = [head]
     if c["by_kind"]:
@@ -208,9 +209,9 @@ def _render_cache(c: dict) -> list[str]:
         parts.append(f"{hits / (hits + misses):.0%} des lectures servies par le cache "
                      f"({hits}/{hits + misses})")
     if cn.get("stale"):
-        parts.append(f"{cn['stale']} copie(s) périmée(s) servie(s) pendant une panne de Lexis")
+        parts.append(f"{counted(cn['stale'], 'copie périmée servie')} pendant une panne de Lexis")
     if cn.get("evicted"):
-        parts.append(f"{cn['evicted']} entrée(s) évincée(s) (plafond)")
+        parts.append(f"{counted(cn['evicted'], 'entrée évincée')} (plafond)")
     if parts:
         lines.append("- " + " ; ".join(parts))
     return lines

@@ -82,7 +82,7 @@ class TestArticle:
 
     def test_missing_annotation_part(self, notices):
         found = notices("lire_texte_legal", code="CPC", article="700", annotations="s1,s98,s99")
-        assert "introuvable(s) : s98, s99" in found
+        assert "2 parties d'annotation introuvables : s98, s99" in found
 
     def test_incomplete_history(self, notices, lexis):
         lexis.citations[ID_700] = 12

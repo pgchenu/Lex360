@@ -71,7 +71,7 @@ def court_label(name: str) -> str:
     # Un mot de la saisie dans un libellé : « Paris appel », « prudhommes de Lyon »…
     words = {w for w in key.split() if len(w) > 4} - {"tribunal", "conseil", "commission"}
     close += [k for k in _BY_KEY if words & set(k.split())]
-    near = list(dict.fromkeys(_BY_KEY[k] for k in close))[:5]
+    near = list(dict.fromkeys(_BY_KEY[k] for k in close))
     raise UserInputError(
         f"Juridiction « {name.strip()} » inconnue de Lexis : la recherche n'a pas été faite. "
         + (f"Libellés proches : {' ; '.join(near)}. " if near else "")

@@ -12,6 +12,7 @@ import re
 from dataclasses import dataclass, field
 
 from lex360.notices import anomaly, prepend
+from lex360.wording import agree
 
 HEADING_LINE_RE = re.compile(r"^(#{1,6})\s+\S")
 
@@ -119,7 +120,7 @@ def extract_sections(uids: list[str], by_uid: dict[str, HeadingNode]) -> str:
             empty.append(uid)
         parts.append(f"<!-- {uid} — {node.breadcrumb} -->\n{node.text}")
     return prepend([
-        anomaly(f"section(s) introuvable(s) dans ce document : {', '.join(missing)}. "
+        anomaly(f"{agree(len(missing), 'section introuvable')} dans ce document : {', '.join(missing)}. "
                 "Reprenez les `uid` de la table des matières (appel sans `sections`).") if missing else "",
         _empty_sections_notice(empty, by_uid),
     ], "\n\n---\n\n".join(parts))
@@ -137,5 +138,5 @@ def _empty_sections_notice(empty: list[str], by_uid: dict[str, HeadingNode]) -> 
     after = order[order.index(empty[-1]) + 1:][:1]
     if after and len({node.level for node in by_uid.values()}) == 1:
         return f"_Titre seul : {', '.join(empty)}. Le plan de ce document n'est pas hiérarchisé : le texte suit, à partir de {after[0]}._"
-    return anomaly(f"section(s) sans texte sous leur titre : {', '.join(empty)}."
+    return anomaly(f"{agree(len(empty), 'section')} sans texte sous {'leur' if len(empty) > 1 else 'son'} titre : {', '.join(empty)}."
                    + (f" Le texte se trouve peut-être dans la section suivante ({after[0]})." if after else ""))

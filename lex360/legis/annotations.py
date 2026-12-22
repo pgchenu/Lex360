@@ -7,6 +7,7 @@ import re
 from lex360.legis.html_text import para_text
 from lex360.legis.normalize import norm
 from lex360.notices import anomaly
+from lex360.wording import agree, counted
 
 _MODES_NONE = ("non", "aucune", "no", "none", "false")
 _RE_PARTS = re.compile(r"\s*s\d+(\s*,\s*s\d+)*\s*", re.I)  # « s3,s5 »
@@ -100,7 +101,8 @@ def missing_parts_notice(sections: list[dict], mode: str) -> str:
     missing = sorted(_part_numbers(mode) - {s["n"] for s in sections})
     if not missing:
         return ""
-    return anomaly(f"partie(s) d'annotation introuvable(s) : {', '.join(f's{n}' for n in missing)} (voir `annotations=\"plan\"`).")
+    return anomaly(f"{counted(len(missing), 'partie')} d'annotation {agree(len(missing), 'introuvable')} : "
+                   f"{', '.join(f's{n}' for n in missing)} (voir `annotations=\"plan\"`).")
 
 
 def _part_numbers(mode: str) -> set[int]:
@@ -114,7 +116,7 @@ def _format_matching(sections: list[dict], keyword: str) -> str:
     chosen = [s for s in sections if kw in norm(s["path"]) or kw in norm(s["text"])]
     if not chosen:
         return f"\nAucune section d'annotation ne contient « {keyword} » (essayez `annotations=\"plan\"`)."
-    return "\n".join([f" — filtre « {keyword} » : {len(chosen)} section(s)", *map(_format_section, chosen)])
+    return "\n".join([f" — filtre « {keyword} » : {counted(len(chosen), 'section')}", *map(_format_section, chosen)])
 
 
 def _format_plan(sections: list[dict]) -> str:

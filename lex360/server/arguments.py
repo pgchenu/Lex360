@@ -20,7 +20,8 @@ def _problem(error: Any) -> str:
     name, kind, context = f"`{error['loc'][0]}`" if error["loc"] else "Arguments", error["type"], error.get("ctx") or {}
     if kind == "missing":
         return f"{name} est obligatoire."
-    given = f"{name} : « {str(error.get('input'))[:80]} » n'est pas accepté"
+    value = str(error.get("input"))
+    given = f"{name} : « {value if len(value) <= 80 else value[:79] + '…'} » n'est pas accepté"
     if kind == "literal_error":
         return f"{given}. Valeurs : {context['expected'].replace(' or ', ', ')}."
     if kind == "greater_than_equal":

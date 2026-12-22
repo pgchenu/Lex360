@@ -23,10 +23,12 @@ from lex360.legis.search import hits, raw_search
 from lex360.legis.titles import own_nature, short_title
 from lex360.models import LegisTarget
 from lex360.notices import anomaly, prepend
-from lex360.search import find_typedoc
+from lex360.search import SEARCH_CAP, find_typedoc, missing_hits, total_label
+from lex360.wording import agree, counted, limited
 
-SEARCH_CAP = 10000  # plafond de `total` et de la pagination côté Lexis
-
+# Plafonds de `taille`.
+_MAX_DECISIONS = 25
+_MAX_DOCTRINE = 20
 _SORTS = {"pertinence": ("SCORE", "DESC"), "ancien": ("DOCUMENT_DATE", "ASC")}
 # Façon dont une décision écrit « article 17 de la loi n° … », selon la nature du texte.
 _OF_TEXT = {"loi": "de la loi", "loi organique": "de la loi", "loi constitutionnelle": "de la loi", "ordonnance": "de l'ordonnance",
@@ -48,8 +50,7 @@ def citing_decisions(client, *, code="", nature="", numero="", article="", nor="
         return failure_message(res)
     if t.kind not in ("article", "texte"):
         return "Indiquez un article précis (`code` + `article`) ou un texte (`nature` + `numero`)."
-    taille = max(1, min(int(taille), 25))
-    page = max(1, int(page))
+    (taille, limit_note), page = limited("taille", taille, _MAX_DECISIONS), max(1, int(page))
     filters = [{"name": "typeDoc", "values": ["JURISPRUDENCE"]}, {"name": "legiFiltre", "values": [t.id]}]
     if juridiction:
         filters.append({"name": "classeJuridiction", "values": [juridiction]})
@@ -60,11 +61,11 @@ def citing_decisions(client, *, code="", nature="", numero="", article="", nor="
     total = int((resp.get("data") or {}).get("total") or 0)
     head = _decisions_head(t, _criteria(juridiction, depuis, jusqua, q), total, page)
     found = hits(resp)
-    notices = [*res.notices, _missing_hits_notice(found, total, (page - 1) * taille), _article_notice(phrase)]
+    notices = [*res.notices, _missing_hits_notice(found, total, (page - 1) * taille, taille), _article_notice(phrase)]
     suite = ""
     if found and page * taille < min(total, SEARCH_CAP):
         suite = f"_Suite : même appel avec `page={page + 1}`. Lire une décision : `lire_decision(id)`._"
-    return prepend(notices, "\n".join(x for x in [head, *_decision_lines(found), suite] if x))
+    return prepend(notices, "\n".join(x for x in [head, *_decision_lines(found), limit_note, suite] if x))
 
 
 def _period(depuis: str, jusqua: str) -> dict:
@@ -111,25 +112,30 @@ def _decisions_head(t: LegisTarget, criteria: str, total: int, page: int) -> str
     if total >= SEARCH_CAP:
         return head + ("\n**≥ 10 000 décisions (plafond Lexis, liste NON exhaustive).** Cet article est cité par une très grande part de la "
                        "jurisprudence : restreignez avec `juridiction`, `depuis`/`jusqua` et surtout un mot-clé `q` (ex. q=\"référé provision\").")
-    return head + (f"\n{total} décision(s) — page {page}" if total else "\nAucune décision.")
+    return head + (f"\n{counted(total, 'décision')} — page {page}" if total else "\nAucune décision.")
 
 
 def _decision_lines(found: list[dict]) -> list[str]:
-    """Une ligne par décision ; les doublons (même titre) sont écartés."""
+    """Une ligne par décision, puis les ids écartés parce que leur titre est déjà dans la page."""
     seen: set[str] = set()
+    repeated: list[str] = []
     lines = []
     for h in found:
         d = h["source"].get("document") or {}
         j = h["source"].get("jurisprudence") or {}
         title = re.sub(r"\s+", " ", d.get("title") or "")
-        key = re.sub(r"[^a-z0-9]", "", norm(title))
+        key = re.sub(r"[^a-z0-9]", "", norm(title)) or h["id"]
         if key in seen:
+            repeated.append(f"`{h['id']}`")
             continue
         seen.add(key)
         analyse = "_1_" in h["id"] or j.get("typeJp", "").upper().startswith("ANALYSE")
         published = "BULL" in str(j.get("codePublication") or d.get("codePublication"))
         lines.append(f"- {title} — `{h['id']}`" + (" [analyse JurisData]" if analyse else "")
                      + (" [publié au Bulletin]" if published else ""))
+    if repeated:
+        n = len(repeated)
+        lines.append(f"_{counted(n, 'document')} de même titre qu'une décision ci-dessus, non {agree(n, 'répété')} : {', '.join(repeated)}._")
     return lines
 
 
@@ -143,7 +149,7 @@ def related_doctrine(client, *, code="", nature="", numero="", article="", nor="
     t = res.target
     if not t:
         return failure_message(res)
-    taille, page = max(1, min(int(taille), 20)), max(1, int(page))
+    (taille, limit_note), page = limited("taille", taille, _MAX_DOCTRINE), max(1, int(page))
     article_number = t.article if t.kind == "article" and t.code_label else None
     q = _doctrine_query(t)
     if not q:
@@ -154,12 +160,14 @@ def related_doctrine(client, *, code="", nature="", numero="", article="", nor="
     offset = window * 2 * taille
     resp = raw_search(client, q, [{"name": "typeDoc", "values": [api_type]}], size=taille * 2, offset=offset, cache_kind="graph")
     total = int((resp.get("data") or {}).get("total") or 0)
-    head = f"## Doctrine liée à {t.label}\n{total} résultat(s) plein texte (✓ = l'article figure dans les références citées du document)."
+    head = f"## Doctrine liée à {t.label}\n{total_label(total)} plein texte (✓ = l'article figure dans les références citées du document)."
     found = hits(resp)
     kept = _of_types(found, kept_types)
     if len(kept) < len(found):
         head += " Les documents d'un autre type que celui demandé ne sont pas montrés : une page peut être courte."
-    notices = [*res.notices, _missing_hits_notice(found, total, offset), _whole_text_notice(t)]
+    if limit_note:
+        head += f"\n{limit_note}"
+    notices = [*res.notices, _missing_hits_notice(found, total, offset, taille * 2), _whole_text_notice(t)]
     ranked = sorted(kept, key=lambda h: not _cites(h, article_number))  # tri stable : pertinence conservée
     shown = ranked[half * taille:][:taille]
     suite = f"_Suite : même appel avec `page={page + 1}`._ " if page * taille < min(total, SEARCH_CAP) else ""
@@ -202,11 +210,13 @@ def _whole_text_notice(t: LegisTarget) -> str:
                    "(la doctrine n'est pas indexée par article pour les textes non codifiés).")
 
 
-def _missing_hits_notice(found: list[dict], total: int, offset: int) -> str:
-    """Avis si Lexis annonce des résultats à cette page sans les renvoyer."""
-    if found or not offset < min(total, SEARCH_CAP):
+def _missing_hits_notice(found: list[dict], total: int, offset: int, size: int) -> str:
+    """Avis si Lexis annonce des résultats à cette page sans les renvoyer tous."""
+    missing = missing_hits(len(found), total, offset, size)
+    if not missing:
         return ""
-    return anomaly(f"Lexis annonce {total} résultats mais n'en a renvoyé aucun pour cette page : liste incomplète, à redemander.")
+    sent = f"n'en a renvoyé que {len(found)} sur {len(found) + missing}" if found else "n'en a renvoyé aucun"
+    return anomaly(f"Lexis annonce {counted(total, 'résultat')} mais {sent} pour cette page : liste incomplète, à redemander.")
 
 
 def _cites(h: dict, article_number: str | None) -> bool:

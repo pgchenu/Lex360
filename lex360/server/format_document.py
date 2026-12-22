@@ -6,9 +6,6 @@ from lex360.models import ms_to_datetime
 from lex360.notices import anomaly
 from lex360.server.format_fascicule import fascicule_date_kind, matricule
 
-_LINKS_PER_SECTION = 20
-
-
 # ── métadonnées ──
 
 def format_metadata(meta) -> str:
@@ -90,11 +87,9 @@ def format_links(sections: list) -> str:
     parts = []
     for section in sections:
         parts.append(f"## {section.title}\n")
-        for link in section.links[:_LINKS_PER_SECTION]:
+        for link in section.links:
             date_str = f" ({link.date_dt.strftime('%d/%m/%Y')})" if link.date_dt else ""
-            parts.append(f"- **{link.title}**{date_str}\n  `{link.doc_id}`")
-        if len(section.links) > _LINKS_PER_SECTION:
-            parts.append(f"_… et {len(section.links) - _LINKS_PER_SECTION} autres liens_")
+            parts.append(f"- **{link.title}**{date_str} `{link.doc_id}`")
         parts.append("")
     return "\n".join(parts)
 

@@ -7,7 +7,14 @@ import re
 from lex360.client import Lex360Client
 from lex360.exceptions import UserInputError
 from lex360.legis.normalize import norm
-from lex360.server.format_search import collection_counts, format_search_results
+from lex360.notices import prepend
+from lex360.server.format_search import (
+    collection_counts,
+    collections_line,
+    format_search_results,
+    missing_results_notice,
+)
+from lex360.wording import counted, first_shown
 
 _JCL_PREFIX = re.compile(r"^(juris[\s-]?classeur|jcl)\b\.?\s*")
 # Résultats examinés pour le filtre `collection` (filtre local : l'API n'a pas de filtre
@@ -38,6 +45,10 @@ def find_decision(client: Lex360Client, numero: str, *, strict: bool, limite: in
     if not re.search(r"\d", numero):
         raise UserInputError(f"« {numero} » n'est pas un numéro de décision. Exemples : 22-84.760, 2025-017611, 19/01466.")
     response = client.search_by_number(numero, strict=strict, size=limite)
+    return prepend([missing_results_notice(response.data)], _format_decisions(response))
+
+
+def _format_decisions(response) -> str:
     data = response.data
     if data.examined_first is None:
         return format_search_results(response)
@@ -45,7 +56,7 @@ def find_decision(client: Lex360Client, numero: str, *, strict: bool, limite: in
         return (f"Aucune décision portant ce numéro parmi les {data.examined_first} premiers résultats de Lexis, qui en a d'autres. "
                 "Vérifiez le numéro, ou voyez aussi les décisions qui le citent avec `strict=False`.")
     return format_search_results(response, header=(
-        f"**Au moins {data.total} résultats** (affichage des {len(data.hits)} premiers) : décisions portant ce numéro parmi "
+        f"**Au moins {counted(data.total, 'résultat')}** ({first_shown(len(data.hits))}) : décisions portant ce numéro parmi "
         f"les {data.examined_first} premiers résultats de Lexis, qui en a d'autres"))
 
 
@@ -71,19 +82,22 @@ def search_documents(
     filters = None
     if type_doc:
         filters = [{"name": "typeDoc", "values": [type_doc]}]
-    if not collection:
-        response = client.search(requete, filters=filters, sort=sort, size=limite)
-        return format_search_results(response)
-    response = client.search(requete, filters=filters, sort=sort, size=max(limite, COLLECTION_POOL))
-    seen = response.data.hits
-    if not seen:
-        return format_search_results(response)
+    response = client.search(requete, filters=filters, sort=sort, size=max(limite, COLLECTION_POOL) if collection else limite)
+    text = _format_collection(response, collection, limite) if collection and response.data.hits else format_search_results(response)
+    return prepend([missing_results_notice(response.data)], text)
+
+
+def _format_collection(response, collection: str, limite: int) -> str:
+    """Résultats de la collection demandée ; à défaut, les collections présentes."""
+    data, seen = response.data, response.data.hits
     kept = [h for h in seen if _in_collection(h, collection)]
-    response.data.hits = kept[:limite]
-    header = (f"**{len(kept)} résultat(s) de la collection « {collection} »** parmi les {len(seen)} premiers "
-              f"examinés (sur {response.data.total}) — filtre local")
+    data.hits = kept[:limite]
+    shown = f" ({first_shown(limite)})" if len(kept) > limite else ""
+    of_type = "" if data.examined is None else " du type demandé"
+    header = (f"**{counted(len(kept), 'résultat')} de la collection « {collection} »**{shown} parmi les {len(seen)} premiers{of_type} "
+              f"examinés (sur {data.total}{', tous types confondus' if of_type else ''}) — filtre local")
     if not kept:
         found = collection_counts(seen)
-        return header + ".\n" + ("Collections présentes : " + " ; ".join(f"{k} ({n})" for k, n in found[:8])
+        return header + ".\n" + (f"Collections présentes : {collections_line(found, 8)}"
                                  if found else "Aucune collection JurisClasseur dans ces résultats.")
-    return format_search_results(response, header=header)
+    return format_search_results(response, header=header, known=len(kept))

@@ -12,11 +12,13 @@ from lex360.exceptions import UserInputError
 from lex360.models import SearchHit, SearchResponse
 from lex360.transport import Transport
 from lex360.typography import clean
+from lex360.wording import counted
 
 # Borne « sans limite » de `from` : 1er janvier de l'an 1. « 0 » (1er janvier 1970) écartait en
 # silence tout ce qui est plus ancien, jusqu'à l'ordonnance de Villers-Cotterêts (1539) ; Lexis
 # refuse `null` (400) et la chaîne vide (500).
 EARLIEST_MS = "-62135596800000"
+SEARCH_CAP = 10000  # plafond de `total` et de la pagination côté Lexis
 
 # « JurisData n° 2025-017611 », « pourvoi n° 22-84.760 », « RG 19/01466 » : seul le numéro est cherché.
 _NUMBER_PREFIX_RE = re.compile(
@@ -78,6 +80,16 @@ def resolve_typedoc(value: str) -> TypeDoc:
     return found
 
 
+def missing_hits(received: int, total: int, offset: int, size: int) -> int:
+    """Résultats demandés et annoncés par Lexis (`total`), mais absents de sa réponse."""
+    return max(0, min(size, min(total, SEARCH_CAP) - offset) - received)
+
+
+def total_label(total: int) -> str:
+    """« 713 résultats » ; au plafond de Lexis, le nombre réel n'est pas connu."""
+    return "≥ 10 000 résultats (plafond Lexis)" if total >= SEARCH_CAP else counted(total, "résultat")
+
+
 def _resolve_filters(filters: list[dict[str, Any]] | None) -> tuple[list[dict[str, Any]], set[str]]:
     """(filtres pour l'API, types de résultats à garder ensuite ; vide : tous)."""
     resolved, keep = [], set()
@@ -112,7 +124,8 @@ def search(
     Endpoint : POST /api/recherche//search (double-slash intentionnel)
 
     Pour un sous-type que l'API ne filtre pas (ex : DOCTRINE_FASCICULE), les résultats sont
-    triés à la réception ; `data.examined` donne alors le nombre de résultats examinés.
+    triés à la réception ; `data.examined` donne alors le nombre de résultats examinés et
+    `data.matched` celui des résultats du bon type, dont `size` au plus sont gardés.
     """
     if date_to is None:
         date_to = str(int(time.time() * 1000))
@@ -141,10 +154,14 @@ def search(
 
     data = transport.post("/api/recherche//search", body)
     response = SearchResponse.model_validate(data)
+    found = response.data
+    found.received = len(found.hits)
+    found.missing = missing_hits(found.received, found.total, offset, api_size)
 
     if keep:
-        response.data.examined = len(response.data.hits)
-        response.data.hits = [h for h in response.data.hits if h.doc_type.upper() in keep][:size]
+        kept = [h for h in found.hits if h.doc_type.upper() in keep]
+        found.examined, found.matched = len(found.hits), len(kept)
+        found.hits = kept[:size]
 
     return response
 

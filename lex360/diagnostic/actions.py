@@ -17,6 +17,7 @@ from lex360.diagnostic.facts import (
 from lex360.diagnostic.findings import interpret
 from lex360.diagnostic.labels import home
 from lex360.diagnostic.report import render
+from lex360.wording import counted
 
 _last_probe: tuple[float, dict] | None = None  # dernier test de connexion (heure, résultat)
 
@@ -69,7 +70,7 @@ def maintenance(*, vider_cache: bool = False, effacer_journal: bool = False) -> 
     lines = []
     if effacer_journal:
         n = request_log.clear()
-        lines.append(f"Journal effacé : {n} entrée(s) supprimée(s) ({home(request_log.LOG_PATH)}).")
+        lines.append(f"Journal effacé : {counted(n, 'entrée supprimée')} ({home(request_log.LOG_PATH)}).")
     if vider_cache:
         from lex360.legis.fetch import clear_html_cache
         from lex360.legis.tree import clear_tree_cache, tree_dir
@@ -77,9 +78,9 @@ def maintenance(*, vider_cache: bool = False, effacer_journal: bool = False) -> 
         removed = disk_cache.clear()
         lines.append("❌ Cache non vidé : un autre programme l'utilise. Réessayez dans un instant."
                      if removed is None else
-                     f"Cache vidé : {removed} entrée(s) supprimée(s) ({home(disk_cache.CACHE_PATH)}).")
+                     f"Cache vidé : {counted(removed, 'entrée supprimée')} ({home(disk_cache.CACHE_PATH)}).")
         clear_html_cache()
         t = clear_tree_cache()
         if t:
-            lines.append(f"Arbres de codes supprimés : {t} fichier(s) ({home(tree_dir())}).")
+            lines.append(f"Arbres de codes supprimés : {counted(t, 'fichier')} ({home(tree_dir())}).")
     return "\n".join(lines)

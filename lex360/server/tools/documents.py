@@ -119,15 +119,15 @@ def metadata_document(doc_id: str) -> str:
         "Liens croisés d'une décision ou d'un document de doctrine : doctrine citant, décisions liées, "
         "textes visés dans les motifs. jurisprudence=True active le mode JP (commentaires, décisions dans le même sens). "
         "Peut échouer (délai dépassé côté Lexis) sur les articles de code très cités : pour un article, "
-        "utilisez jurisprudence_citant et doctrine_liee."
+        "utilisez jurisprudence_citant et doctrine_liee. Longue liste : `page=2` pour la suite."
     ),
 )
-def liens_document(doc_id: str, jurisprudence: bool = False) -> str:
+def liens_document(doc_id: str, jurisprudence: bool = False, page: int = 1) -> str:
     """Liens de navigation d'un document."""
     client = session.get_client()
     doc_id = legis.require_id(doc_id)
     legis.guard_links(client, doc_id)
-    return format_links(client.get_links(doc_id, jp=jurisprudence))
+    return paginate(format_links(client.get_links(doc_id, jp=jurisprudence)), DEFAULT_CAP, page)
 
 
 @tool(

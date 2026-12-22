@@ -181,8 +181,12 @@ class SearchData(LexisModel):
     total_text: str = Field(default="", alias="totalText")
     max_score: float = Field(default=0, alias="maxScore")
     hits: list[SearchHit] = Field(default_factory=list)
-    # Posé par lex360.search si `hits` a été filtré localement : résultats examinés.
+    # Posés par lex360.search : résultats reçus, et résultats annoncés à cette page mais absents.
+    received: int = 0
+    missing: int = 0
+    # Posés par lex360.search si `hits` a été filtré localement : résultats examinés, puis retenus.
     examined: int | None = None
+    matched: int | None = None
     # Posé par `search_by_number` si Lexis a d'autres résultats que ceux examinés : nombre examiné.
     examined_first: int | None = None
     combining: CombiningInfo | None = None

@@ -58,6 +58,6 @@ def is_expected(method: str, path: str, value: Any) -> bool:
     if _is_error(value):
         raise IncompleteResponseError(
             "Lexis 360 a répondu par un message d'erreur au lieu du contenu demandé. Réessayez "
-            "dans quelques secondes.", status_code=200, body=str(value)[:500],
+            "dans quelques secondes.", status_code=200, body=str(value),
         ).with_context(method=method, path=path)
     return False

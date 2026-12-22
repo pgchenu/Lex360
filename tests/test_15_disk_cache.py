@@ -521,6 +521,64 @@ class TestRobustness:
         assert disk_cache.lookup("remote").text == "là-bas"
 
 
+class TestNeverCut:
+    """Une copie est rendue en entier ou pas du tout."""
+
+    def test_eviction_removes_whole_entries(self, cache, clock, monkeypatch):
+        monkeypatch.setenv(disk_cache.ENV_MAX_MB, "1")
+        bodies = {f"k{i}": f"« {i} — œuvre » {os.urandom(50_000).hex()} fin n° {i}" for i in range(40)}
+        for key, text in bodies.items():
+            clock.advance(1)
+            assert disk_cache.store(key, "decision", text)
+        found = {key: entry.text for key in bodies if (entry := disk_cache.lookup(key))}
+        assert 0 < len(found) < len(bodies)
+        assert found == {key: bodies[key] for key in list(bodies)[-len(found):]}  # les plus récentes, à l'octet près
+        rows = disk_cache._connection().execute("SELECT key, size, length(body) FROM entries").fetchall()
+        assert {row[0] for row in rows} == set(found)
+        assert all(size == length + disk_cache._ENTRY_OVERHEAD for _, size, length in rows)
+
+    def test_error_during_the_write(self, cache, monkeypatch):
+        """La réponse est rendue ; après redémarrage, la copie manque, au lieu d'être partielle."""
+        real = disk_cache._bump
+
+        def broken(conn, name):
+            if name == "store":  # l'entrée est déjà insérée, la transaction reste ouverte
+                assert conn.in_transaction and conn.execute("SELECT COUNT(*) FROM entries").fetchone()[0] == 1
+                raise OSError("disque plein")
+            real(conn, name)
+
+        t = Scripted(res(SSE), res(SSE))
+        monkeypatch.setattr(disk_cache, "_bump", broken)
+        assert t.get_text(DECISION) == SSE
+        monkeypatch.setattr(disk_cache, "_bump", real)
+        disk_cache.reset_state()
+        assert disk_cache.stats()["entries"] == 0
+        assert t.get_text(DECISION) == t.get_text(DECISION) == SSE
+        assert len(t.calls) == 2 and disk_cache.stats()["entries"] == 1
+
+    @pytest.mark.parametrize("key", ["nouveau", "ancien"])
+    def test_process_killed_during_the_write(self, cache, key):
+        """Plusieurs Mo : SQLite a déjà écrit des pages sur le disque quand le processus meurt."""
+        old = "texte ancien " * 1000
+        assert disk_cache.store("ancien", "decision", old)
+        disk_cache.reset_state()
+        code = (
+            "import os, pathlib, sys\n"
+            "from lex360 import disk_cache\n"
+            "disk_cache.CACHE_PATH = pathlib.Path(sys.argv[1])\n"
+            "wal = pathlib.Path(sys.argv[1] + '-wal')\n"
+            "def die(conn, name):\n"
+            "    os._exit(9 if wal.stat().st_size > 1_000_000 else 1)\n"
+            "disk_cache._bump = die\n"
+            "disk_cache.store(sys.argv[2], 'decision', os.urandom(6_000_000).hex())\n"
+        )
+        env = {k: v for k, v in os.environ.items() if k not in (disk_cache.ENV_DISABLE, disk_cache.ENV_MAX_MB)}
+        assert subprocess.run([sys.executable, "-c", code, str(cache), key], env=env, timeout=60).returncode == 9
+        assert disk_cache.lookup("nouveau") is None
+        assert disk_cache.lookup("ancien").text == old
+        assert disk_cache.store(key, "decision", "suite") and disk_cache.lookup(key).text == "suite"
+
+
 # ── CLI ──
 
 class TestCli:
@@ -534,11 +592,11 @@ class TestCli:
         runner = CliRunner()
         out = runner.invoke(cli.main, ["diagnostic", "--hors-ligne"]).output
         assert "## Cache disque" in out
-        assert ": 2 entrée(s)" in out
+        assert ": 2 entrées, " in out
         assert "décisions 1 (1 à jour)" in out and "liens et citations 1 (1 à jour)" in out
         assert "des lectures servies par le cache (1/" in out
         out = runner.invoke(cli.main, ["diagnostic", "--vider-cache"]).output
-        assert "Cache vidé : 2 entrée(s)" in out
+        assert "Cache vidé : 2 entrées supprimées (" in out
         assert disk_cache.stats()["entries"] == 0
 
     def test_diagnostic_without_cache_file(self, cache):

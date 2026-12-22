@@ -102,13 +102,15 @@ def tool(*, title: str, description: str, network: bool = True, notice: bool = T
 
         @functools.wraps(fn)
         async def run_in_thread(**kwargs):
-            result = await anyio.to_thread.run_sync(
-                functools.partial(call, **kwargs), limiter=_limiter() if network else None)
-            # Annulé pendant le thread : run_sync (protégé jusqu'à la fin du thread) rend
-            # quand même le résultat. Sans ce point d'annulation, le SDK MCP tenterait une
-            # seconde réponse (« Request already responded to ») et le serveur s'arrêterait.
-            await anyio.lowlevel.checkpoint_if_cancelled()
-            return result
+            try:
+                return await anyio.to_thread.run_sync(
+                    functools.partial(call, **kwargs), limiter=_limiter() if network else None)
+            finally:
+                # Annulé pendant le thread : run_sync (protégé jusqu'à la fin du thread) rend
+                # quand même le résultat, ou l'exception d'un outil local. Sans ce point
+                # d'annulation, le SDK MCP (< 1.30.1) tenterait une seconde réponse (« Request
+                # already responded to ») et le serveur s'arrêterait.
+                await anyio.lowlevel.checkpoint_if_cancelled()
 
         mcp.tool(title=title, description=description, annotations=hints)(run_in_thread)
         return call

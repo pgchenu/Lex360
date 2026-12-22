@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from lex360.legis.annotations import format_annotations, missing_parts_notice
 from lex360.legis.article import parse_article_html
-from lex360.legis.cards import is_ended
+from lex360.legis.cards import is_ended, is_past
 from lex360.legis.fetch import fetch_html
 from lex360.legis.ids import legi_of
 from lex360.legis.normalize import check_date, iso_to_ms
@@ -59,10 +59,10 @@ def read_legal(client, *, code="", nature="", numero="", article="", date="", no
 def _read_code_article(client, t: LegisTarget, date: str, annotations: str, historique: bool) -> tuple[list[str], str]:
     """(avis, article en vigueur, ou à `date` si cette version est retrouvée ; sinon texte actuel, avec un avis)."""
     parsed = parse_article_html(fetch_html(client, t.id))
-    predates = bool(date and t.debut_ms and iso_to_ms(date) < t.debut_ms)
-    lookup = _known_versions(client, t, parsed["meta"]) if historique or predates else None
+    outside = _is_before(t, date) or _is_after(t, date)
+    lookup = _known_versions(client, t, parsed["meta"]) if historique or outside else None
     shown_id, notice = t.id, _date_notice(t, date)
-    if predates and lookup:
+    if outside and lookup:
         shown_id, notice = _version_to_show(t, lookup, date)
     elif historique and lookup and lookup.failure:
         notice = notice or anomaly(f"historique incomplet : {lookup.failure}.")
@@ -98,21 +98,32 @@ def _known_versions(client, t: LegisTarget, meta: dict) -> VersionLookup:
     return collect_versions(client, t, meta.get("lnf-branchversion") or meta.get("id-groupe"))
 
 
+def _is_before(t: LegisTarget, date: str) -> bool:
+    return bool(date and t.debut_ms and iso_to_ms(date) < t.debut_ms)
+
+
+def _is_after(t: LegisTarget, date: str) -> bool:
+    """Vrai si la version visée ne s'applique plus à `date` (sa fin peut être à venir, mais déjà connue)."""
+    return bool(date and is_ended(t) and iso_to_ms(date) >= (t.fin_ms or 0))
+
+
 def _date_notice(t: LegisTarget, date: str) -> str:
     """Avis si la version lue n'est pas, ou n'est pas sûrement, celle en vigueur à `date`."""
     if date and not t.debut_ms:
         return anomaly(f"Lexis ne donne pas la date d'entrée en vigueur de cette version : rien ne prouve qu'elle s'appliquait au {date}. "
                        + LEGIFRANCE_HINT)
-    if date and is_ended(t) and iso_to_ms(date) >= (t.fin_ms or 0):
+    if not _is_after(t, date):
+        return ""
+    if is_past(t):
         return anomaly(f"cette version est abrogée ou remplacée depuis le {t.fin} : elle ne s'appliquait plus au {date}. " + LEGIFRANCE_HINT)
-    return ""
+    return anomaly(f"cette version cesse de s'appliquer le {t.fin} : ce n'est pas le texte applicable au {date}. " + LEGIFRANCE_HINT)
 
 
 def _version_to_show(t: LegisTarget, lookup: VersionLookup, date: str) -> tuple[str, str]:
     """(id de la version en vigueur à `date`, réserve éventuelle) ; sinon (id de la version actuelle, avis)."""
     version, why = version_at(lookup, date)
     if version is None:
-        return t.id, _unavailable_version_notice(t, lookup, date, why)
+        return t.id, _date_notice(t, date) if _is_after(t, date) else _unavailable_version_notice(t, lookup, date, why)
     return version.id, anomaly(f"version au {date} incertaine : {why}. {LEGIFRANCE_HINT}") if why else ""
 
 
@@ -148,7 +159,7 @@ def _read_uncodified(client, t: LegisTarget, article: str, date: str) -> tuple[l
     if not arts:  # circulaire, texte sans articles… : rendu en entier plutôt qu'un plan vide
         if article:
             notices.append(anomaly(f"article {article} introuvable : aucun article n'a été repéré dans ce texte, rendu en entier."))
-        text = html_to_markdown(html)
+        text = html_to_markdown(html, keep_breaks=True)
         notices.append("" if text else EMPTY_DOCUMENT)
         out += ["", text]
     elif article:
@@ -178,5 +189,5 @@ def _article_lines(arts: dict[str, str], outline: list[str], article: str) -> li
 def _read_convention(client, t: LegisTarget, article: str, date: str) -> tuple[list[str], str]:
     ignored = " et ".join(name for name, value in (("`article`", article), ("`date`", date)) if value)
     notice = anomaly(f"{ignored} sans effet sur une convention collective : elle est rendue en entier, dans sa version courante.") if ignored else ""
-    text = html_to_markdown(fetch_html(client, t.id))
+    text = html_to_markdown(fetch_html(client, t.id), keep_breaks=True)
     return [notice, "" if text else EMPTY_DOCUMENT], f"## {t.label}\n`{t.id}`\n\n{text}"

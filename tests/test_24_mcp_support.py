@@ -128,6 +128,14 @@ class TestDiagnostic:
             mcp.call("lire_decision", doc_id=ID_DECISION)
         assert "Échecs fréquents sur « contenu » ces dernières 24 h : 100% (5/5)" in mcp.call("diagnostic")
 
+    def test_missing_documents_are_not_failures(self, mcp, lexis, user_files):
+        """La recherche des versions d'un article finit par un 404 : ce n'est pas une panne de Lexis."""
+        for n in range(12):
+            mcp.call("metadata_document", doc_id=f"JP_ABSENT_{n}")
+        out = mcp.call("diagnostic", test_reseau=False)
+        assert "Échecs fréquents" not in out and "Dernier échec" not in out
+        assert "(documents introuvables : 12)" in out
+
     def test_reading_keeps_local_data(self, mcp, user_files):
         mcp.call("lire_decision", doc_id=ID_DECISION)
         mcp.call("diagnostic")

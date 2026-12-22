@@ -53,11 +53,15 @@ def read(mcp) -> str:
     ("lire_decision", {}, "doc_id"),
     ("rechercher", {"requete": "x", "limite": "beaucoup"}, "limite"),
     ("lire_texte_legal", {"nature": "bulle", "numero": "1"}, "'convention collective'"),  # valeurs admises
-    ("lire_doctrine", {"doc_id": "EN_X", "sections": 3}, "sections"),
+    ("lire_doctrine", {"doc_id": "EN_X", "sections": 3}, "`sections` : « 3 » n'est pas accepté : il faut une liste."),
+    ("rechercher", {"requete": "x", "limite": 0}, "`limite` : « 0 » n'est pas accepté (minimum 1)."),
+    ("rechercher", {"requete": "x", "tri": "recent"}, "`tri` : « recent » n'est pas accepté. Valeurs : 'pertinence'"),
 ])
 def test_invalid_arguments(mcp, lexis, tool, args, message):
+    """Message français, sans le texte brut de Pydantic ni son lien."""
     out = mcp.refused(tool, **args)
-    assert f"Error executing tool {tool}" in out and message in out
+    assert f"Appel de `{tool}` refusé, l'outil n'a pas été exécuté." in out and message in out
+    assert "validation error" not in out and "pydantic" not in out
     assert not lexis.requests
 
 

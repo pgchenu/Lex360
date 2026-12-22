@@ -266,7 +266,8 @@ class FakeLexis:
             case "GET", "/api/document/records":
                 if doc_id in self.streams:
                     return Resp(200, self.streams[doc_id])
-                return Resp(200, sse_stream(self.documents[doc_id])) if doc_id in self.documents else Resp(404, "")
+                # Un id inexistant donne ici 500, comme une panne ; seul /metadata répond 404.
+                return Resp(200, sse_stream(self.documents[doc_id])) if doc_id in self.documents else Resp(500, "{}")
             case "GET", "/api/document/metadata":
                 return _found(self.metadata, doc_id)
             case "GET", "/api/navigation/codes":

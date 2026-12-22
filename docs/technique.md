@@ -49,6 +49,7 @@ Package Python `lex360` (Python >= 3.12, dépendances : `curl_cffi`, `pydantic`,
 | `lex360/update_check.py` | Avis de nouvelle version publiée sur GitHub, ajouté en fin de réponse des outils (voir [Avis de mise à jour](#avis-de-mise-à-jour)) |
 | `lex360/request_log.py` | Journal local borné et sans donnée personnelle des requêtes Lexis 360 (voir [Journal des requêtes](#journal-des-requêtes)) |
 | `lex360/disk_cache.py` | Cache disque SQLite des réponses brutes de Lexis, durée de fraîcheur par type de contenu, copie périmée servie pendant une panne (voir [Cache disque](#cache-disque)) |
+| `lex360/typography.py` | Apostrophes, guillemets, tirets et espaces d’une saisie ramenés à une forme unique (`clean`), avant toute comparaison |
 | `lex360/notices.py` | Avis « ⚠ Anomalie : … » en tête d’une réponse inhabituelle ou incomplète (voir [Avis d’anomalie](#avis-danomalie)) |
 | `lex360/diagnostic/` | Rapport de diagnostic commun à l’outil MCP `diagnostic` et à `lex360 diagnostic` : version, certificats, jeton, test de connexion, journal, cache, réglages, interprétation (voir [Diagnostic et signalement](#diagnostic-et-signalement)) |
 | `lex360/issue_report.py` | Outil `signaler_probleme` : lien GitHub « nouvelle issue » pré-rempli avec le diagnostic |
@@ -63,7 +64,7 @@ Package Python `lex360` (Python >= 3.12, dépendances : `curl_cffi`, `pydantic`,
 
 | Module | Rôle |
 |--------|------|
-| `app.py` | Instance FastMCP (`StrictFastMCP`, qui refuse un paramètre inconnu) et instructions du serveur |
+| `app.py`, `arguments.py` | Instance FastMCP (`StrictFastMCP`, qui refuse un paramètre inconnu) et instructions du serveur ; message français d’une valeur refusée par le schéma |
 | `tooling.py` | Décorateur `tool` : exécution dans un thread, limiteur, erreurs, avis de mise à jour, note de copie périmée |
 | `session.py` | Client Lexis unique du processus |
 | `errors.py` | Exception → message français, indice OpenLégi, invitation à lancer le diagnostic |
@@ -85,6 +86,7 @@ Package Python `lex360` (Python >= 3.12, dépendances : `curl_cffi`, `pydantic`,
 | `versions.py`, `links_graph.py` | Versions datées d’un article ; garde-fous autour de `/links` |
 | `uncodified.py`, `outline.py`, `tree.py` | Textes non codifiés, plans, arbre d’un code (cache mémoire, et 7 jours dans `~/.lex360/cache` : 20 fichiers au plus, en 0600 ; rien avec `LEX360_NO_CACHE`) |
 | `citing.py`, `cards.py` | Jurisprudence et doctrine citantes, présentation des résultats |
+| `courts.py` | Libellés de juridiction de Lexis et abréviations ; un nom inconnu est refusé avec les plus proches |
 
 `lex360/transport/` :
 
@@ -130,7 +132,8 @@ Une réponse inhabituelle ou incomplète le dit, au lieu d’avoir l’air norma
 | Sections, paragraphes `§ n` ou parties d’annotation demandés mais absents, vides, ou au-delà du plafond | `text/toc.py`, `text/fascicule.py`, `legis/annotations.py` |
 | NOTA présente dans la page mais non rendue ; annotations illisibles | `legis/article.py` |
 | Référence incertaine, champ ignoré parce qu’un autre l’emporte | `legis/resolution.py` (`Resolution.doubt`) |
-| Version à une date introuvable ou incertaine, abrogée à cette date ; historique incomplet ; `date` ou `article` sans effet | `legis/reading.py` |
+| Version à une date introuvable ou incertaine, abrogée ou remplacée à cette date ; historique incomplet ; `date` ou `article` sans effet | `legis/reading.py` |
+| Décisions citant l’article d’une loi, cherché de façon approchée ou non pris en compte | `legis/citing.py` |
 | Résultats annoncés par Lexis mais non renvoyés ; type absent des premiers résultats (tri à la réception) | `format_search.py`, `legis/citing.py` |
 | Copie en cache servie pendant une panne | `disk_cache.stale_note` |
 
@@ -213,13 +216,15 @@ Un paramètre refusé ne déclenche aucune requête vers Lexis.
 - **Identifiants** (`doc_id`, `id`, `noeud`) : l’identifiant devient un morceau de l’URL appelée avec le jeton de l’utilisateur. Sans contrôle, `../../user/whoami` atteignait un autre point d’accès de Lexis. `legis.require_id` n’accepte que la forme d’un identifiant Lexis (`EN_…`, `LG_…`, `SLD-…` : lettres, chiffres, `_` et `-`) ou Légifrance (`LEGIARTI…`), décrite dans `lex360/doc_ids.py` ; les espaces et guillemets d’un copier-coller sont retirés. Le contrôle porte sur la forme et non sur une liste de préfixes, car Lexis en emploie que Lex360 ne connaît pas. En second rempart, `build_url` refuse tout chemin qui contiendrait autre chose. Un nouvel outil qui reçoit un identifiant doit appeler `require_id` ; `tests/test_25_mcp_errors.py` échoue si un paramètre d’identifiant n’y est pas couvert.
 - **Paramètre inconnu** : le SDK MCP l’ignore en silence. Avec `date_version="2015-01-01"` au lieu de `date`, l’outil rendait donc la version actuelle d’un article sans le dire. `StrictFastMCP` (`lex360/server/app.py`) refuse l’appel en nommant le paramètre fautif et ceux qui sont acceptés, et déclare `additionalProperties: false` dans les schémas. Un refus plutôt qu’un avis : un agent se corrige en un appel, alors qu’un avis peut se perdre sous un texte juridique qui a l’air valable. Les métadonnées d’un client passent par `_meta`, hors des paramètres, et ne sont pas touchées.
 
+- **Valeur refusée par le schéma** (`limite=0`, `nature="traité"`) : `lex360/server/arguments.py` traduit l’erreur de Pydantic en un message français qui donne les valeurs admises. `nature` est lue sans tenir compte de la casse ni des accents.
+
 ### Recherche
 
 | Outil | Paramètres | Description |
 |-------|-----------|-------------|
 | `guide` | `contexte_juridique: str = ""` | Recommande les outils selon le contexte juridique (à appeler en premier) et rappelle la méthode « JurisClasseur d’abord » (fascicule, puis textes en vigueur, jurisprudence, revues). Sans argument : panorama général. |
 | `rechercher` | `requete: str`, `type_doc: str = ""`, `limite: int = 10` (1 à 50), `tri = "pertinence"` ou `"date"`, `collection: str = ""` | Recherche full-text. `type_doc` : `JURISPRUDENCE`, `DOCTRINE`, `REVUES`, `FICHES_PRATIQUES`, `CODES`, `LEGISLATION_FRANCAISE`, `JORF`, `CONVENTION_COLLECTIVE` (casse, accents, espaces et singulier acceptés ; les codes affichés dans les résultats, `SOURCES_CODE`, `DOCTRINE_FASCICULE`…, et les noms courants, « fascicule », « fiche pratique », sont convertis par `search.TYPEDOC_ALIASES`, seule table d’alias ; fascicules et synthèses, que l’API ne sait pas filtrer, sont triés à la réception). Tri par `pertinence` ou `date`. Retourne titre, type, date et `doc_id` ; pour la doctrine, aussi la collection (`encyclo.codePublicationLabel`), le n° de fascicule (`encyclo.matricule`, sinon `document.signatures`), les auteurs (3 au plus), la date d’un fascicule libellée « publié le » ou « mis à jour le » (même règle que `metadata_document`, avec en plus `taxo.contrib_date`, date exacte de première publication présente dans les résultats de recherche ; sans donnée, date sans libellé), la revue et son numéro pour un article de revue, et en tête les collections représentées. `collection` (libellé même partiel, sans accents ni préfixe « JurisClasseur »/« JCl. », ou code `ENOI_…`) : **filtre local** sur les 50 premiers résultats (implique `type_doc=DOCTRINE`) — aucun filtre API par collection d’encyclopédie n’est documenté, et la réponse de `/search` ne contient pas les agrégats demandés (`CODEPUBLICATIONENCYCLO` reste inexploité). |
-| `rechercher_decision` | `numero: str`, `strict: bool = True` | Recherche par numéro : pourvoi (`22-84.760`), JurisData (`2025-017611`), RG (`19/01466`). `strict=True` ne garde que les décisions portant ce numéro ; `False` inclut celles qui le citent. |
+| `rechercher_decision` | `numero: str`, `strict: bool = True`, `limite: int = 10` (1 à 50) | Recherche par numéro : pourvoi (`22-84.760`), JurisData (`2025-017611`), RG (`19/01466`), avec ou sans préfixe (« JurisData n° »). Un numéro JurisData est lu dans `jurisprudence.numeroJurisprudence` et `document.ror`. `strict=True` ne garde que les décisions portant ce numéro ; `False` inclut celles qui le citent. |
 
 ### Législation et réglementation
 
@@ -253,7 +258,7 @@ Champs communs de ciblage (tous optionnels, aucun obligatoire individuellement) 
 |-------|-----------|-------------|
 | `liens_document` | `doc_id: str`, `jurisprudence: bool = False` | Doctrine citant, décisions liées, textes visés, articles connexes. `jurisprudence=True` active le mode JP (commentaires, décisions dans le même sens). Pour un article de code très cité, l’appel peut échouer côté Lexis : utiliser `jurisprudence_citant` / `doctrine_liee`. |
 | `frise_chronologique` | `doc_id: str` | Parcours procédural de l’affaire (TGI, CA, Cass.) avec dates, solutions, numéros. |
-| `table_des_matieres` | `doc_id: str` | Arborescence des sections d’un document de doctrine (fascicule, fiche pratique). Pour un code ou un texte : `plan_texte`. |
+| `table_des_matieres` | `doc_id: str` | Arborescence des sections d’un document de doctrine (fascicule, fiche pratique), lue sous la clé `root` de la réponse (`[]` pour une décision, qui n’en a pas). Pour un code ou un texte : `plan_texte`. |
 
 ### Diagnostic et signalement
 
@@ -512,7 +517,7 @@ Pour mesurer le comportement réel de Lexis 360 (latences, nouvelles tentatives,
 - **Jamais écrit** : URL, chemin, identifiants de documents, paramètres de requête, termes de recherche, corps de requête, en-têtes, jetons, noms d’utilisateur, chemins personnels (les utilisateurs sont des avocats : une requête ou un `doc_id` peut révéler une affaire client).
 - **Taille** : au plus 500 entrées et ~256 Ko ; au-delà, le fichier est réécrit en ne gardant que les 400 dernières entrées (remplacement atomique, verrou interne, aucune donnée synchronisée sur disque). Fichier en 0600 dans `~/.lex360` en 0700 (un ancien journal 0644 est resserré à l’écriture suivante). Le journal ne lève jamais d’exception dans le chemin des requêtes. Il est écrit depuis les threads de travail des outils (voir [Appels d’outils concurrents](#appels-doutils-concurrents)) : son verrou ne couvre que l’écriture du fichier, sans autre verrou pris pendant ce temps.
 - **Désactivation** : `LEX360_NO_REQUEST_LOG=1` (dans Claude Desktop : interrupteur « Désactiver le journal des requêtes » des réglages de l’extension, voir [Réglages de l’extension](#réglages-de-lextension-claude-desktop)). Les tests la définissent pour toute la session (`tests/conftest.py`) et pointent le journal vers un dossier temporaire ; `tests/test_14_request_log.py` la retire pour ses propres tests.
-- **Lecture** : la section « Journal des requêtes » du [diagnostic](#diagnostic-et-signalement) (outil `diagnostic` ou `lex360 diagnostic`) donne le nombre d’entrées, la période, les dernières 24 h, et par politique le taux de succès, les durées p50/p95/max, la part de requêtes relancées et les échecs, puis le dernier échec ; `effacer_donnees_locales(effacer_journal=True)` ou `lex360 diagnostic --effacer` supprime le journal.
+- **Lecture** : la section « Journal des requêtes » du [diagnostic](#diagnostic-et-signalement) (outil `diagnostic` ou `lex360 diagnostic`) donne le nombre d’entrées, la période, les dernières 24 h, et par politique le taux de succès, les durées p50/p95/max, la part de requêtes relancées et les échecs, puis le dernier échec (un 404 est compté à part, « documents introuvables » : la recherche des anciennes versions d’un article s’arrête sur un id inexistant) ; `effacer_donnees_locales(effacer_journal=True)` ou `lex360 diagnostic --effacer` supprime le journal.
 
 ## Cache disque
 

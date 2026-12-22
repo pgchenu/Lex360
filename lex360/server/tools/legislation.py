@@ -1,10 +1,11 @@
 """Outils de législation : textes, plans, décisions et doctrine liées, table des codes."""
 
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal, get_args
 
-from pydantic import Field
+from pydantic import BeforeValidator, Field
 
 from lex360 import legis
+from lex360.legis.normalize import norm
 from lex360.server import session
 from lex360.server.tooling import tool
 
@@ -15,7 +16,16 @@ Nature = Literal[
     "arrêté", "circulaire", "instruction", "convention collective",
 ]
 _P_CODE = Annotated[str, Field(description="Libellé exact d'un code (voir `lister_codes`), ex. « Code civil », « Code du travail ». Abréviations usuelles acceptées (C. civ., CPC, CSP…).")]
-_P_NATURE = Annotated[Nature | None, Field(description="Nature d'un texte non codifié (avec `numero`).")]
+
+
+def _read_nature(value: Any) -> Any:
+    """« Loi », « decret », « DÉCRET » → valeur de la liste ; une autre valeur est laissée telle quelle, donc refusée."""
+    if not isinstance(value, str):
+        return value
+    return next((n for n in get_args(Nature) if norm(n) == norm(value)), value) if value.strip() else None
+
+
+_P_NATURE = Annotated[Nature | None, BeforeValidator(_read_nature), Field(description="Nature d'un texte non codifié (avec `numero`).")]
 _P_NUMERO = Annotated[str, Field(description="Numéro du texte, ex. « 2016-1691 » ; pour une convention collective, son IDCC (« 1486 »).")]
 _P_ARTICLE = Annotated[str, Field(description="Numéro d'article, ex. « 1240 », « L. 1234-9 », « R. 123-4 », « 17 ».")]
 _P_NOR = Annotated[str, Field(description="Numéro NOR d'un texte, ex. « ECFM1605542L ».")]
@@ -95,6 +105,8 @@ def plan_texte(
         "ATTENTION : les articles très cités (700 CPC, 1240 C. civ., L. 1235-3 C. trav., art. 37 loi 1991…) dépassent le "
         "plafond de 10 000 décisions : la liste n'est alors PAS exhaustive ; restreignez avec `juridiction` (Cour de cassation, "
         "Cour d'appel, Conseil d'État, Tribunal judiciaire, Conseil de prud'hommes…), `depuis`/`jusqua` (AAAA-MM-JJ) et un mot-clé `q`. "
+        "Article de code : toutes ses versions sont mêlées (vérifiez laquelle la décision applique). Article d'une loi ou d'un "
+        "décret : Lexis ne relie que le texte entier, l'article est cherché dans les mots de la décision, donc de façon approchée. "
         "`tri` : \"date\" (défaut), \"ancien\", \"pertinence\". Lire une décision : lire_decision(id)."
     ),
 )

@@ -15,22 +15,35 @@ from lex360.text.dom import (
     own_text,
 )
 
-# Correspondance heading → niveau Markdown
-_HEADING_LEVELS = {"h1": "#", "h2": "##", "h3": "###", "h4": "####", "h5": "#####", "h6": "######"}
+_HEADINGS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})
+# Niveau d'un titre de fascicule : dans sa classe, tous étant des <h2> (« titleLvl3 » pour « 1° »).
+# « textAlignCentertitleLvl3 » : note de mise à jour (« § 22 … ») placée dans une section de niveau 3.
+_TITLE_LEVEL_RE = re.compile(r"(textAlignCenter)?titleLvl([1-5])\b")
+
+# Place d'un <br> gardé (caractère à usage privé, jamais dans un texte de Lexis)
+_BREAK = "\ue000"
 
 # Mise en forme inline rendue en Markdown ; les autres éléments ne gardent que leur texte
 _INLINE_MARKS = {"b": "**{}**", "strong": "**{}**", "i": "*{}*", "em": "*{}*", "sup": "^{}"}
 
 
-def html_to_markdown(html: str) -> str:
+def html_to_markdown(html: str, *, keep_breaks: bool = False) -> str:
     """
     Convertit du HTML/XML Lexis 360 en Markdown lisible.
 
     Adapté pour les contenus structurés : fascicules JurisClasseur,
     articles de revue, synthèses, fiches pratiques.
     Préserve les titres, listes, gras/italique, liens et notes.
+
+    `keep_breaks` : chaque <br> sépare deux paragraphes, au lieu de valoir une espace. C'est le cas
+    des textes de loi, où il sépare souvent les alinéas (« al. 2 » doit rester repérable) ; dans la
+    doctrine, il coupe seulement des lignes.
     """
     soup = clean_soup(html)
+    if keep_breaks:
+        for br in soup.find_all("br"):
+            if br.find_parent(["table", "li", "blockquote", *_HEADINGS]) is None:
+                br.replace_with(_BREAK)
 
     # Trouver le body ou le contenu principal
     body = soup.find("body") or soup
@@ -38,7 +51,7 @@ def html_to_markdown(html: str) -> str:
     parts: list[str] = []
     _walk(body, parts)
 
-    text = "\n".join(parts)
+    text = re.sub(rf"\s*(?:{_BREAK}\s*)+", "\n\n", "\n".join(parts))
     # Normaliser les sauts de ligne excessifs
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()
@@ -71,10 +84,10 @@ def _add_orphan_text(text: str, parts: list[str]) -> None:
 def _add_element(tag: Tag, parts: list[str]) -> None:
     """Ajoute un élément de niveau bloc, selon sa nature."""
     name = tag.name
-    if name in _HEADING_LEVELS:
+    if name in _HEADINGS:
         text = flat_text(tag)
         if text:
-            parts.extend(["", f"{_HEADING_LEVELS[name]} {text}", ""])
+            parts.extend(["", _heading_line(tag, text), ""])
     elif name in ("ul", "ol"):
         _add_list(tag, parts)
         parts.append("")
@@ -89,10 +102,24 @@ def _add_element(tag: Tag, parts: list[str]) -> None:
         # Paragraphe, ou div/section avec uniquement du contenu inline
         text = _inline_text(tag)
         if text:
-            parts.extend([text, ""])
+            # Après un texte orphelin, sans ligne vide, les deux ne feraient qu'un paragraphe
+            parts.extend(["", text, ""] if parts and parts[-1] else [text, ""])
     else:
         # Conteneurs avec sous-blocs : descendre récursivement
         _walk(tag, parts)
+
+
+def _heading_line(tag: Tag, text: str) -> str:
+    """Ligne de titre, au niveau donné par sa classe, à défaut par sa balise.
+
+    Un encadré (« Attention », « Conseil pratique ») est un <h1> placé au milieu d'un paragraphe : ce
+    n'est pas une section, qui couperait celle où il se trouve."""
+    classes = " ".join(tag.get("class") or [])
+    if "titleWithIcon" in classes:
+        return f"**{text}**"
+    m = _TITLE_LEVEL_RE.search(classes)
+    level = int(m.group(2)) + bool(m.group(1)) if m else int(tag.name[1])
+    return f"{'#' * level} {text}"
 
 
 def _block_text(tag: Tag) -> str:
@@ -147,9 +174,16 @@ def _inline_element(tag: Tag) -> str:
     mark = _INLINE_MARKS.get(tag.name)
     if mark is None:
         return inner  # span, a, cite, abbr, etc. → texte inline direct
-    lead = " " if inner[:1].isspace() else ""
-    trail = " " if inner[-1:].isspace() else ""
-    return lead + mark.format(inner.strip()) + trail
+    # Une mise en forme Markdown ne peut pas enjamber un saut de paragraphe : répétée de part et d'autre.
+    return _BREAK.join(_marked(line, mark) for line in inner.split(_BREAK))
+
+
+def _marked(text: str, mark: str) -> str:
+    if not text.strip():
+        return text
+    lead = " " if text[:1].isspace() else ""
+    trail = " " if text[-1:].isspace() else ""
+    return lead + mark.format(text.strip()) + trail
 
 
 # ---------------------------------------------------------------------------

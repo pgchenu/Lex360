@@ -79,6 +79,16 @@ def test_decision_by_number(live_mcp):
     assert "JURISPRUDENCE" in out and ids(out)
 
 
+def test_decision_by_jurisdata_number(live_mcp):
+    """L'exemple donné par la description de l'outil."""
+    assert "JP_KODCASS-0540779_1_0KRH" in ids(live_mcp.call("rechercher_decision", numero="2025-017611"))
+
+
+def test_decision_older_than_1970(live_mcp):
+    """Van Gend en Loos (1963) : la recherche partait du 1er janvier 1970."""
+    assert "EU_KED-11168891_0ODD" in ids(live_mcp.call("rechercher_decision", numero="26-62"))
+
+
 # ── documents ──
 
 def test_decision_metadata(live_mcp):
@@ -106,10 +116,15 @@ def test_fascicule_plan_then_section(live_mcp):
     # Le graphe de Lexis peut répondre vide : on ne fige pas le contenu, seulement l'absence d'erreur.
     ("liens_document", {"doc_id": ID_DECISION, "jurisprudence": True}),
     ("frise_chronologique", {"doc_id": ID_DECISION}),
-    ("table_des_matieres", {"doc_id": ID_FASCICULE}),
 ])
 def test_navigation(live_mcp, tool, args):
     assert not live_mcp.call(tool, **args).startswith("❌")
+
+
+def test_table_of_contents_has_entries(live_mcp):
+    """Lexis met le plan sous `root` : lu ailleurs, il ne restait que le titre."""
+    out = live_mcp.call("table_des_matieres", doc_id=ID_FASCICULE)
+    assert "Anomalie" not in out and len([line for line in out.split("\n") if line.strip().startswith("- ")]) > 5, out[:500]
 
 
 # ── législation : un cas réel par chemin de résolution ──
@@ -152,6 +167,14 @@ def test_consommation_plan_drilldown_to_article(live_mcp):
 def test_sapin_ii_article_17(live_mcp):
     out = live_mcp.call("lire_texte_legal", nature="loi", numero="2016-1691", article="17")
     assert "prévenir et à détecter la commission" in out and "ECFM1605542L" in out
+
+
+@pytest.mark.parametrize("nature, numero, legi", [
+    ("loi", "89-462", "JORFTEXT000000509310"), ("loi", "65-557", "JORFTEXT000000880200")])
+def test_older_law_by_number(live_mcp, nature, numero, legi):
+    """Une loi ancienne est noyée parmi les textes récents qui la citent, sauf à chercher dans son année."""
+    out = live_mcp.call("lire_texte_legal", nature=nature, numero=numero)
+    assert legi in out.split("\n")[1], out[:500]
 
 
 def test_ordonnance_2016_131_article_9_not_ratification_law(live_mcp):

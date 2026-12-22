@@ -14,6 +14,13 @@ def para_text(el) -> str:
     return s.replace(" .", ".").replace(" ,", ",").replace(" )", ")").replace("( ", "(")
 
 
+def para_lines(el) -> list[str]:
+    """Lignes d'un paragraphe, coupé à chaque <br> (« Modifié par… », « Abrogé par… ») ; `el` est modifié."""
+    for br in el.find_all("br"):
+        br.replace_with("|br|")
+    return [line for part in para_text(el).split("|br|") if (line := part.strip())]
+
+
 def html_block_text(fragment: str) -> str:
     """Texte d'un fragment HTML : paragraphes et <br> -> sauts de ligne, le reste en ligne."""
     frag = re.sub(r"<br\s*/?>", "\n", fragment)

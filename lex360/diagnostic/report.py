@@ -172,6 +172,8 @@ def _policy_table(policies: dict[str, dict]) -> list[str]:
     for name, p in policies.items():
         fails = ", ".join(f"{outcome_label(k.split(' ')[0], _status_of(k))} ×{n}"
                           for k, n in sorted(p["failures"].items())) or "—"
+        if p["not_found"]:  # comptés parmi les succès : Lexis a répondu
+            fails += f" (documents introuvables : {p['not_found']})"
         lines.append(f"| {POLICY_LABELS.get(name, name)} | {p['count']} | {p['success_rate']:.0%} | "
                      f"{p['p50']:.2f} s | {p['p95']:.2f} s | {p['max']:.2f} s | "
                      f"{p['retry_share']:.0%} | {fails} |")

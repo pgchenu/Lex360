@@ -157,11 +157,21 @@ def _failure_key(entry: dict) -> str:
     return outcome or "erreur"
 
 
+def is_not_found(entry: dict) -> bool:
+    """Document inexistant (404) : une réponse de Lexis, pas un échec. C'est ainsi, par exemple, que
+    la recherche des versions d'un article voit la fin d'une série d'identifiants."""
+    return entry.get("status") == 404
+
+
+def is_failure(entry: dict) -> bool:
+    return entry.get("outcome") != "ok" and not is_not_found(entry)
+
+
 def _policy_summary(group: list[dict]) -> dict:
     """Agrégats des requêtes d'une même politique (au moins une)."""
     n = len(group)
     durations = sorted(float(e.get("duration", 0)) for e in group)
-    failures = Counter(_failure_key(e) for e in group if e.get("outcome") != "ok")
+    failures = Counter(_failure_key(e) for e in group if is_failure(e))
     n_ok = n - failures.total()
     n_retry = sum(1 for e in group if int(e.get("attempts", 1)) > 1)
     return {
@@ -173,6 +183,7 @@ def _policy_summary(group: list[dict]) -> dict:
         "max": round(durations[-1], 2),
         "retry_share": n_retry / n,
         "failures": dict(failures),
+        "not_found": sum(map(is_not_found, group)),
     }
 
 

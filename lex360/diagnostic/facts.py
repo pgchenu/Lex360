@@ -168,7 +168,7 @@ def log_info(now: float | None = None) -> dict:
     recent = [e for e in entries if (parse_utc(str(e.get("ts"))) or 0) >= now - RECENT]
     last_failure = None
     for e in reversed(entries):
-        if e.get("outcome") != "ok":
+        if request_log.is_failure(e):
             last_failure = {"ts": parse_utc(str(e.get("ts"))), "policy": e.get("policy"),
                             "outcome": str(e.get("outcome", "")), "status": e.get("status")}
             break

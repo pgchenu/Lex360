@@ -182,6 +182,28 @@ class TestLireArticle:
         out = mcp.call("lire_texte_legal", id=ID_700_V2, date="2020-01-01")
         assert out.startswith("⚠ Anomalie : cette version est abrogée ou remplacée depuis le 2013-12-31")
 
+    @pytest.mark.parametrize("published", [True, False], ids=["version suivante connue", "version suivante inconnue"])
+    def test_version_to_come(self, mcp, lexis, published):
+        """CPP 10 au 2027-06-01 (forme réelle) : la version actuelle a une fin à venir, la suivante est
+        déjà publiée et vient de /links."""
+        following, end = "LG_SLD-LEGIARTI000054479172_0WJN", ms("2100-01-01")
+        lexis.metadata[ID_700]["legislation"]["dateFinValidite"] = end
+        lexis.citations[ID_700] = 12
+        if published:
+            lexis.links[ID_700] = [{"title": "Versions", "qualif": "COMBINING", "links": [
+                {"docId": following, "date": end, "metas": {"legislation": {
+                    "dateFinValidite": ms("2999-01-01"), "statutJuridique": "VIGUEUR_DIFF"}}}]}]
+            lexis.documents[following] = html('<div class="articleBlock"><p>Texte à venir.</p></div>')
+        out = mcp.call("lire_texte_legal", id=ID_700, date="2100-06-01")
+        if published:
+            assert f"— `{following}`" in out.split("\n")[0] and "Texte à venir." in out and "Anomalie" not in out
+            assert f"- 2100-01-01 → sans fin prévue `{following}` (à venir) ← lue" in out
+        else:
+            assert out.startswith("⚠ Anomalie : cette version cesse de s'appliquer le 2100-01-01")
+            assert "abrogée" not in out.split("\n")[0]
+        today = mcp.call("lire_texte_legal", id=ID_700, date="2024-05-01")
+        assert f"— `{ID_700}`" in today.split("\n")[0] and "Anomalie" not in today
+
     def test_nota_is_shown(self, mcp):
         """La NOTA donne souvent les conditions d'entrée en vigueur."""
         out = mcp.call("lire_texte_legal", code="CPC", article="700")
@@ -197,6 +219,28 @@ class TestLireArticle:
         out = mcp.call("lire_texte_legal", code="Code civil", article="1240")
         assert "| Ancienneté | Minimum |" in out and "| 5 | 3 mois |" in out
         assert out.index("ci-dessous") < out.index("3 mois") < out.index("Fin de l'article")
+
+    def test_paragraphs_separated_by_line_breaks(self, mcp, lexis):
+        """C. consom. L. 121-1 (forme réelle) : quatre alinéas dans un seul <p>, séparés par des <br>.
+        Les avocats citent « al. 2 »."""
+        lexis.documents[ID_1240] = html(
+            '<div class="enteteCodeCommentes"><p>Version en vigueur depuis le 1 juillet 2016</p>'
+            '<p>Modifié par <span>LOI n°2010-1</span> - art. 1<br/>Abrogé par <span>LOI n°2016-2</span> - art. 3</p></div>'
+            '<div class="articleBlock"><p class="titleLvl2">Article L. 121-1</p><p class=" editable"><br/>Les pratiques '
+            "déloyales sont interdites. <br/>Une pratique est déloyale lorsqu'elle est contraire :<br/>1° À la diligence ;"
+            "<br/>2° À la loyauté.</p></div>")
+        out = mcp.call("lire_texte_legal", code="Code civil", article="1240")
+        assert ("\n\nLes pratiques déloyales sont interdites.\n\nUne pratique est déloyale lorsqu'elle est contraire :"
+                "\n\n1° À la diligence ;\n\n2° À la loyauté.\n") in out
+        assert "\n_Modifié par LOI n°2010-1 - art. 1_\n_Abrogé par LOI n°2016-2 - art. 3_\n" in out
+
+    def test_article_first(self, mcp, lexis):
+        """« 1er » se dit, mais Lexis numérote « 1 »."""
+        first = "LG_SLD-LEGIARTI000006419280_0WJN"
+        lexis.index("CODES", [article_hit(first, "Code civil", "NC_CCIVIL", "1", "1804-03-08")], q="Code civil 1")
+        lexis.documents[first] = lexis.documents[ID_1240]
+        for article in ("1", "1er", "article 1er"):
+            assert f"`{first}`" in mcp.call("lire_texte_legal", code="Code civil", article=article).split("\n")[0]
 
     def test_an_id_alone_gives_the_name_of_the_code(self, mcp):
         out = mcp.call("lire_texte_legal", id="LEGIARTI000045268436")
@@ -725,4 +769,10 @@ def test_lister_codes(mcp, lexis):
     filtered = mcp.call("lister_codes", filtre="travail")
     assert "- Code du travail " in filtered and "Code civil" not in filtered
     assert "Aucun code" in mcp.call("lister_codes", filtre="zzzz")
+    assert "- Code de procédure civile " in mcp.call("lister_codes", filtre="CPC")  # abréviation affichée
     assert not lexis.requests
+
+
+@pytest.mark.parametrize("nature", ["Loi", "LOI", " loi "])
+def test_nature_is_read_whatever_its_case(mcp, nature):
+    assert f"`{ID_SAPIN}`" in mcp.call("lire_texte_legal", nature=nature, numero="2016-1691")

@@ -7,7 +7,7 @@ import re
 from bs4 import BeautifulSoup
 
 from lex360.legis.annotations import parse_annotations
-from lex360.legis.html_text import para_text
+from lex360.legis.html_text import para_lines, para_text
 from lex360.notices import anomaly
 from lex360.text import flat_text, html_to_markdown
 
@@ -27,7 +27,7 @@ def parse_article_html(html: str) -> dict:
     updated = soup.select_one("span.annotationUpdateDate")
     author = soup.select_one("div.codeAnnote")
     return {
-        "meta": meta, "banner": [para_text(p) for p in banner.find_all("p")] if banner else [],
+        "meta": meta, "banner": [line for p in banner.find_all("p") for line in para_lines(p)] if banner else [],
         "corps": corps, "nota": nota, "related": related,
         "annotations": sections, "ann_updated": flat_text(updated) if updated else None,
         "ann_author": para_text(author) if author else None,
@@ -57,7 +57,7 @@ def _article_body(soup) -> tuple[str, str, list[str]]:
         x.decompose()
     for p in block.select("p.titleLvl2, p.titleLvl1, p.titleLvl3, p.grayPara"):
         p.decompose()
-    lines = [line for line in html_to_markdown(str(block)).split("\n") if not re.match(r"\W*© Direction", line)]
+    lines = [line for line in html_to_markdown(str(block), keep_breaks=True).split("\n") if not re.match(r"\W*© Direction", line)]
     text, nota = "\n".join(lines).strip(), ""
     m = _RE_NOTA.search(text)
     if m:

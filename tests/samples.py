@@ -144,6 +144,22 @@ FASCICULE_HTML = (
     '</body></html>'
 )
 
+# Titres d'un vrai fascicule (EN_KEJC-235018_0KSW, contenu fictif) : tous des <h2>, le niveau est dans la
+# classe ; la note de mise à jour du § 22 et l'encadré <h1> sont placés au milieu de leur section.
+LEVELS_ID = "EN_KEJC-235018_0KSW"
+LEVELS_HTML = html(
+    '<div class="blockInfos"><h2 class="titleLvl1">Points-clés</h2><ul><li>Un motif réel et sérieux.</li></ul></div>'
+    '<div><h2 class="titleLvl1 marginTop32"><a class="paraNum"> </a>I. Caractère réel et sérieux</h2>'
+    '<h2 class="titleLvl2 marginTop32">A. Obligations préalables à la rupture</h2>'
+    '<h2 class="titleLvl3 marginTop24">1° Adaptation</h2><p><span class="pnum">§ 9 </span>Adaptation du poste.</p>'
+    '<h2 class="titleLvl3 marginTop24">2° Reclassement</h2><p><span class="pnum">§ 22 </span>Offres écrites.</p>'
+    '<h1 class="titleLvl5 titleWithIcon">Attention</h1><p>Fin du § 22.</p>'
+    '<div class="marginTop14"><h2 class="textAlignCentertitleLvl3 marginTop24">§ 22 Reclassement. Offres</h2><p>Note récente.</p></div>'
+    '<p><span class="pnum">§ 23 </span>Périmètre du groupe.</p>'
+    '<h2 class="titleLvl2 marginTop32">B. Office du juge</h2><p><span class="pnum">§ 38 </span>Preuve.</p>'
+    '<h2 class="titleLvl1 marginTop32">II. Cause économique</h2><p><span class="pnum">§ 60 </span>'
+    + "Difficultés économiques. " * 400 + '</p></div>')
+
 # Article de revue (contenu fictif) : comme dans les vrais PS_*, un titre en contient un autre.
 REVUE_HTML = html(
     '<main><h2 class="fontSize14"><span class="bold editable">Le contrôle du juge</span><br/></h2>'

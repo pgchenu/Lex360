@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import re
 import time
+import unicodedata
+from dataclasses import dataclass
 from typing import Any
 
 from lex360.models import SearchHit, SearchResponse
@@ -17,63 +20,56 @@ DEFAULT_AGGREGATIONS = [
     "SOLUTIONJURIDIQUE", "LEGIREFDE", "LEGIFILTRE",
 ]
 
-# Mapping des types affichés (hits) vers les valeurs acceptées par l'API.
-# L'enum backend DocumentType ne correspond pas aux types retournés dans les résultats.
-# Ex : le filtre API "DOCTRINE" retourne des hits de type "DOCTRINE_FASCICULE" (encyclopédies),
-#      le filtre API "REVUES" retourne des hits de type "DOCTRINE_REVUE" (articles de revue).
-TYPEDOC_ALIASES: dict[str, str] = {
-    # Alias utilisateur → valeur API
-    "DOCTRINE_FASCICULE": "DOCTRINE",
-    "ENCYCLOPEDIE": "DOCTRINE",
-    "FASCICULE": "DOCTRINE",
-    "DOCTRINE_REVUE": "REVUES",
-    "PRATIQUE": "FICHES_PRATIQUES",
-    "FICHE_PRATIQUE": "FICHES_PRATIQUES",
-    "DOCTRINE_SYNTHESE": "DOCTRINE",  # pas de filtre dédié, inclus dans DOCTRINE
-    "SOURCES_CODE": "CODES",
-    "SOURCES_LEGISLATION": "LEGISLATION_FRANCAISE",
-    "CODE": "CODES",
-    "LEGISLATION": "LEGISLATION_FRANCAISE",
-    "CONVENTIONS_COLLECTIVES": "CONVENTION_COLLECTIVE",
+
+@dataclass(frozen=True)
+class TypeDoc:
+    """Type de document demandé : filtre envoyé à l'API et, pour un sous-type que ce filtre ne
+    distingue pas, seul type de résultat à garder."""
+    api: str
+    hit_type: str = ""
+
+
+# Seule table des types de document (outils `rechercher` et `doctrine_liee`, client Python).
+# L'enum DocumentType de l'API ne correspond pas aux types affichés dans les résultats, qui
+# provoquent une erreur 500 s'ils sont envoyés comme filtre : le filtre « DOCTRINE » ramène des
+# « DOCTRINE_FASCICULE » et des « DOCTRINE_SYNTHESE », « REVUES » des « DOCTRINE_REVUE ».
+# Un type absent d'ici est transmis tel quel : JURISPRUDENCE, REVUES, DOCTRINE, FORMULE,
+# FICHES_PRATIQUES, PUBLICATION_OFFICIELLE, ACTUALITIES, CODES, LEGISLATION_FRANCAISE, JORF,
+# CONVENTION_COLLECTIVE, JURISPRUDENCE_COURCASSATION, JURISPRUDENCE_COUAPPEL.
+_FASCICULE = TypeDoc("DOCTRINE", "DOCTRINE_FASCICULE")
+_SYNTHESE = TypeDoc("DOCTRINE", "DOCTRINE_SYNTHESE")
+TYPEDOC_ALIASES: dict[str, TypeDoc] = {
+    "DOCTRINE_FASCICULE": _FASCICULE, "FASCICULE": _FASCICULE, "FASCICULES": _FASCICULE,
+    "DOCTRINE_SYNTHESE": _SYNTHESE, "SYNTHESE": _SYNTHESE, "SYNTHESES": _SYNTHESE,
+    **dict.fromkeys(("ENCYCLOPEDIE", "ENCYCLOPEDIES"), TypeDoc("DOCTRINE")),
+    **dict.fromkeys(("DOCTRINE_REVUE", "REVUE"), TypeDoc("REVUES")),
+    **dict.fromkeys(("PRATIQUE", "FICHE_PRATIQUE"), TypeDoc("FICHES_PRATIQUES")),
+    **dict.fromkeys(("CODE", "SOURCES_CODE"), TypeDoc("CODES")),
+    **dict.fromkeys(("LEGISLATION", "SOURCES_LEGISLATION"), TypeDoc("LEGISLATION_FRANCAISE")),
+    "JO": TypeDoc("JORF"),
+    **dict.fromkeys(("CONVENTIONS_COLLECTIVES", "CONVCOLL", "SOURCES_CONVCOLL"), TypeDoc("CONVENTION_COLLECTIVE")),
 }
-# Valeurs acceptées directement par l'enum DocumentType de l'API (passées telles quelles) :
-# JURISPRUDENCE, REVUES, DOCTRINE, FORMULE, FICHES_PRATIQUES, PUBLICATION_OFFICIELLE,
-# ACTUALITIES, CODES, LEGISLATION_FRANCAISE, JORF, CONVENTION_COLLECTIVE, et les sous-types
-# JURISPRUDENCE_COURCASSATION, JURISPRUDENCE_COUAPPEL.
 
 
-def resolve_typedoc(value: str) -> str:
-    """Résout un alias typeDoc vers la valeur acceptée par l'API."""
-    upper = value.upper()
-    return TYPEDOC_ALIASES.get(upper, upper)
+def resolve_typedoc(value: str) -> TypeDoc:
+    """Type saisi (casse, accents, espaces et tirets indifférents) → filtre de l'API."""
+    plain = unicodedata.normalize("NFKD", value.strip().upper())
+    key = re.sub(r"[\s-]+", "_", "".join(c for c in plain if not unicodedata.combining(c)))
+    return TYPEDOC_ALIASES.get(key, TypeDoc(key))
 
 
-def _collect_post_filter_types(
-    filters: list[dict[str, Any]] | None,
-) -> set[str] | None:
-    """
-    Détermine les types à post-filtrer côté client.
-
-    Si l'utilisateur demande un type qui est un alias (ex: DOCTRINE_FASCICULE),
-    l'API reçoit le type parent (DOCTRINE) qui peut retourner des sous-types
-    non désirés. On retourne l'ensemble des types originaux demandés pour
-    filtrer les hits après réception.
-
-    Retourne None si aucun post-filtrage n'est nécessaire.
-    """
-    if not filters:
-        return None
-    for f in filters:
-        if f.get("name") != "typeDoc":
-            continue
-        needs_post_filter = False
-        for v in f["values"]:
-            if v.upper() in TYPEDOC_ALIASES:
-                needs_post_filter = True
-                break
-        if needs_post_filter:
-            return {v.upper() for v in f["values"]}
-    return None
+def _resolve_filters(filters: list[dict[str, Any]] | None) -> tuple[list[dict[str, Any]], set[str]]:
+    """(filtres pour l'API, types de résultats à garder ensuite ; vide : tous)."""
+    resolved, keep = [], set()
+    for f in filters or []:
+        if f.get("name") == "typeDoc":
+            types = [resolve_typedoc(v) for v in f["values"]]
+            f = {"name": "typeDoc", "values": list(dict.fromkeys(t.api for t in types))}
+            # Un type sans sous-type demande tout ce que ramène son filtre : rien à écarter.
+            if all(t.hit_type for t in types):
+                keep = {t.hit_type for t in types}
+        resolved.append(f)
+    return resolved, keep
 
 
 def search(
@@ -97,26 +93,15 @@ def search(
 
     Endpoint : POST /api/recherche//search (double-slash intentionnel)
 
-    Si un alias typeDoc est utilisé (ex: DOCTRINE_FASCICULE), les résultats
-    sont post-filtrés côté client pour ne garder que le sous-type demandé.
+    Pour un sous-type que l'API ne filtre pas (ex : DOCTRINE_FASCICULE), les résultats sont
+    triés à la réception ; `data.examined` donne alors le nombre de résultats examinés.
     """
     if date_to is None:
         date_to = str(int(time.time() * 1000))
 
-    # Déterminer si un post-filtrage sera nécessaire (avant résolution)
-    post_filter_types = _collect_post_filter_types(filters)
-
-    # Résoudre les alias typeDoc avant envoi à l'API
-    resolved_filters = []
-    for f in (filters or []):
-        if f.get("name") == "typeDoc":
-            resolved_values = [resolve_typedoc(v) for v in f["values"]]
-            resolved_filters.append({"name": "typeDoc", "values": resolved_values})
-        else:
-            resolved_filters.append(f)
-
-    # Demander plus de résultats si post-filtrage (on risque d'en perdre)
-    api_size = size * 3 if post_filter_types else size
+    api_filters, keep = _resolve_filters(filters)
+    # Demander plus de résultats si l'on doit en écarter
+    api_size = size * 3 if keep else size
 
     body = {
         "q": query,
@@ -126,7 +111,7 @@ def search(
         "size": api_size,
         "from": date_from,
         "to": date_to,
-        "filters": resolved_filters,
+        "filters": api_filters,
         "sorts": [{"field": sort, "order": sort_order}],
         "aggregations": aggregations if aggregations is not None else DEFAULT_AGGREGATIONS,
         "relevanceProfile": relevance_profile,
@@ -137,12 +122,9 @@ def search(
     data = transport.post("/api/recherche//search", body)
     response = SearchResponse.model_validate(data)
 
-    # Post-filtrage côté client si nécessaire
-    if post_filter_types and response.data.hits:
-        response.data.hits = [
-            h for h in response.data.hits
-            if h.doc_type.upper() in post_filter_types
-        ][:size]
+    if keep:
+        response.data.examined = len(response.data.hits)
+        response.data.hits = [h for h in response.data.hits if h.doc_type.upper() in keep][:size]
 
     return response
 

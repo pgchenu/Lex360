@@ -78,8 +78,15 @@ def test_fascicules_only(mcp, lexis, doctrine):
     ("législation", "LEGISLATION_FRANCAISE", "ordonnance 2016-131", "LG_FULLTNC-SLD-JORFTEXT000036825602_0Y6X"),
     ("SOURCES_LEGISLATION", "LEGISLATION_FRANCAISE", "ordonnance 2016-131", "LG_FULLTNC-SLD-JORFTEXT000036825602_0Y6X"),
     ("convention collective", "CONVENTION_COLLECTIVE", "IDCC 1486", "CC_SCC-330600_0_0QCZ"),
+    ("FASCICULE", "DOCTRINE", "sanction", "EN_TT_1"),
+    ("fascicules", "DOCTRINE", "sanction", "EN_TT_1"),
+    ("synthèse", "DOCTRINE", "sanction", "EF_TT_2"),
+    ("ENCYCLOPEDIE", "DOCTRINE", "sanction", "EN_TT_1"),
+    ("DOCTRINE_REVUE", "REVUES", "sanction", "PS_REV_4"),
+    ("FICHE_PRATIQUE", "FICHES_PRATIQUES", "sanction", "FP_FP-5"),
+    ("fiche pratique", "FICHES_PRATIQUES", "sanction", "FP_FP-5"),
 ])
-def test_type_doc_spelling_variants(mcp, lexis, type_doc, sent, requete, first):
+def test_type_doc_spelling_variants(mcp, lexis, doctrine, type_doc, sent, requete, first):
     """Casse, accents, espaces et codes affichés dans les résultats sont acceptés."""
     out = mcp.call("rechercher", requete=requete, type_doc=type_doc)
     assert lexis.last_search.filters == {"typeDoc": [sent]}

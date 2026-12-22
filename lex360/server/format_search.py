@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from lex360.notices import anomaly
 from lex360.server.format_fascicule import fascicule_date_kind, matricule
 
 
@@ -49,6 +50,23 @@ def collection_counts(hits) -> list[tuple[str, int]]:
     return sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
 
 
+def _results_header(data) -> str:
+    if data.examined is None:
+        return f"**{data.total} résultats** (affichage des {len(data.hits)} premiers)"
+    return (f"**{len(data.hits)} résultats du type demandé** parmi les {data.examined} premiers examinés "
+            f"(sur {data.total}, tous types confondus) — filtre local")
+
+
+def _no_result(data) -> str:
+    """Aucun résultat, ou des résultats que l'on ne peut pas montrer (à ne pas confondre)."""
+    if data.examined:
+        return anomaly(f"aucun résultat du type demandé parmi les {data.examined} premiers examinés, mais Lexis en "
+                       f"annonce {data.total} tous types confondus : précisez la requête ou élargissez `type_doc`.")
+    if data.total:
+        return anomaly(f"Lexis annonce {data.total} résultat(s) mais n'en a renvoyé aucun : réessayez.")
+    return "Aucun résultat trouvé."
+
+
 def format_search_results(response, header: str | None = None) -> str:
     """Formate les résultats de recherche en Markdown.
 
@@ -56,12 +74,10 @@ def format_search_results(response, header: str | None = None) -> str:
     fascicule libellée « publié le » ou « mis à jour le », et les collections représentées en tête.
     """
     hits = response.data.hits
-    total = response.data.total
-
     if not hits:
-        return header or "Aucun résultat trouvé."
+        return header or _no_result(response.data)
 
-    parts = [header or f"**{total} résultats** (affichage des {len(hits)} premiers)"]
+    parts = [header or _results_header(response.data)]
     collections = collection_counts(hits)
     if len(collections) > 1:
         parts.append("Collections : " + " ; ".join(f"{k} ({n})" for k, n in collections[:6]))

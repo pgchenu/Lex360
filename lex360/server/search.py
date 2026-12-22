@@ -8,23 +8,6 @@ from lex360.client import Lex360Client
 from lex360.legis.normalize import norm
 from lex360.server.format_search import collection_counts, format_search_results
 
-# Valeurs de filtre typeDoc acceptées par l'API (les codes d'agrégation SOURCES_* provoquent une erreur 500).
-_TYPE_DOC_ALIASES = {
-    "CODE": "CODES", "CODES": "CODES", "SOURCES_CODE": "CODES",
-    "LEGISLATION": "LEGISLATION_FRANCAISE", "LÉGISLATION": "LEGISLATION_FRANCAISE",
-    "LEGISLATION_FRANCAISE": "LEGISLATION_FRANCAISE", "SOURCES_LEGISLATION": "LEGISLATION_FRANCAISE",
-    "JORF": "JORF", "JO": "JORF",
-    "CONVENTION_COLLECTIVE": "CONVENTION_COLLECTIVE", "CONVENTIONS_COLLECTIVES": "CONVENTION_COLLECTIVE",
-    "SOURCES_CONVCOLL": "CONVENTION_COLLECTIVE", "CONVCOLL": "CONVENTION_COLLECTIVE",
-}
-
-
-def api_type_doc(type_doc: str) -> str:
-    """Valeur `typeDoc` de l'API pour un type saisi par l'agent (inconnu : transmis tel quel)."""
-    key = type_doc.strip().upper().replace(" ", "_")
-    return _TYPE_DOC_ALIASES.get(key, type_doc.strip())
-
-
 _JCL_PREFIX = re.compile(r"^(juris[\s-]?classeur|jcl)\b\.?\s*")
 # Résultats examinés pour le filtre `collection` (filtre local : l'API n'a pas de filtre
 # documenté par code de publication d'encyclopédie, voir docs/api-lexis360.md).
@@ -67,12 +50,14 @@ def search_documents(
         type_doc = "DOCTRINE"
     filters = None
     if type_doc:
-        filters = [{"name": "typeDoc", "values": [api_type_doc(type_doc)]}]
+        filters = [{"name": "typeDoc", "values": [type_doc]}]
     if not collection:
         response = client.search(requete, filters=filters, sort=sort, size=limite)
         return format_search_results(response)
     response = client.search(requete, filters=filters, sort=sort, size=max(limite, COLLECTION_POOL))
     seen = response.data.hits
+    if not seen:
+        return format_search_results(response)
     kept = [h for h in seen if _in_collection(h, collection)]
     response.data.hits = kept[:limite]
     header = (f"**{len(kept)} résultat(s) de la collection « {collection} »** parmi les {len(seen)} premiers "

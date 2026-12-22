@@ -4,10 +4,11 @@ from typing import Annotated
 
 from pydantic import Field
 
+from lex360.search import resolve_typedoc
 from lex360.server import session
 from lex360.server.errors import handle_error
 from lex360.server.format_search import format_search_results
-from lex360.server.search import api_type_doc, search_documents
+from lex360.server.search import search_documents
 from lex360.server.tooling import tool
 
 
@@ -39,7 +40,7 @@ def rechercher(
         return search_documents(session.get_client(), requete, type_doc=type_doc, limite=limite, tri=tri,
                                 collection=collection)
     except Exception as e:  # ici, et non dans `tool` : le conseil de repli dépend du type cherché
-        return handle_error(e, doctrine=bool(collection.strip()) or api_type_doc(type_doc).strip().upper() == "DOCTRINE")
+        return handle_error(e, doctrine=bool(collection.strip()) or resolve_typedoc(type_doc).api == "DOCTRINE")
 
 
 @tool(

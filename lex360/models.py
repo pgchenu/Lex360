@@ -179,6 +179,8 @@ class SearchData(BaseModel):
     total_text: str = Field(default="", alias="totalText")
     max_score: float = Field(default=0, alias="maxScore")
     hits: list[SearchHit] = Field(default_factory=list)
+    # Posé par lex360.search si `hits` a été filtré localement : résultats examinés.
+    examined: int | None = None
     combining: CombiningInfo | None = None
     ner_service: dict[str, Any] | None = Field(default=None, alias="ner_service")
 

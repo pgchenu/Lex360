@@ -2,6 +2,7 @@
 
 import copy
 import json
+import re
 
 import pytest
 
@@ -18,6 +19,8 @@ from tests.samples import (
     html,
     ms,
 )
+
+ID_REVUE = "PS_KPRE-715798_0KU0"
 
 
 def toc(out: str) -> dict:
@@ -103,6 +106,23 @@ class TestLireDoctrine:
         assert mcp.call("lire_doctrine", doc_id=ID_FASCICULE, sections=["s1"], page=3) == (
             "_Page 3 inexistante : 1 page au total (`page=1`)._")
 
+    @pytest.mark.parametrize("doc_id", [ID_REVUE, *(pytest.param(i, marks=pytest.mark.corpus) for i in corpus_ids("PS_"))])
+    def test_every_section_of_a_review_article_has_content(self, mcp, lexis, doc_id):
+        """Un titre imbriqué dans un autre décalait les sections : elles étaient vides."""
+        if doc_id != ID_REVUE:
+            lexis.streams[doc_id] = corpus_stream(doc_id)
+        leaves = []
+
+        def collect(sections):
+            for s in sections:
+                leaves.append(s)
+                collect(s.get("children", []))
+
+        collect(toc(mcp.call("lire_doctrine", doc_id=doc_id))["sections"])
+        assert [s["uid"] for s in leaves if s["chars"] == 0] == []
+        text = mcp.call("lire_doctrine", doc_id=doc_id, sections=[leaves[-1]["uid"]])
+        assert len(re.sub(r"<!--.*?-->", "", text).strip()) > len(leaves[-1]["title"])
+
     @pytest.mark.corpus
     @pytest.mark.parametrize("doc_id", corpus_ids("EN_", "FP_") or [
         pytest.param("", marks=pytest.mark.skip(reason="corpus absent"))])
@@ -152,14 +172,24 @@ class TestMetadataDocument:
         assert out.startswith("# Cour de cassation, Assemblée plénière, 28 Juin 2024 – n° 22-84.760\n")
         for line in ("- **Type** : JURISPRUDENCE_COURCASSATION", f"- **ID** : {ID_DECISION}",
                      "- **Date** : 28/06/2024", "- **Juridiction** : Cour de cassation",
-                     "- **N° pourvoi** : 22-84.760", "- **Type de litige** : Responsabilité civile"):
-            assert line in out
-        assert "Collection" not in out
+                     "- **N° pourvoi** : 22-84.760", "- **Type de litige** : Responsabilité civile",
+                     "- **Date de décision** : 28/06/2024", "- **Solution** : Cassation partielle"):
+            assert line in out.split("\n"), line
+        assert "Collection" not in out and "SO_SLCASPAR" not in out
+
+    def test_decision_without_labels_keeps_the_codes(self, mcp, lexis):
+        meta = copy.deepcopy(lexis.metadata[ID_DECISION])
+        del meta["jurisprudence"]["solutionJuridiqueLabel"], meta["jurisprudence"]["dateDeDecision"]
+        lexis.metadata["JP_SANS_LIBELLE"] = meta
+        out = mcp.call("metadata_document", doc_id="JP_SANS_LIBELLE")
+        assert "- **Solution** : SO_SLCASPAR" in out and "Date de décision" not in out
 
     def test_review_article(self, mcp):
-        out = mcp.call("metadata_document", doc_id="PS_KPRE-715798_0KU0")
+        out = mcp.call("metadata_document", doc_id=ID_REVUE)
         assert out.startswith("# Panorama de jurisprudence\n")
-        assert "- **Type** : DOCTRINE_REVUE" in out and "- **Numéro** : 7" in out
+        for line in ("- **Type** : DOCTRINE_REVUE", "- **Numéro** : 7", "- **Date revue** : 12/02/2026",
+                     "- **Revue** : La Semaine Juridique - Entreprise et affaires (JCP E)"):
+            assert line in out.split("\n"), line
 
     def test_code_article(self, mcp):
         out = mcp.call("metadata_document", doc_id=ID_700)
@@ -267,7 +297,6 @@ def test_table_des_matieres(mcp, lexis):
         {"title": "I. Principes", "children": [{"title": "A. Domaine"}]}, {"title": "II. Effets"}]}
     out = mcp.call("table_des_matieres", doc_id=ID_FASCICULE)
     assert out.endswith("- Fascicule\n  - I. Principes\n    - A. Domaine\n  - II. Effets")
-    assert mcp.call("table_des_matieres", doc_id="EN_SANS") == "Aucune table des matières disponible."
 
 
 # ──────────────────────────────────────────────

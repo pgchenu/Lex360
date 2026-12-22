@@ -5,6 +5,7 @@ from __future__ import annotations
 import html as html_mod
 import re
 
+from lex360.notices import anomaly, prepend
 from lex360.text.dom import WS_RE
 from lex360.text.toc import HEADING_LINE_RE
 
@@ -16,7 +17,10 @@ _MAX_PARAGRAPHS = 40
 
 
 def parse_paragraph_spec(spec: str) -> list[int]:
-    """« 16 », « 16-18 », « 16, 22, 30-31 » → numéros triés (au plus 40). ValueError si illisible."""
+    """« 16 », « 16-18 », « 16, 22, 30-31 » → numéros triés. ValueError si illisible.
+
+    Une plage s'arrête un numéro après le plafond : `extract_paragraphs` voit le dépassement.
+    """
     out: set[int] = set()
     spec = re.sub(r"\s*(?:-|–|\bà\b)\s*", "-", (spec or "").replace("§", " ").strip())
     for part in re.split(r"[,;\s]+", spec):
@@ -31,7 +35,7 @@ def parse_paragraph_spec(spec: str) -> list[int]:
         out.update(range(a, min(b, a + _MAX_PARAGRAPHS) + 1))
     if not out:
         raise ValueError("Indiquez au moins un numéro de paragraphe (ex. « 16 » ou « 16-18 »).")
-    return sorted(out)[:_MAX_PARAGRAPHS]
+    return sorted(out)
 
 
 def extract_paragraphs(full_markdown: str, numbers: list[int]) -> str:
@@ -39,9 +43,11 @@ def extract_paragraphs(full_markdown: str, numbers: list[int]) -> str:
 
     Un paragraphe court de sa ligne « § n » jusqu'au prochain « § m » ou au prochain titre
     qui n'est pas un bloc de mise à jour de ce même paragraphe. Chaque groupe est précédé
-    du dernier titre de section rencontré. Numéros absents : `<!-- § n not found -->`.
+    du dernier titre de section rencontré. Numéros absents : `<!-- § n not found -->`. Un avis
+    en tête signale les numéros absents, et ceux qui dépassent le plafond par appel.
     """
-    wanted = set(numbers)
+    numbers = sorted(numbers)
+    wanted = set(numbers[:_MAX_PARAGRAPHS])
     blocks: dict[int, list[str]] = {}
     heading = ""
     current: int | None = None
@@ -59,7 +65,12 @@ def extract_paragraphs(full_markdown: str, numbers: list[int]) -> str:
     parts = []
     for n in sorted(wanted):
         parts.append("\n".join(blocks[n]).rstrip() if n in blocks else f"<!-- § {n} not found -->")
-    return "\n\n---\n\n".join(parts)
+    missing = sorted(wanted - blocks.keys())
+    return prepend([
+        anomaly(f"{_MAX_PARAGRAPHS} paragraphes au plus par appel : la suite, à partir du § {numbers[_MAX_PARAGRAPHS]}, "
+                "n'est pas donnée ici.") if len(numbers) > _MAX_PARAGRAPHS else "",
+        anomaly(f"paragraphe(s) introuvable(s) dans ce document : § {', '.join(map(str, missing))}.") if missing else "",
+    ], "\n\n---\n\n".join(parts))
 
 
 _HIERLEV_RE = re.compile(r'<meta\s+name="hierlev"\s+content="([^"]*)"')

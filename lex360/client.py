@@ -13,6 +13,7 @@ from lex360.models import (
     SearchResponse,
     TimelineEntry,
 )
+from lex360.notices import anomaly, prepend
 from lex360.transport import CurlCffiTransport
 
 logger = logging.getLogger(__name__)
@@ -178,11 +179,11 @@ class Lex360Client:
         - sections=["*"] : retourne le markdown complet.
         - sections=[uid, ...] : retourne le markdown des sous-arbres demandés,
           chacun préfixé par un commentaire breadcrumb. Les UIDs inconnus sont
-          marqués `<!-- {uid} not found -->`.
+          marqués `<!-- {uid} not found -->` et signalés en tête.
 
-        Fast-path : si le markdown rendu est plus court que
-        `_TOC_FALLBACK_THRESHOLD` ou si le document n'a aucun titre, retourne
-        directement le markdown complet (str) au lieu de la ToC.
+        Fast-path : si le markdown rendu est plus court que `_TOC_FALLBACK_THRESHOLD`,
+        retourne directement le markdown complet (str) au lieu de la ToC ; de même, avec un
+        avis d'anomalie, pour un long document sans aucun titre.
         """
         from lex360.documents import get_content
         from lex360.text import (
@@ -204,13 +205,16 @@ class Lex360Client:
         if sections == ["*"]:
             return markdown
 
-        roots, by_uid = build_toc(html)
+        roots, by_uid = build_toc(markdown)
 
         if sections:
-            return extract_sections(markdown, sections, roots, by_uid)
+            return extract_sections(sections, by_uid)
 
-        if not roots or len(markdown) < _TOC_FALLBACK_THRESHOLD:
+        if len(markdown) < _TOC_FALLBACK_THRESHOLD:
             return markdown
+        if not roots:
+            return prepend([anomaly("aucun titre reconnu dans ce document : pas de table des matières, "
+                                    "le texte entier suit.")], markdown)
 
         # Titre du fascicule (méta `hierlev`) plutôt que le premier titre (« Points-clés ») ;
         # pour un article de revue, le premier titre est bien celui de l'article.

@@ -7,6 +7,7 @@ from pydantic import Field
 
 from lex360 import legis
 from lex360.client import Lex360Client
+from lex360.notices import text_or_anomaly
 from lex360.pagination import DEFAULT_CAP, paginate
 from lex360.server import session
 from lex360.server.format_document import (
@@ -72,7 +73,7 @@ def read_doctrine(
     result = client.get_doctrine(doc_id, sections=sections, paragraphs=wanted)
     if isinstance(result, dict):
         return json.dumps(result, ensure_ascii=False, indent=2)
-    return paginate(result, max_car, page)
+    return paginate(text_or_anomaly(result), max_car, page)
 
 
 @tool(
@@ -85,7 +86,7 @@ def read_doctrine(
 )
 def lire_decision(doc_id: str) -> str:
     """Texte d'une décision de justice."""
-    return session.get_client().get_document(doc_id, format="text")
+    return text_or_anomaly(session.get_client().get_document(doc_id, format="text"))
 
 
 @tool(
@@ -165,4 +166,4 @@ def lire_article_code(doc_id: str, annotations: bool = True) -> str:
 )
 def lire_texte(doc_id: str) -> str:
     """Lecture d'un document brut."""
-    return session.get_client().get_document(doc_id, format="auto")
+    return text_or_anomaly(session.get_client().get_document(doc_id, format="auto"))

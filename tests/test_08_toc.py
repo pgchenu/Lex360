@@ -52,7 +52,7 @@ SHORT_HTML = "<html><body><p>Quelques mots.</p></body></html>"
 class TestBuildToc:
 
     def test_uids_hierarchical(self):
-        roots, by_uid = build_toc(SAMPLE_HTML)
+        roots, by_uid = build_toc(html_to_markdown(SAMPLE_HTML))
         # Trois h1 → s1, s2, s3
         assert [r.uid for r in roots] == ["s1", "s2", "s3"]
         assert roots[0].title == "Introduction"
@@ -64,7 +64,7 @@ class TestBuildToc:
         assert by_uid["s2.1.1"].title == "Condition particulière"
 
     def test_skipped_level_attaches_to_nearest_lower(self):
-        roots, by_uid = build_toc(SKIPPED_LEVEL_HTML)
+        roots, by_uid = build_toc(html_to_markdown(SKIPPED_LEVEL_HTML))
         # h1 → s1, h3 attaché à s1 → s1.1, h1 → s2
         assert "s1.1" in by_uid
         assert by_uid["s1.1"].title == "Titre A.1"
@@ -72,12 +72,18 @@ class TestBuildToc:
         assert [r.uid for r in roots] == ["s1", "s2"]
 
     def test_no_headings(self):
-        roots, by_uid = build_toc(SHORT_HTML)
+        roots, by_uid = build_toc(html_to_markdown(SHORT_HTML))
         assert roots == []
         assert by_uid == {}
 
+    def test_nested_headings_keep_their_own_text(self):
+        """Forme des articles de revue : un titre dans un autre décalait toutes les sections suivantes."""
+        md = html_to_markdown("<html><body><h2>Titre <h3>Sous-titre</h3></h2><p>Un.</p><h2>Suite</h2><p>Deux.</p></body></html>")
+        roots, _ = build_toc(md)
+        assert roots[-1].title == "Suite" and "Deux." in roots[-1].text and "Un." not in roots[-1].text
+
     def test_breadcrumb(self):
-        _, by_uid = build_toc(SAMPLE_HTML)
+        _, by_uid = build_toc(html_to_markdown(SAMPLE_HTML))
         assert by_uid["s2.1.1"].breadcrumb == (
             "Régime juridique > Conditions > Condition particulière"
         )
@@ -85,11 +91,12 @@ class TestBuildToc:
 
 class TestExtractSections:
 
-    def test_subtree_includes_descendants(self):
-        markdown = html_to_markdown(SAMPLE_HTML)
-        roots, by_uid = build_toc(SAMPLE_HTML)
-        out = extract_sections(markdown, ["s2"], roots, by_uid)
+    @pytest.fixture
+    def by_uid(self):
+        return build_toc(html_to_markdown(SAMPLE_HTML))[1]
 
+    def test_subtree_includes_descendants(self, by_uid):
+        out = extract_sections(["s2"], by_uid)
         assert out.startswith("<!-- s2 — Régime juridique -->")
         assert "Régime juridique" in out
         assert "Conditions" in out
@@ -98,26 +105,20 @@ class TestExtractSections:
         # Pas de fuite dans s3
         assert "Sanctions" not in out
 
-    def test_leaf_excludes_following_sibling(self):
-        markdown = html_to_markdown(SAMPLE_HTML)
-        roots, by_uid = build_toc(SAMPLE_HTML)
-        out = extract_sections(markdown, ["s2.1"], roots, by_uid)
-
+    def test_leaf_excludes_following_sibling(self, by_uid):
+        out = extract_sections(["s2.1"], by_uid)
         assert "Conditions" in out
         assert "Condition particulière" in out  # descendant inclus
         assert "Effets" not in out  # frère, exclu
         assert out.startswith("<!-- s2.1 — Régime juridique > Conditions -->")
 
-    def test_unknown_uid_marker(self):
-        markdown = html_to_markdown(SAMPLE_HTML)
-        roots, by_uid = build_toc(SAMPLE_HTML)
-        out = extract_sections(markdown, ["s99"], roots, by_uid)
-        assert out == "<!-- s99 not found -->"
+    def test_unknown_uid_marker(self, by_uid):
+        out = extract_sections(["s99"], by_uid)
+        assert out.startswith("⚠ Anomalie : ") and out.endswith("\n\n<!-- s99 not found -->")
 
-    def test_multiple_sections_separated(self):
-        markdown = html_to_markdown(SAMPLE_HTML)
-        roots, by_uid = build_toc(SAMPLE_HTML)
-        out = extract_sections(markdown, ["s1", "s3"], roots, by_uid)
+    def test_multiple_sections_separated(self, by_uid):
+        out = extract_sections(["s1", "s3"], by_uid)
+        assert "Anomalie" not in out
         assert "<!-- s1 — Introduction -->" in out
         assert "<!-- s3 — Sanctions -->" in out
         assert "\n\n---\n\n" in out
@@ -127,7 +128,7 @@ class TestTocToDict:
 
     def test_shape(self):
         markdown = html_to_markdown(SAMPLE_HTML)
-        roots, _ = build_toc(SAMPLE_HTML)
+        roots, _ = build_toc(markdown)
         d = toc_to_dict(roots, markdown, doc_id="EN_TEST")
 
         assert d["doc_id"] == "EN_TEST"
@@ -139,7 +140,7 @@ class TestTocToDict:
 
     def test_chars_monotonic(self):
         markdown = html_to_markdown(SAMPLE_HTML)
-        roots, _ = build_toc(SAMPLE_HTML)
+        roots, _ = build_toc(markdown)
         d = toc_to_dict(roots, markdown)
 
         # s2 doit contenir au moins autant de caractères que la somme de ses enfants
@@ -149,7 +150,7 @@ class TestTocToDict:
 
     def test_json_serializable(self):
         markdown = html_to_markdown(SAMPLE_HTML)
-        roots, _ = build_toc(SAMPLE_HTML)
+        roots, _ = build_toc(markdown)
         d = toc_to_dict(roots, markdown, doc_id="X")
         # Doit s'encoder sans erreur
         json.dumps(d, ensure_ascii=False)
@@ -164,7 +165,8 @@ class TestParagraphs:
 
     @pytest.mark.parametrize("spec, expected", [
         ("16", [16]), ("16-18", [16, 17, 18]), ("16 à 18", [16, 17, 18]), ("18-16", [16, 17, 18]),
-        ("16,22 ; 30–31", [16, 22, 30, 31]), ("§ 5", [5]), ("1-500", list(range(1, 41))),
+        ("16,22 ; 30–31", [16, 22, 30, 31]), ("§ 5", [5]),
+        ("1-500", list(range(1, 42))),  # un de plus que le plafond : le dépassement sera signalé
     ])
     def test_parse_paragraph_spec(self, spec, expected):
         from lex360.text import parse_paragraph_spec
@@ -238,7 +240,7 @@ class TestNoWeldedWords:
         assert "line" not in md  # commentaire HTML
 
     def test_toc_titles(self):
-        roots, _ = build_toc(_WELDED_HTML)
+        roots, _ = build_toc(html_to_markdown(_WELDED_HTML))
         assert [r.title for r in roots] == ["I. Introduction", "1° Obligation de loyauté",
                                             "§ 2 Enjeu. Mise à jour"]
 

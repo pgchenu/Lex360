@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
-
+from lex360.models import ms_to_datetime
+from lex360.notices import anomaly
 from lex360.server.format_fascicule import fascicule_date_kind, matricule
 
 _LINKS_PER_SECTION = 20
@@ -14,8 +14,9 @@ _LINKS_PER_SECTION = 20
 def format_metadata(meta) -> str:
     """Formate les métadonnées en Markdown."""
     doc = meta.document
-    # Dates Lexis à minuit UTC : lues en UTC (en heure locale, la veille sous UTC-4, Antilles).
-    date = datetime.fromtimestamp(doc.date / 1000, UTC).strftime("%d/%m/%Y") if doc.date else None
+    if not (doc.title or doc.type):
+        return anomaly("Lexis a renvoyé des métadonnées vides pour ce document.")
+    date = _day(doc.date)
     pairs = [
         ("Type", doc.type),
         ("ID", doc.doc_id_stable or meta.id),
@@ -37,12 +38,18 @@ def format_metadata(meta) -> str:
     return "\n".join(parts)
 
 
+def _day(ms: int | None) -> str:
+    """Date de Lexis (minuit UTC, en millisecondes) → « 28/06/2024 » ; "" si absente."""
+    day = ms_to_datetime(ms)
+    return day.strftime("%d/%m/%Y") if day else ""
+
+
 def _decision_fields(jp) -> list[tuple]:
     return [
         ("Juridiction", jp.classe_juridiction),
-        ("Date de décision", jp.date_de_decision),
+        ("Date de décision", _day(jp.date_de_decision)),
         ("N° pourvoi", ", ".join(jp.numero_jurisprudence or [])),
-        ("Solution", jp.solution_juridique),
+        ("Solution", jp.solution_juridique_label or jp.solution_juridique),  # libellé, sinon code SO_…
         ("Type de litige", ", ".join(jp.type_litiges or [])),
     ]
 
@@ -60,9 +67,9 @@ def _fascicule_fields(enc, signatures: list | None) -> list[tuple]:
 
 def _review_fields(rev) -> list[tuple]:
     return [
-        ("Revue", rev.matiere_code),
+        ("Revue", rev.matiere or rev.matiere_code),  # titre de la revue, sinon code PNO_…
         ("Numéro", ", ".join(str(n) for n in rev.numero) if rev.numero else rev.numero_label),
-        ("Date revue", rev.date),
+        ("Date revue", _day(rev.date)),
     ]
 
 
@@ -109,14 +116,15 @@ def _timeline_entry(entry) -> str:
         line += f" (n° {', '.join(entry.numeros)})"
     if entry.title:
         line += f"\n  {entry.title}"
-    return line + f"\n  `{entry.doc_id}`"
+    return line + (f"\n  `{entry.doc_id}`" if entry.doc_id else "")
 
 
 def format_toc(toc: dict) -> str:
     """Formate la table des matières en Markdown."""
-    if not toc:
-        return "Aucune table des matières disponible."
-    return "\n".join(["# Table des matières\n", *_toc_lines(toc, 0)])
+    lines = _toc_lines(toc, 0)
+    if not lines:
+        return anomaly("Lexis n'a renvoyé aucune table des matières pour ce document : essayez `lire_doctrine(doc_id)`.")
+    return "\n".join(["# Table des matières\n", *lines])
 
 
 def _toc_lines(node, depth: int) -> list[str]:

@@ -48,6 +48,7 @@ Package Python `lex360` (Python >= 3.12, dépendances : `curl_cffi`, `pydantic`,
 | `lex360/update_check.py` | Avis de nouvelle version publiée sur GitHub, ajouté en fin de réponse des outils (voir [Avis de mise à jour](#avis-de-mise-à-jour)) |
 | `lex360/request_log.py` | Journal local borné et sans donnée personnelle des requêtes Lexis 360 (voir [Journal des requêtes](#journal-des-requêtes)) |
 | `lex360/disk_cache.py` | Cache disque SQLite des réponses brutes de Lexis, durée de fraîcheur par type de contenu, copie périmée servie pendant une panne (voir [Cache disque](#cache-disque)) |
+| `lex360/notices.py` | Avis « ⚠ Anomalie : … » en tête d’une réponse inhabituelle ou incomplète (voir [Avis d’anomalie](#avis-danomalie)) |
 | `lex360/diagnostic/` | Rapport de diagnostic commun à l’outil MCP `diagnostic` et à `lex360 diagnostic` : version, certificats, jeton, test de connexion, journal, cache, réglages, interprétation (voir [Diagnostic et signalement](#diagnostic-et-signalement)) |
 | `lex360/issue_report.py` | Outil `signaler_probleme` : lien GitHub « nouvelle issue » pré-rempli avec le diagnostic |
 | `lex360/private_files.py` | Fichiers privés sous `~/.lex360` : dossier 0700, fichiers 0600 écrits atomiquement (fichier temporaire propre au processus et au thread, puis `os.replace`), droits trop ouverts resserrés à la lecture (`restrict`) ; sans effet sous Windows (ACL du profil) |
@@ -74,7 +75,8 @@ Package Python `lex360` (Python >= 3.12, dépendances : `curl_cffi`, `pydantic`,
 
 | Module | Rôle |
 |--------|------|
-| `resolution.py` | Champs structurés → cible (article, texte, code, section) ou candidats |
+| `resolution.py` | Champs structurés → cible (article, texte, code, section), avec une réserve éventuelle (`doubt`), ou candidats |
+| `titles.py` | Nature, numéro et date propres à un texte, lus dans son titre ; concordance avec la référence |
 | `reference.py`, `normalize.py`, `ids.py` | Lecture d’une citation collée, normalisation des numéros et libellés, identifiants Lexis et Légifrance |
 | `codes.py` | Table des 77 codes et abréviations (`ABBR`) |
 | `search.py`, `fetch.py` | Recherche brute et HTML d’un document (cache mémoire) |
@@ -115,6 +117,22 @@ Points clés :
 - Conventions de sortie du client : liens, navigation et métadonnées sont des objets Pydantic sérialisables en JSON ; le contenu d’un document est une `str` (Markdown pour les documents structurés, texte brut pour la jurisprudence).
 - Le serveur MCP maintient un client unique (singleton paresseux, créé sous verrou) et relit le jeton à chaque appel d’outil.
 
+### Avis d’anomalie
+
+Une réponse inhabituelle ou incomplète le dit, au lieu d’avoir l’air normale : une ligne `⚠ Anomalie : …` par avis, **en tête** de la réponse, suivie d’une ligne vide (`lex360/notices.py`, seul endroit qui connaît ce format). Les instructions du serveur demandent à l’agent d’en informer l’utilisateur ; un avis sur une réponse normale serait donc du bruit. N’en portent pas : une recherche sans résultat, un article sans NOTA, une liste de candidats, un message `❌`.
+
+| Cas | Émis par |
+|-----|----------|
+| Texte, métadonnées, plan ou table des matières vides ; document long sans aucun titre | `client.py`, `server/tools/documents.py`, `format_document.py`, `legis/reading.py`, `legis/outline.py` |
+| Sections, paragraphes `§ n` ou parties d’annotation demandés mais absents, vides, ou au-delà du plafond | `text/toc.py`, `text/fascicule.py`, `legis/annotations.py` |
+| NOTA présente dans la page mais non rendue ; annotations illisibles | `legis/article.py` |
+| Référence incertaine, champ ignoré parce qu’un autre l’emporte | `legis/resolution.py` (`Resolution.doubt`) |
+| Version à une date introuvable ou incertaine, abrogée à cette date ; historique incomplet ; `date` ou `article` sans effet | `legis/reading.py` |
+| Résultats annoncés par Lexis mais non renvoyés ; type absent des premiers résultats (tri à la réception) | `format_search.py`, `legis/citing.py` |
+| Copie en cache servie pendant une panne | `disk_cache.stale_note` |
+
+Dans `lire_texte_legal`, l’avis est répété sur chaque page. Tests : `tests/test_27_mcp_notices.py`, qui vérifie aussi que les réponses normales et les documents du corpus local n’en portent pas.
+
 ### Appels d’outils concurrents
 
 Le corps des outils est synchrone (`curl_cffi` bloquant, jusqu’à ~25&nbsp;s pour un document récalcitrant). FastMCP (`mcp` 1.x) appelle une fonction synchrone **directement dans la boucle d’événements** (`func_metadata.call_fn_with_arg_validation`)&#8239;: un seul appel lent figeait tout le serveur, les appels parallèles d’un agent étaient sérialisés, et ni les pings ni les annulations n’étaient traités.
@@ -123,7 +141,7 @@ Le décorateur `tool` (`lex360/server/tooling.py`) enregistre donc une coroutine
 
 - **Limiteur&nbsp;: 4 appels réseau simultanés** (`MAX_CONCURRENT_CALLS`, `anyio.CapacityLimiter`), les suivants attendent sans bloquer le serveur. Un agent lance rarement plus de 3 à 5 appels parallèles, et chacun enchaîne déjà plusieurs requêtes et jusqu’à 4 tentatives&#8239;; au-delà, on multiplierait les connexions simultanées sur un même jeton nominatif (429, soupçon d’automatisation) sans gain, le temps étant dominé par la latence de Lexis. `guide`, `lister_codes`, `diagnostic` et `signaler_probleme` ne passent pas par ce limiteur (le test de connexion de `diagnostic`, une requête plafonnée à 6 s, doit répondre même quand 4 appels sont bloqués chez Lexis).
 - **Annulation** (`notifications/cancelled`)&nbsp;: une requête curl ne s’interrompt pas&#8239;; le thread va au bout et garde sa place dans le limiteur, puis un point d’annulation (`anyio.lowlevel.checkpoint_if_cancelled`) écarte le résultat. Sans lui, le SDK MCP tentait une seconde réponse («&nbsp;Request already responded to&nbsp;») et le serveur s’arrêtait. À la fermeture du serveur, un appel en cours est de même attendu (≤&nbsp;25&nbsp;s).
-- **État partagé**&nbsp;: `curl_cffi.Session` utilise un handle curl par thread (`use_thread_local_curl=True` par défaut)&#8239;; une session remplacée après un échec réseau n’est pas fermée (un autre thread peut encore l’utiliser) et un seul thread la remplace. La relecture du jeton (`TokenManager`, verrou réentrant), la création du client, le cache HTML de `legis` (13 documents, LRU, lecture/insertion/éviction sous verrou) et l’arbre des codes en mémoire (8 au plus, LRU sous verrou) et l’avis de mise à jour («&nbsp;une seule fois&nbsp;» sous verrou) sont protégés&#8239;; l’arbre d’un code et le jeton s’écrivent sur disque en 0600 par fichier temporaire puis `os.replace` (`lex360/private_files.py`) ; le [cache disque](#cache-disque) partage une connexion SQLite sous verrou. Les ensembles `_links_failed`/`_links_permanent` (échecs de `/links` mémorisés) n’ont besoin que des opérations atomiques du GIL ; plafonnés à 1 000 articles, ils repartent de zéro au-delà. Tous les caches en mémoire sont bornés : HTML 13, arbres 8, bundles de certificats analysés 8 (`lru_cache`), mémos 1 000.
+- **État partagé**&nbsp;: `curl_cffi.Session` utilise un handle curl par thread (`use_thread_local_curl=True` par défaut)&#8239;; une session remplacée après un échec réseau n’est pas fermée (un autre thread peut encore l’utiliser) et un seul thread la remplace. La relecture du jeton (`TokenManager`, verrou réentrant), la création du client, le cache HTML de `legis` (13 documents, LRU, lecture/insertion/éviction sous verrou) et l’arbre des codes en mémoire (8 au plus, LRU sous verrou) et l’avis de mise à jour («&nbsp;une seule fois&nbsp;» sous verrou) sont protégés&#8239;; l’arbre d’un code et le jeton s’écrivent sur disque en 0600 par fichier temporaire puis `os.replace` (`lex360/private_files.py`) ; le [cache disque](#cache-disque) partage une connexion SQLite sous verrou. L’ensemble `_links_permanent` (articles cités plus d’un million de fois, d’après le décompte de Lexis) n’a besoin que des opérations atomiques du GIL ; plafonné à 1 000 articles, il repart de zéro au-delà. Tous les caches en mémoire sont bornés : HTML 13, arbres 8, bundles de certificats analysés 8 (`lru_cache`), mémos 1 000.
 
 Mesure (2026-12-15, jeton réel, 4 `lire_decision` par `FastMCP.call_tool`)&nbsp;: 0,54&nbsp;s en séquence, 0,14&nbsp;s en parallèle (×&nbsp;3,8)&#8239;; la boucle reste réactive (retard max 3&nbsp;ms sur des ticks de 10&nbsp;ms). Tests hors réseau&nbsp;: `tests/test_26_mcp_concurrency.py`.
 
@@ -173,7 +191,7 @@ Chaque outil porte un titre lisible et des annotations MCP (décorateur `tool`, 
 | Outil | Paramètres | Description |
 |-------|-----------|-------------|
 | `guide` | `contexte_juridique: str = ""` | Recommande les outils selon le contexte juridique (à appeler en premier) et rappelle la méthode « JurisClasseur d’abord » (fascicule, puis textes en vigueur, jurisprudence, revues). Sans argument : panorama général. |
-| `rechercher` | `requete: str`, `type_doc: str = ""`, `limite: int = 10`, `tri: str = "pertinence"`, `collection: str = ""` | Recherche full-text. `type_doc` : `JURISPRUDENCE`, `DOCTRINE`, `REVUES`, `FICHES_PRATIQUES`, `CODES`, `LEGISLATION_FRANCAISE`, `JORF`, `CONVENTION_COLLECTIVE` (les anciens `SOURCES_CODE`, `SOURCES_LEGISLATION` sont convertis). Tri par `pertinence` ou `date`. Retourne titre, type, date et `doc_id` ; pour la doctrine, aussi la collection (`encyclo.codePublicationLabel`), le n° de fascicule (`encyclo.matricule`, sinon `document.signatures`), les auteurs (3 au plus), la date d’un fascicule libellée « publié le » ou « mis à jour le » (même règle que `metadata_document`, avec en plus `taxo.contrib_date`, date exacte de première publication présente dans les résultats de recherche ; sans donnée, date sans libellé), la revue et son numéro pour un article de revue, et en tête les collections représentées. `collection` (libellé même partiel, sans accents ni préfixe « JurisClasseur »/« JCl. », ou code `ENOI_…`) : **filtre local** sur les 50 premiers résultats (implique `type_doc=DOCTRINE`) — aucun filtre API par collection d’encyclopédie n’est documenté, et la réponse de `/search` ne contient pas les agrégats demandés (`CODEPUBLICATIONENCYCLO` reste inexploité). |
+| `rechercher` | `requete: str`, `type_doc: str = ""`, `limite: int = 10`, `tri: str = "pertinence"`, `collection: str = ""` | Recherche full-text. `type_doc` : `JURISPRUDENCE`, `DOCTRINE`, `REVUES`, `FICHES_PRATIQUES`, `CODES`, `LEGISLATION_FRANCAISE`, `JORF`, `CONVENTION_COLLECTIVE` (casse, accents, espaces et singulier acceptés ; les codes affichés dans les résultats, `SOURCES_CODE`, `DOCTRINE_FASCICULE`…, et les noms courants, « fascicule », « fiche pratique », sont convertis par `search.TYPEDOC_ALIASES`, seule table d’alias ; fascicules et synthèses, que l’API ne sait pas filtrer, sont triés à la réception). Tri par `pertinence` ou `date`. Retourne titre, type, date et `doc_id` ; pour la doctrine, aussi la collection (`encyclo.codePublicationLabel`), le n° de fascicule (`encyclo.matricule`, sinon `document.signatures`), les auteurs (3 au plus), la date d’un fascicule libellée « publié le » ou « mis à jour le » (même règle que `metadata_document`, avec en plus `taxo.contrib_date`, date exacte de première publication présente dans les résultats de recherche ; sans donnée, date sans libellé), la revue et son numéro pour un article de revue, et en tête les collections représentées. `collection` (libellé même partiel, sans accents ni préfixe « JurisClasseur »/« JCl. », ou code `ENOI_…`) : **filtre local** sur les 50 premiers résultats (implique `type_doc=DOCTRINE`) — aucun filtre API par collection d’encyclopédie n’est documenté, et la réponse de `/search` ne contient pas les agrégats demandés (`CODEPUBLICATIONENCYCLO` reste inexploité). |
 | `rechercher_decision` | `numero: str`, `strict: bool = True` | Recherche par numéro : pourvoi (`22-84.760`), JurisData (`2025-017611`), RG (`19/01466`). `strict=True` ne garde que les décisions portant ce numéro ; `False` inclut celles qui le citent. |
 
 ### Législation et réglementation
@@ -492,7 +510,7 @@ Les recherches ne sont pas servies périmées : une liste de résultats est cens
 
 **Copie périmée (repli).** Quand Lexis échoue avec une des pannes qui valent l’indice OpenLégi (`LexisHangError` et autres `NetworkError` dont `CertificateError`, `ServerError` 5xx dont `GraphTimeoutError`, contenu sans `<body`) et qu’une copie expirée mais conservée existe, elle est renvoyée à la place de l’erreur. Le décorateur `tool` collecte ces événements dans une `ContextVar` (`disk_cache.track_stale`, dans le thread de l’outil) et place **en tête** de la réponse :
 
-> ⚠️ Lexis 360 ne répond pas : version en cache du 12/12/2026 (peut ne pas refléter les dernières modifications).
+> ⚠ Anomalie : Lexis 360 ne répond pas : version en cache du 12/12/2026 (peut ne pas refléter les dernières modifications).
 
 En tête, alors que l’avis de mise à jour est en fin : la note qualifie le contenu juridique lui-même et ne doit pas se perdre après une page de 8 000 caractères ou une troncature. Date : celle de la plus ancienne copie servie pendant l’appel. Pas de note sur un message d’erreur (une autre requête de l’outil a échoué sans copie : l’erreur et son indice suffisent), ni sur une copie fraîche (log debug seulement). Les erreurs non imputables à Lexis (jeton, 404, 429, saisie) ne déclenchent jamais le repli. Le repli intervient après l’échec du transport, donc après ses reprises (jusqu’à ~25 s pour un document).
 

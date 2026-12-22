@@ -73,9 +73,13 @@ export LEX_TOKEN="$(pbpaste)"   # après avoir cliqué sur le favori « Lex360 t
 claude
 ```
 
-Le premier lancement télécharge et prépare Lex360 (4 à 5&nbsp;secondes)&#8239;; les suivants réutilisent le cache (environ 1&nbsp;seconde, avec une vérification rapide auprès de GitHub, qui doit donc être joignable). Les nouvelles versions sont prises automatiquement au lancement suivant&nbsp;: aucune mise à jour à faire.
+Le premier lancement télécharge et prépare Lex360 (4 à 5&nbsp;secondes)&#8239;; les suivants réutilisent le cache (environ 1&nbsp;seconde, avec une vérification rapide auprès de GitHub, qui doit donc être joignable). Les nouvelles versions sont prises automatiquement au lancement suivant&nbsp;: aucune mise à jour à faire. Les bibliothèques dont Lex360 dépend ne changent, elles, qu’avec Lex360&nbsp;: leurs versions exactes sont fixées dans le projet (voir [Versions des dépendances](#versions-des-dépendances)).
 
 Le guide complet est dans [docs/agents-cli.md](docs/agents-cli.md)&nbsp;: Claude Code, Mistral Vibe (qui demande le jeton dans sa configuration), autres clients (Cursor, VS Code, Codex CLI, Gemini CLI…), mises à jour, renouvellement quotidien du jeton, vérification et précautions pour ne jamais commiter le jeton.
+
+## Versions des dépendances
+
+Lex360 fixe la version exacte de chaque bibliothèque Python qu’il utilise, dépendances indirectes comprises, et en particulier de `curl_cffi` (la connexion à Lexis&nbsp;360 dépend de sa version). Extension Claude Desktop, `uvx`, `uv tool install` ou `pip`&nbsp;: toutes ces installations reçoivent les mêmes versions, celles que les tests du projet utilisent, et une nouvelle publication d’une bibliothèque n’y change rien tant que Lex360 ne l’a pas adoptée. Cela vaut pour les versions de Lex360 publiées après la 0.5.1 et, avec `uvx` sans version figée, pour le code actuel du dépôt. L’extension vérifie en plus l’empreinte des fichiers téléchargés (fichier de verrouillage `uv.lock`). La version de Python, elle, dépend de votre machine (3.11 ou plus récente).
 
 ## Dépannage
 

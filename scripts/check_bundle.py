@@ -20,12 +20,15 @@ from pathlib import Path
 ALLOWED = re.compile(
     r"manifest\.json|pyproject\.toml|uv\.lock|logo\.png|LICENSE|README\.md|INSTALL\.md"
     r"|lex360/(?:\w+/)*\w+\.py"
-    r"|lex360/data/[\w-]+\.json"
+    r"|lex360/data/[\w-]+\.json|lex360/data/guide\.md"
 )
 REQUIRED = (
     "manifest.json", "pyproject.toml", "uv.lock", "logo.png", "LICENSE", "README.md",
     "lex360/__init__.py", "lex360/data/codes.json",
 )
+# Fichier requis seulement si le module qui le lit existe : release.yml applique ce script,
+# dans sa dernière version, aussi aux anciens tags republiés.
+REQUIRED_BY = {"lex360/server/guide.py": "lex360/data/guide.md"}
 
 
 def problems(bundle: Path, source: Path) -> list[str]:
@@ -35,6 +38,7 @@ def problems(bundle: Path, source: Path) -> list[str]:
     expected = {name for name in tracked if ALLOWED.fullmatch(name)}
     manifest = json.loads((source / "manifest.json").read_text(encoding="utf-8"))
     required = {*REQUIRED, manifest["server"]["entry_point"]}
+    required |= {data for module, data in REQUIRED_BY.items() if module in expected}
     found = [f"fichier requis absent des sources : {n}" for n in sorted(required - expected)]
 
     with zipfile.ZipFile(bundle) as archive:

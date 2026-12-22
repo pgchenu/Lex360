@@ -83,33 +83,36 @@ def _last_frame(e: BaseException) -> str:
 
 def technical_details(e: BaseException) -> str:
     """Détails techniques bruts, déjà passés par redact(). Vide s'il n'y en a pas."""
-    lines: list[str] = []
     if isinstance(e, Lex360Error):
-        c = e.context
-        status = c.get("status") or getattr(e, "status_code", None)
-        body = c.get("body") or getattr(e, "body", None)
-        if c.get("method") or c.get("path"):
-            lines.append(f"Requête : {c.get('method', '')} {c.get('path', '')}".rstrip())
-        if status:
-            lines.append(f"Statut HTTP : {status}")
-        if c.get("headers"):
-            lines.append("En-têtes : " + ", ".join(f"{k}: {v}" for k, v in c["headers"].items()))
-        if c.get("curl_code") is not None or c.get("network_error"):
-            lines.append(f"Erreur réseau : curl {c.get('curl_code', '?')} — {c.get('network_error', '')}")
-        if c.get("attempts"):
-            lines.append("Tentatives :")
-            lines.extend(f"  {a}" for a in c["attempts"])
-        if body:
-            b = str(body)
-            if len(b) > BODY_LIMIT:
-                b = b[:BODY_LIMIT] + "…"
-            lines.append(f"Réponse : {b}")
+        lines = _request_details(e)
     else:
-        lines.append(f"Exception : {type(e).__name__} : {e}")
+        lines = [f"Exception : {type(e).__name__} : {e}"]
         frame = _last_frame(e)
         if frame:
             lines.append(f"Origine : {frame}")
     return redact("\n".join(lines), 4000) if lines else ""
+
+
+def _request_details(e: "Lex360Error") -> list[str]:
+    """Requête, statut, en-têtes, erreur curl, tentatives et corps connus de l'exception."""
+    lines: list[str] = []
+    c = e.context
+    status = c.get("status") or getattr(e, "status_code", None)
+    body = str(c.get("body") or getattr(e, "body", None) or "")
+    if c.get("method") or c.get("path"):
+        lines.append(f"Requête : {c.get('method', '')} {c.get('path', '')}".rstrip())
+    if status:
+        lines.append(f"Statut HTTP : {status}")
+    if c.get("headers"):
+        lines.append("En-têtes : " + ", ".join(f"{k}: {v}" for k, v in c["headers"].items()))
+    if c.get("curl_code") is not None or c.get("network_error"):
+        lines.append(f"Erreur réseau : curl {c.get('curl_code', '?')} — {c.get('network_error', '')}")
+    if c.get("attempts"):
+        lines.append("Tentatives :")
+        lines.extend(f"  {a}" for a in c["attempts"])
+    if body:
+        lines.append(f"Réponse : {body[:BODY_LIMIT]}{'…' if len(body) > BODY_LIMIT else ''}")
+    return lines
 
 
 def full_traceback(e: BaseException) -> str:
@@ -237,7 +240,7 @@ class CertificateError(NetworkError):
 class LexisHangError(NetworkError):
     """La dernière tentative a expiré (curl 28), après épuisement des tentatives.
 
-    `kinds` : nature de chaque expiration, au sens de transport_curl.TIMEOUT_LABELS
+    `kinds` : nature de chaque expiration, au sens de transport.curl_errors.TIMEOUT_LABELS
     (connect, no_byte, stall, budget). Le détail par tentative est dans le contexte.
     """
 

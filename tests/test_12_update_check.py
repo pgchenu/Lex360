@@ -9,8 +9,14 @@ import time
 
 import pytest
 
-from lex360 import mcp_server
 from lex360 import update_check as uc
+from lex360.legis import format_codes
+from lex360.mcp_server import mcp
+from lex360.server import session
+from lex360.server.guide import build_guide
+from lex360.server.tools.documents import lire_decision
+from lex360.server.tools.guide import guide
+from lex360.server.tools.legislation import lister_codes
 
 CURRENT = "0.4.0"
 
@@ -224,30 +230,30 @@ def test_opt_out_disables_check_and_notice(env, monkeypatch):
 def test_notice_appended_once_at_end(env, monkeypatch):
     fake_fetch(monkeypatch, "0.5.0")
     uc.check()
-    first = mcp_server.lister_codes(filtre="travail")
-    assert first.startswith(mcp_server._lister_codes_impl("travail"))  # contenu juridique d'abord
+    first = lister_codes(filtre="travail")
+    assert first.startswith(format_codes("travail"))  # contenu juridique d'abord
     assert first.endswith("(Signalez-le à l'utilisateur.)")
     assert "\n\n---\nℹ️ Une nouvelle version de Lex360 est disponible (0.5.0 ; version installée : 0.4.0)" in first
     assert uc.RELEASES_URL in first
     assert "Application de bureau → Extensions" in first
-    assert mcp_server.lister_codes(filtre="travail") == mcp_server._lister_codes_impl("travail")  # une fois
+    assert lister_codes(filtre="travail") == format_codes("travail")  # une fois
 
 
 def test_guide_always_shows_notice(env, monkeypatch):
     fake_fetch(monkeypatch, "0.5.0")
     uc.check()
-    mcp_server.lister_codes()  # avis consommé
-    assert "nouvelle version de Lex360" not in mcp_server.lister_codes()
-    assert "nouvelle version de Lex360" in mcp_server.guide()
-    assert "nouvelle version de Lex360" in mcp_server.guide()
+    lister_codes()  # avis consommé
+    assert "nouvelle version de Lex360" not in lister_codes()
+    assert "nouvelle version de Lex360" in guide()
+    assert "nouvelle version de Lex360" in guide()
 
 
 @pytest.mark.parametrize("latest", ["0.4.0", "0.3.0", None])
 def test_no_notice_when_not_newer(env, monkeypatch, latest):
     fake_fetch(monkeypatch, latest)
     uc.check()
-    assert mcp_server.guide() == mcp_server._guide_impl()
-    assert mcp_server.lister_codes() == mcp_server._lister_codes_impl()
+    assert guide() == build_guide()
+    assert lister_codes() == format_codes()
 
 
 def test_notice_on_error_results(env, monkeypatch):
@@ -257,8 +263,8 @@ def test_notice_on_error_results(env, monkeypatch):
     def boom():
         raise RuntimeError("panne")
 
-    monkeypatch.setattr(mcp_server, "_get_client", boom)
-    out = mcp_server.lire_decision(doc_id="JP_X")
+    monkeypatch.setattr(session, "get_client", boom)
+    out = lire_decision(doc_id="JP_X")
     assert out.startswith("❌") and "nouvelle version de Lex360" in out
 
 
@@ -271,24 +277,24 @@ def test_tool_call_does_not_wait_for_github(env, monkeypatch):
 
     monkeypatch.setattr(uc, "fetch_latest", slow_fetch)
     t0 = time.monotonic()
-    out = mcp_server.lister_codes()  # lance la vérification en arrière-plan
+    out = lister_codes()  # lance la vérification en arrière-plan
     assert time.monotonic() - t0 < 1
-    assert out == mcp_server._lister_codes_impl()  # vérification en cours : pas d'avis
+    assert out == format_codes()  # vérification en cours : pas d'avis
     assert uc._thread is not None and uc._thread.is_alive()
     release.set()
     uc._thread.join(5)
-    assert "nouvelle version de Lex360" in mcp_server.lister_codes()
+    assert "nouvelle version de Lex360" in lister_codes()
 
 
 def test_protocol_result_and_schema(env, monkeypatch):
     """Par FastMCP : avis dans le contenu texte comme dans le structuredContent ; paramètres inchangés."""
     fake_fetch(monkeypatch, "0.5.0")
     uc.check()
-    result = asyncio.run(mcp_server.mcp.call_tool("lister_codes", {"filtre": "travail"}))
+    result = asyncio.run(mcp.call_tool("lister_codes", {"filtre": "travail"}))
     content, structured = result if isinstance(result, tuple) else (result, None)
     text = "".join(getattr(c, "text", "") for c in content)
     assert text.endswith("(Signalez-le à l'utilisateur.)")
     if structured is not None:
         assert structured["result"] == text
-    params = mcp_server.mcp._tool_manager._tools["lire_texte_legal"].parameters["properties"]
+    params = mcp._tool_manager._tools["lire_texte_legal"].parameters["properties"]
     assert {"code", "article", "nature", "numero", "date", "annotations", "page"} <= set(params)

@@ -16,11 +16,19 @@ import pytest
 from click.testing import CliRunner
 from curl_cffi import CurlError, CurlInfo, CurlOpt
 
-from lex360 import __version__, diagnostic, disk_cache, issue_report, mcp_server
+from lex360 import (
+    __version__,
+    diagnostic,
+    disk_cache,
+    issue_report,
+    legis,
+    settings,
+)
 from lex360 import request_log as rl
 from lex360 import update_check as uc
 from lex360.auth import TokenManager
 from lex360.cli import main as cli_main
+from lex360.diagnostic import actions, connection_test, facts
 from lex360.exceptions import (
     APIError,
     CertificateError,
@@ -31,9 +39,15 @@ from lex360.exceptions import (
     ServerError,
     TokenRejectedError,
 )
+from lex360.mcp_server import mcp
+from lex360.server import errors, session
+from lex360.server.errors import REPORT_HINT, handle_error
+from lex360.server.guide import build_guide
+from lex360.server.guide import prompt as guide_prompt
+from lex360.server.tooling import MAX_CONCURRENT_CALLS
 from tests.conftest import TIME_SLACK, _b64, stub_client
 
-TOOLS = mcp_server.mcp._tool_manager._tools
+TOOLS = mcp._tool_manager._tools
 HOME = str(Path.home())
 DOC_ID = "JP_KODCASS-0519779_0KRH"
 SECRET_SUB = "sub-tres-secret-42"
@@ -84,7 +98,7 @@ def fake_curl(status=200, body=b'{"email": "avocat@cabinet.fr", "lastName": "Dup
 def iso(tmp_path, monkeypatch):
     """Environnement isolé : chemins temporaires, aucune variable de jeton, proxy, certificats."""
     for var in ("LEX_TOKEN", "SSL_CERT_FILE", "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE",
-                *diagnostic.PROXY_VARS, "LEX360_TIMEOUT_SCALE", "LEX360_MAX_ATTEMPTS",
+                *facts.PROXY_VARS, "LEX360_TIMEOUT_SCALE", "LEX360_MAX_ATTEMPTS",
                 "LEX360_CACHE_MAX_MB", "LEX360_DEBUG"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.delenv(rl.ENV_DISABLE, raising=False)
@@ -96,9 +110,9 @@ def iso(tmp_path, monkeypatch):
     monkeypatch.setattr(uc, "_latest", None)
     token_path = tmp_path / "token.json"
     monkeypatch.setattr(TokenManager.__init__, "__defaults__", (token_path,))
-    monkeypatch.setattr(diagnostic, "_last_probe", None)
-    monkeypatch.setattr(diagnostic, "_curl_factory", fake_curl())
-    monkeypatch.setattr(mcp_server, "_lexis_failures", 0)
+    monkeypatch.setattr(actions, "_last_probe", None)
+    monkeypatch.setattr(connection_test, "_curl_factory", fake_curl())
+    monkeypatch.setattr(errors, "_lexis_failures", 0)
     yield tmp_path
     disk_cache.reset_state()
 
@@ -115,7 +129,7 @@ def _text(result) -> str:
 
 
 async def _call(name, args):
-    return _text(await mcp_server.mcp.call_tool(name, args))
+    return _text(await mcp.call_tool(name, args))
 
 
 def assert_safe(out: str, token: str | None = None):
@@ -197,7 +211,7 @@ def _pem_without_r46(tmp_path) -> Path:
     path = tmp_path / "old.pem"
     for b in blocks:
         path.write_text(b + "\n", encoding="utf-8")
-        n, has, _err = diagnostic._bundle_roots(str(path), path.stat().st_mtime, path.stat().st_size)
+        n, has, _err = facts._bundle_roots(str(path), path.stat().st_mtime, path.stat().st_size)
         if n == 1 and has is False:
             return path
     raise AssertionError("aucun certificat utilisable")  # pragma: no cover
@@ -205,7 +219,7 @@ def _pem_without_r46(tmp_path) -> Path:
 
 class TestCertificates:
     def test_certifi_has_r46(self, iso):
-        c = diagnostic.cert_info()
+        c = facts.cert_info()
         assert c["source"] == "certifi" and c["has_r46"] is True and c["count"] > 50
 
     def test_outdated_bundle_flagged(self, iso, monkeypatch):
@@ -236,7 +250,7 @@ class TestCertificates:
 class TestProbe:
     def test_ok_with_token_header_and_timings(self, iso, monkeypatch):
         calls = []
-        monkeypatch.setattr(diagnostic, "_curl_factory", fake_curl(calls=calls))
+        monkeypatch.setattr(connection_test, "_curl_factory", fake_curl(calls=calls))
         tok = jwt(exp=time.time() + 8 * 3600)
         monkeypatch.setenv("LEX_TOKEN", tok)
         out = diagnostic.run(network=True)
@@ -250,28 +264,28 @@ class TestProbe:
 
     def test_without_usable_token_unauthenticated(self, iso, monkeypatch):
         calls = []
-        monkeypatch.setattr(diagnostic, "_curl_factory", fake_curl(status=401, body=b"", calls=calls))
+        monkeypatch.setattr(connection_test, "_curl_factory", fake_curl(status=401, body=b"", calls=calls))
         monkeypatch.setenv("LEX_TOKEN", jwt(exp=time.time() - 60))  # expiré : pas envoyé
         out = diagnostic.run(network=True)
         assert CurlOpt.HTTPHEADER not in calls[0]
         assert "Lexis 360 joignable (jeton non testé)" in out
 
     def test_token_rejected(self, iso, monkeypatch):
-        monkeypatch.setattr(diagnostic, "_curl_factory", fake_curl(status=401, body=b""))
+        monkeypatch.setattr(connection_test, "_curl_factory", fake_curl(status=401, body=b""))
         monkeypatch.setenv("LEX_TOKEN", jwt(exp=time.time() + 8 * 3600))
         out = diagnostic.run(network=True)
         assert "❌ jeton refusé (HTTP 401" in out
         assert "Lexis 360 refuse le jeton (HTTP 401) alors qu'il n'est pas expiré" in out
 
     def test_fingerprint_block(self, iso, monkeypatch):
-        monkeypatch.setattr(diagnostic, "_curl_factory",
+        monkeypatch.setattr(connection_test, "_curl_factory",
                             fake_curl(status=403, body=b"<html>denied</html>"))
         monkeypatch.setenv("LEX_TOKEN", jwt(exp=time.time() + 8 * 3600))
         assert "bloque le client" in diagnostic.run(network=True)
 
     def test_certificate_error_with_up_to_date_bundle(self, iso, monkeypatch):
         err = CurlError("SSL certificate problem: unable to get local issuer certificate", 60)
-        monkeypatch.setattr(diagnostic, "_curl_factory", fake_curl(exc=err))
+        monkeypatch.setattr(connection_test, "_curl_factory", fake_curl(exc=err))
         out = diagnostic.run(network=True)
         assert "❌ certificat TLS non vérifié (curl 60)" in out
         assert "proxy d'entreprise ou un antivirus" in out
@@ -279,7 +293,7 @@ class TestProbe:
     def test_certificate_error_with_outdated_bundle(self, iso, monkeypatch):
         old = _pem_without_r46(iso)
         monkeypatch.setattr(certifi, "where", lambda: str(old))
-        monkeypatch.setattr(diagnostic, "_curl_factory", fake_curl(exc=CurlError("cert", 60)))
+        monkeypatch.setattr(connection_test, "_curl_factory", fake_curl(exc=CurlError("cert", 60)))
         out = diagnostic.run(network=True)
         assert "liste de certificats trop ancienne ; mettez à jour Lex360" in out
 
@@ -289,14 +303,14 @@ class TestProbe:
         ("Connection timed out after 3001 milliseconds", "connect", "Connexion à Lexis 360 impossible"),
     ])
     def test_timeouts(self, iso, monkeypatch, msg, kind, expected):
-        monkeypatch.setattr(diagnostic, "_curl_factory", fake_curl(exc=CurlError(msg, 28)))
+        monkeypatch.setattr(connection_test, "_curl_factory", fake_curl(exc=CurlError(msg, 28)))
         d = diagnostic.collect(network=True)
         assert d["probe"]["outcome"] == "timeout" and d["probe"]["timeout_kind"] == kind
         assert expected in diagnostic.render(d)
 
     def test_dns_failure_and_proxy_presence(self, iso, monkeypatch):
         monkeypatch.setenv("HTTPS_PROXY", "http://user:motdepasse@proxy.cabinet:3128")
-        monkeypatch.setattr(diagnostic, "_curl_factory",
+        monkeypatch.setattr(connection_test, "_curl_factory",
                             fake_curl(exc=CurlError("Could not resolve host", 6)))
         out = diagnostic.run(network=True)
         assert "Nom de domaine de Lexis 360 introuvable" in out
@@ -305,15 +319,15 @@ class TestProbe:
 
     def test_offline_makes_no_request(self, iso, monkeypatch):
         calls = []
-        monkeypatch.setattr(diagnostic, "_curl_factory", fake_curl(calls=calls))
+        monkeypatch.setattr(connection_test, "_curl_factory", fake_curl(calls=calls))
         out = diagnostic.run(network=False)
         assert calls == [] and "Non effectué" in out
 
     def test_probe_never_raises(self, iso, monkeypatch):
         def boom():
             raise RuntimeError("curl indisponible")
-        monkeypatch.setattr(diagnostic, "_curl_factory", boom)
-        p = diagnostic.probe(None)
+        monkeypatch.setattr(connection_test, "_curl_factory", boom)
+        p = connection_test.probe(None)
         assert p["outcome"] == "network" and "curl indisponible" in p["error"]
 
 
@@ -356,16 +370,16 @@ class TestReport:
 
     def test_desktop_switches_off_are_not_settings(self, iso, monkeypatch):
         """Claude Desktop passe LEX360_NO_*=false (user_config par défaut) : rien à signaler."""
-        for var in diagnostic.FLAG_KNOBS:
+        for var in facts.FLAG_KNOBS:
             monkeypatch.setenv(var, "false")
-        assert diagnostic.settings_info()["knobs"] == {}
+        assert facts.settings_info()["knobs"] == {}
         monkeypatch.setenv("LEX360_NO_CACHE", "true")
-        assert diagnostic.settings_info()["knobs"] == {"LEX360_NO_CACHE": "true"}
+        assert facts.settings_info()["knobs"] == {"LEX360_NO_CACHE": "true"}
 
     def test_report_is_safe(self, iso, monkeypatch):
         tok = jwt(exp=time.time() + 3600 * 3)
         monkeypatch.setenv("LEX_TOKEN", tok)
-        monkeypatch.setattr(diagnostic, "_curl_factory", fake_curl())
+        monkeypatch.setattr(connection_test, "_curl_factory", fake_curl())
         # Bundle de certificats sous un faux dossier personnel : le test ne dépend pas de
         # l'emplacement du venv (certifi hors de $HOME en CI ou avec UV_PROJECT_ENVIRONMENT).
         fake_home = iso / "home"
@@ -415,11 +429,10 @@ class TestToolAndCli:
         _log()
         _log()
         disk_cache.store("k", "decision", "<body>x</body>")
-        from lex360 import legis
-        tree = iso / "lex360" / "cache" / "tree_X.json"
+        tree =iso / "lex360" / "cache" / "tree_X.json"
         tree.parent.mkdir(parents=True)
         tree.write_text("{}", encoding="utf-8")
-        monkeypatch.setattr(legis, "USER_DIR", iso / "lex360")
+        monkeypatch.setattr(settings, "USER_DIR", iso / "lex360")
         out = asyncio.run(_call("diagnostic", {"vider_cache": True, "effacer_journal": True}))
         assert "Journal effacé : 2 entrée(s)" in out and "Cache vidé : 1 entrée(s)" in out
         assert "Arbres de codes supprimés : 1 fichier(s)" in out and not tree.exists()
@@ -437,7 +450,7 @@ class TestToolAndCli:
         assert "RAPPORT-COMMUN" in CliRunner().invoke(cli_main, ["diagnostic", "--hors-ligne"]).output
         assert asyncio.run(_call("diagnostic", {})) == "RAPPORT-COMMUN"
         assert [k["network"] for k in seen] == [True, False, True]
-        assert seen[2]["in_flight"] == (0, mcp_server.MAX_CONCURRENT_CALLS)
+        assert seen[2]["in_flight"] == (0, MAX_CONCURRENT_CALLS)
 
     def test_no_update_notice_appended(self, iso, monkeypatch):
         monkeypatch.delenv(uc.ENV_DISABLE, raising=False)
@@ -451,13 +464,13 @@ class TestToolAndCli:
         """diagnostic et signaler_probleme répondent pendant que 5 appels Lexis occupent
         les 4 places du limiteur, et voient les appels en cours."""
         monkeypatch.setenv(uc.ENV_DISABLE, "1")
-        monkeypatch.setattr(mcp_server, "_get_client", lambda: stub_client())
-        monkeypatch.setattr(mcp_server, "_lire_decision_impl",
-                            lambda c, d: (time.sleep(1.0), "ok")[1])
+        client = stub_client()
+        client.get_document = lambda doc_id, format: (time.sleep(1.0), "ok")[1]
+        monkeypatch.setattr(session, "get_client", lambda: client)
 
         async def main():
             slow = [asyncio.create_task(_call("lire_decision", {"doc_id": str(i)}))
-                    for i in range(mcp_server.MAX_CONCURRENT_CALLS + 1)]
+                    for i in range(MAX_CONCURRENT_CALLS + 1)]
             await asyncio.sleep(0.1)
             t0 = time.monotonic()
             diag = await _call("diagnostic", {})
@@ -468,15 +481,15 @@ class TestToolAndCli:
 
         diag, report, dt = asyncio.run(main())
         assert dt < 0.6 * TIME_SLACK, dt
-        assert f"appels Lexis en cours : 4/{mcp_server.MAX_CONCURRENT_CALLS}" in diag
+        assert f"appels Lexis en cours : 4/{MAX_CONCURRENT_CALLS}" in diag
         assert "Ouvrir le ticket pré-rempli" in report
 
     def test_guide_and_instructions_mention_tools(self):
-        guide = mcp_server._guide_impl()
+        guide = build_guide()
         assert "`diagnostic`" in guide and "`signaler_probleme`" in guide
-        assert "`diagnostic`" in mcp_server.mcp.instructions
-        assert "signaler_probleme" in mcp_server.mcp.instructions
-        assert "`diagnostic`" in mcp_server._GUIDE_PROMPT_FR
+        assert "`diagnostic`" in mcp.instructions
+        assert "signaler_probleme" in mcp.instructions
+        assert "`diagnostic`" in guide_prompt()
 
 
 # ──────────────────────────────────────────────
@@ -485,19 +498,18 @@ class TestToolAndCli:
 
 
 class TestErrorHint:
-    HINT = mcp_server._REPORT_HINT
+    HINT = REPORT_HINT
 
     @pytest.mark.parametrize("err", [
         CertificateError("/x.pem"), APIError("Erreur API 418", status_code=418),
         RuntimeError("bug"),
     ], ids=["certificat", "api", "inattendue"])
     def test_immediate_for_deterministic_failures(self, iso, err):
-        assert self.HINT in mcp_server._handle_error(err, tool_name="lire_decision")
+        assert self.HINT in handle_error(err, tool_name="lire_decision")
 
     def test_from_second_transient_failure(self, iso):
-        first = mcp_server._handle_error(LexisHangError(4, 24.5, ["no_byte"]), tool_name="lire_decision")
-        second = mcp_server._handle_error(ServerError("HTTP 503", status_code=503),
-                                          tool_name="lire_decision")
+        first = handle_error(LexisHangError(4, 24.5, ["no_byte"]), tool_name="lire_decision")
+        second = handle_error(ServerError("HTTP 503", status_code=503), tool_name="lire_decision")
         assert self.HINT not in first and self.HINT in second
 
     @pytest.mark.parametrize("err", [
@@ -506,7 +518,7 @@ class TestErrorHint:
     ], ids=["expire", "refuse", "introuvable", "graphe"])
     def test_never_for_user_fixable_errors(self, iso, err):
         for _ in range(3):
-            assert self.HINT not in mcp_server._handle_error(err, tool_name="lire_decision")
+            assert self.HINT not in handle_error(err, tool_name="lire_decision")
 
     def test_order_error_details_openlegi_hint_notice(self, iso, monkeypatch):
         monkeypatch.delenv(uc.ENV_DISABLE, raising=False)
@@ -514,10 +526,10 @@ class TestErrorHint:
         monkeypatch.setattr(uc, "_shown", False)
         monkeypatch.setattr(uc, "_thread", threading.Thread())
 
-        def fail(**kw):
+        def fail(*a, **kw):
             raise CertificateError("/x.pem").with_context(method="GET", path="/api/x", curl_code=60)
-        monkeypatch.setattr(mcp_server, "_get_client", lambda: stub_client())
-        monkeypatch.setattr(mcp_server, "_lire_texte_legal_impl", lambda c, **kw: fail())
+        monkeypatch.setattr(session, "get_client", stub_client)
+        monkeypatch.setattr(legis, "read_legal", fail)
         out = asyncio.run(_call("lire_texte_legal", {"code": "Code civil", "article": "1240"}))
         assert (out.index("❌") < out.index("Détails techniques") < out.index("OpenLégi")
                 < out.index(self.HINT) < out.index("nouvelle version de Lex360"))
@@ -589,7 +601,7 @@ class TestIssueReport:
 
     def test_reuses_recent_probe(self, iso, monkeypatch):
         calls = []
-        monkeypatch.setattr(diagnostic, "_curl_factory", fake_curl(status=401, body=b"", calls=calls))
+        monkeypatch.setattr(connection_test, "_curl_factory", fake_curl(status=401, body=b"", calls=calls))
         diagnostic.run(network=True)
         r = issue_report.build("x")
         assert len(calls) == 1  # pas de nouvelle requête

@@ -20,10 +20,11 @@ from lex360.exceptions import (
     MissingTokenError,
 )
 from lex360.private_files import restrict, write_private
+from lex360.settings import USER_DIR
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_TOKEN_PATH = Path.home() / ".lex360" / "token.json"
+DEFAULT_TOKEN_PATH = USER_DIR / "token.json"
 
 # Marge de sécurité avant expiration (5 minutes)
 EXPIRY_BUFFER_SECONDS = 300

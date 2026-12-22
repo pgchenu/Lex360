@@ -16,7 +16,7 @@ from lex360 import __version__
 from lex360 import request_log as rl
 from lex360.cli import main as cli_main
 from lex360.exceptions import Lex360Error
-from lex360.transport_curl import CurlCffiTransport
+from lex360.transport import CurlCffiTransport, attempts
 
 SECRET_DOC = "DOC_SECRET_123ABC"
 SECRET_QUERY = "affaire Dupont 22-84.760 résiliation bail commercial"
@@ -146,9 +146,7 @@ class _CurlErr(Exception):
       (28, "Operation timed out after 6000 milliseconds with 0 bytes received")], "no_byte"),
 ])
 def test_failure_outcome_is_the_last_attempt(log_path, monkeypatch, errors, outcome):
-    from lex360 import transport_curl
-
-    monkeypatch.setattr(transport_curl, "_sleep", lambda s: None)
+    monkeypatch.setattr(attempts, "_sleep", lambda s: None)
     queue = list(errors)
 
     class _Failing(_FakeSession):
@@ -159,7 +157,7 @@ def test_failure_outcome_is_the_last_attempt(log_path, monkeypatch, errors, outc
     t = CurlCffiTransport()
     t._session_factory = lambda: _Failing()
     t.start(SECRET_TOKEN)
-    monkeypatch.setattr(transport_curl, "max_attempts", lambda: len(errors))
+    monkeypatch.setattr(attempts, "max_attempts", lambda: len(errors))
     with pytest.raises(Lex360Error):
         t.get("/api/document/metadata/X")
     (entry,) = rl.read_entries(log_path)

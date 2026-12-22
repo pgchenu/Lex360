@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from lex360 import auth, disk_cache, request_log, update_check
+from lex360 import auth, disk_cache, request_log, settings, update_check
 from lex360 import client as client_mod
 from lex360.auth import (
     EXPIRY_BUFFER_SECONDS,
@@ -22,7 +22,7 @@ from lex360.auth import (
 )
 from lex360.client import Lex360Client
 from lex360.exceptions import MalformedTokenError
-from lex360.transport_curl import CurlCffiTransport
+from lex360.transport import CurlCffiTransport
 
 # DocIds de test connus
 DOC_ID_FASCICULE = "EN_KEJC-238100_0KR8"  # Fasc. 212 Alsace-Moselle
@@ -230,10 +230,8 @@ def _no_disk_cache(tmp_path_factory):
 def _no_user_dir(tmp_path_factory):
     """Ni lecture ni écriture (arbres de codes, codes.json) dans le vrai ~/.lex360 ;
     `diagnostic(vider_cache=True)` n'y efface donc rien."""
-    from lex360 import legis
-
     mp = pytest.MonkeyPatch()
-    mp.setattr(legis, "USER_DIR", tmp_path_factory.mktemp("lex360-home"))
+    mp.setattr(settings, "USER_DIR", tmp_path_factory.mktemp("lex360-home"))
     yield
     mp.undo()
 
@@ -262,10 +260,10 @@ class _NoNetworkCurl:
 def _no_diagnostic_network():
     """Le test de connexion de `diagnostic` ne contacte jamais Lexis pendant les tests ;
     les tests du diagnostic remplacent eux-mêmes `_curl_factory`."""
-    from lex360 import diagnostic
+    from lex360.diagnostic import connection_test
 
     mp = pytest.MonkeyPatch()
-    mp.setattr(diagnostic, "_curl_factory", _NoNetworkCurl)
+    mp.setattr(connection_test, "_curl_factory", _NoNetworkCurl)
     yield
     mp.undo()
 

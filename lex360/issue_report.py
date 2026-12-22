@@ -15,6 +15,7 @@ puis retiré du lien et renvoyé à part dans la réponse de l'outil, à coller 
 from __future__ import annotations
 
 import re
+from itertools import product
 from urllib.parse import urlencode
 
 from lex360 import diagnostic
@@ -77,39 +78,48 @@ def _url(title: str, body: str) -> str:
     return NEW_ISSUE_URL + "?" + urlencode({"title": title, "labels": LABEL, "body": body})
 
 
+def _title(desc: str, outil: str, erreur: str) -> str:
+    """« [version] outil : première ligne de l'erreur (ou de la description) », 100 caractères."""
+    from lex360 import __version__
+
+    text = (erreur or desc).strip()
+    first = text.lstrip("❌⚠️ ").splitlines()[0] if text else ""
+    title = f"[{__version__}] " + (f"{outil} : " if outil else "") + (first or "problème")
+    return title if len(title) <= 100 else title[:99] + "…"
+
+
+def _fit_without_report(title: str, desc: str, outil: str, erreur: str) -> tuple[str, str]:
+    """(url, corps) sans le diagnostic ; description puis message d'erreur raccourcis tant que
+    le lien dépasse MAX_URL."""
+    placeholder = ("_(rapport trop long pour le lien : collez ici le rapport de diagnostic "
+                   "fourni par Claude)_")
+    url = body = ""
+    for e, d in product((erreur, erreur[:1500], erreur[:500]), (desc, desc[:1500], desc[:500])):
+        body = _body(d, outil, e, placeholder)
+        url = _url(title, body)
+        if len(url) <= MAX_URL:
+            break
+    return url, body
+
+
 def build(description: str = "", outil: str = "", message_erreur: str = "", *,
           diag: str | None = None) -> dict:
     """{"url", "title", "body", "report", "detached"} ; `detached` : diagnostic hors du lien."""
-    from lex360 import __version__
-
     desc = diagnostic.home(redact(description or "", 2000))
     outil = re.sub(r"[^\w\-]", "", outil or "")[:40]
     erreur = sanitize(message_erreur, 3000)
     report = diag if diag is not None else diagnostic.run(network=False, reuse_probe=REUSE_PROBE)
     report = report.split("\n---\n_Ce rapport")[0].rstrip()  # mention de partage : inutile ici
 
-    first = (erreur or desc).strip().lstrip("❌⚠️ ").splitlines()[0] if (erreur or desc).strip() else ""
-    title = f"[{__version__}] " + (f"{outil} : " if outil else "") + (first or "problème")
-    title = title if len(title) <= 100 else title[:99] + "…"
-
-    detached = False
+    title = _title(desc, outil, erreur)
     body = _body(desc, outil, erreur, report)
     url = _url(title, body)
     if len(url) > MAX_URL:
         body = _body(desc, outil, erreur, short_report(report))
         url = _url(title, body)
-    if len(url) > MAX_URL:
-        detached = True
-        placeholder = ("_(rapport trop long pour le lien : collez ici le rapport de diagnostic "
-                       "fourni par Claude)_")
-        for e in (erreur, erreur[:1500], erreur[:500]):
-            for dsc in (desc, desc[:1500], desc[:500]):
-                body = _body(dsc, outil, e, placeholder)
-                url = _url(title, body)
-                if len(url) <= MAX_URL:
-                    break
-            if len(url) <= MAX_URL:
-                break
+    detached = len(url) > MAX_URL
+    if detached:
+        url, body = _fit_without_report(title, desc, outil, erreur)
     return {"url": url, "title": title, "body": body, "report": report, "detached": detached}
 
 

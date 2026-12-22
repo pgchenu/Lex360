@@ -8,13 +8,12 @@ from typing import Any
 
 from lex360.auth import DEFAULT_TOKEN_PATH, TokenManager
 from lex360.models import (
-    CodeTree,
     DocumentMetadata,
     NavigationSection,
     SearchResponse,
     TimelineEntry,
 )
-from lex360.transport_curl import CurlCffiTransport
+from lex360.transport import CurlCffiTransport
 
 logger = logging.getLogger(__name__)
 
@@ -247,11 +246,6 @@ class Lex360Client:
         """Récupère la frise chronologique procédurale."""
         from lex360.navigation import get_timeline
         return get_timeline(self.transport, doc_ids)
-
-    def get_code_tree(self, code_id: str) -> CodeTree:
-        """Récupère l'arborescence d'un code."""
-        from lex360.navigation import get_code_tree
-        return get_code_tree(self.transport, code_id)
 
     # ──────────────────────────────────────────────
     # Utilitaires internes

@@ -1,6 +1,6 @@
 # Le bundle ne contient que ce que Claude Desktop utilise : manifest.json, logo.png,
 # pyproject.toml, uv.lock, LICENSE (lu par hatchling : license-files), le paquet lex360/
-# (avec lex360/data/codes.json), README.md et INSTALL.md.
+# (avec lex360/data/ : codes.json et guide.md), README.md et INSTALL.md.
 # mcpb exclut déjà .git, .gitignore, .mcpbignore, .env*, *.log, .DS_Store et *.mcpb.
 
 # Python

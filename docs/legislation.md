@@ -1,6 +1,6 @@
 # Outils de législation et de réglementation : référence « telle que construite » (v0.5)
 
-Ce document décrit ce qui a été construit (`lex360/legis.py`, outils MCP, tests) et ce qui est connu comme impossible. Il remplace la proposition initiale. Sondes réalisées le 2026-12-06 sur un compte Lexis 360 réel. Pour le guide du développeur, voir [technique.md](technique.md) ; pour les endpoints, [api-lexis360.md](api-lexis360.md).
+Ce document décrit ce qui a été construit (`lex360/legis/`, outils MCP, tests) et ce qui est connu comme impossible. Il remplace la proposition initiale. Sondes réalisées le 2026-12-06 sur un compte Lexis 360 réel. Pour le guide du développeur, voir [technique.md](technique.md) ; pour les endpoints, [api-lexis360.md](api-lexis360.md).
 
 ## 1. Ce qui a été construit
 
@@ -21,7 +21,7 @@ Ce document décrit ce qui a été construit (`lex360/legis.py`, outils MCP, tes
 ### Choix de conception
 
 * **Codes** : `code` est une chaîne libre, non une énumération JSON (77 libellés × 4 outils gonfleraient le schéma de ~10 ko). Les libellés sont publiés par `lister_codes` et `guide`, les abréviations usuelles (`C. civ.`, `CPC`, `CSP`…) sont des alias, et une saisie approchée renvoie les libellés les plus proches. `nature` est en revanche une vraie énumération.
-* **Table des codes** : issue de Lexis (agrégat `CODE` de `typeDoc=CODES`), instantané `lex360/data/codes.json` (77 codes avec leur id d’arbre `SLD-LEGITEXT…`), régénérable par `legis.refresh_codes` (cache `~/.lex360/codes.json`). Un test live détecte toute dérive.
+* **Table des codes** : issue de Lexis (agrégat `CODE` de `typeDoc=CODES`), instantané `lex360/data/codes.json` (77 codes avec leur id d’arbre `SLD-LEGITEXT…`), régénérable par `scripts/refresh_codes.py` (cache `~/.lex360/codes.json`). Un test live détecte toute dérive.
 * **Résolution** : article de code = `search` filtré sur le libellé du code (`{"name":"code","values":[libellé]}`) puis vérification de `nomCode` + `numeroArticle` ; texte = `search` `LEGISLATION_FRANCAISE` + reclassement sur le titre (écarte les lois de ratification d’une ordonnance) ; NOR = `search` ; id Légifrance (`LEGIARTI`, `LEGISCTA`, `JORFTEXT`, `LEGITEXT`) = mapping calculé vers l’id Lexis (`LG_SLD-…_0WJN`, `LG_FULLTNC-SLD-…_0Y6X`, `SLD-…`) ; convention collective = `search` `CONVENTION_COLLECTIVE`, IDCC lu dans `document.signatures` (`7#TT_LCCOLNAT|1486`).
 * **Annotations** (apport propre de Lexis, au second rang derrière la doctrine JurisClasseur) : le HTML de `/api/document/records/{id}` embarque les annotations ; le JSON de liens en queue (~90 % du poids, 70 à 105 ko) est supprimé. Les annotations sont découpées en sections numérotées `s1…` (titres imbriqués) : le plan d’un article comme l’art. 700 CPC (29 700 car. d’annotations) tient en ~2,5 ko.
 * **Sorties** : ~8 000 caractères par défaut, paginées (`page=`), ids réutilisables dans chaque ligne. Une page au-delà de la dernière renvoie « Page N inexistante : M pages au total » ; une page ne se termine jamais par un titre ou un en-tête de section (reporté en tête de la page suivante).

@@ -4,6 +4,7 @@ import pytest
 
 from lex360.exceptions import IncompleteResponseError
 from lex360.models import DocumentMetadata
+from lex360.server.tools.documents import read_doctrine
 from lex360.text import document_html, parse_sse, sse_events
 from tests.conftest import (
     DOC_ID_FASCICULE,
@@ -64,17 +65,15 @@ class TestSSE:
         raw = "data: <html><body>x</body></html>{\"queue\": 1}\n"
         assert document_html(raw, "D") == "<html><body>x</body></html>"
 
-    @pytest.mark.parametrize("impl,doc_id", [
-        ("_lire_decision_impl", DOC_ID_JP_CASS),
-        ("_lire_doctrine_impl", DOC_ID_FASCICULE),
-        ("_lire_texte_impl", DOC_ID_FASCICULE),
+    @pytest.mark.parametrize("read,doc_id", [
+        (lambda c, doc_id: c.get_document(doc_id, format="text"), DOC_ID_JP_CASS),  # lire_decision
+        (read_doctrine, DOC_ID_FASCICULE),
+        (lambda c, doc_id: c.get_document(doc_id), DOC_ID_FASCICULE),  # lire_texte
     ])
-    def test_document_without_body_raises(self, impl, doc_id):
-        from lex360 import mcp_server
-
+    def test_document_without_body_raises(self, read, doc_id):
         c = stub_client(get_text="id: x\nevent: DOCVIEW\n")
         with pytest.raises(IncompleteResponseError) as ei:
-            getattr(mcp_server, impl)(c, doc_id)
+            read(c, doc_id)
         assert doc_id in str(ei.value)
 
 

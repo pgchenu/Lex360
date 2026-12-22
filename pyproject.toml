@@ -83,7 +83,7 @@ lex360-mcp = "lex360.mcp_server:main"
 # pendant un appel lent passent (test_13), mcp 2 renomme FastMCP ; anyio 4.5 et pydantic 2.11
 # sont exigés par mcp.
 # curl_cffi est fixé à une seule version : l'empreinte « chrome152 »
-# (transport_curl.IMPERSONATE) ne se valide qu'avec un jeton. Ne changer ce numéro qu'après
+# (transport.curl.IMPERSONATE) ne se valide qu'avec un jeton. Ne changer ce numéro qu'après
 # les tests d'intégration.
 direct-dependencies = [
     "curl_cffi==0.17.0",

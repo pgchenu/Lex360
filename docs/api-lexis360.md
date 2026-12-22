@@ -63,7 +63,7 @@ Lexis 360 joue aussi le rôle de **fournisseur d’identité** pour des applicat
 >
 > Le blocage provient d’un **proxy Envoy** qui effectue du **TLS fingerprinting** (JA3/JA4) : les requêtes dont l’empreinte TLS ne correspond pas à un navigateur sont rejetées avant d’atteindre le backend.
 >
-> Le service filtre les clients dont l’empreinte TLS n’est pas celle d’un navigateur. Lex360 s’identifie comme Chrome via `curl_cffi` (`impersonate="chrome152"`, épinglé dans `lex360/transport_curl.py` : l’alias `chrome` change de cible à chaque version de la bibliothèque), pour un usage personnel avec le jeton de l’utilisateur.
+> Le service filtre les clients dont l’empreinte TLS n’est pas celle d’un navigateur. Lex360 s’identifie comme Chrome via `curl_cffi` (`impersonate="chrome152"`, épinglé dans `lex360/transport/curl.py` : l’alias `chrome` change de cible à chaque version de la bibliothèque), pour un usage personnel avec le jeton de l’utilisateur.
 
 ### 7. Durée de vie du jeton
 
@@ -539,7 +539,7 @@ GET /api/document/metadata/{docId}
 >
 > Les codes d’agrégation `DOCTRINE_FASCICULE`, `DOCTRINE_SYNTHESE`, `PRATIQUE`, `SOURCES_CODE`, `SOURCES_LEGISLATION` etc. provoquent une **erreur 500** s’ils sont envoyés comme filtre. Le client Python (`search.py`, `resolve_typedoc`) résout automatiquement ces alias vers les valeurs API correctes (par exemple `SOURCES_CODE` → `CODES`, `SOURCES_LEGISLATION` → `LEGISLATION_FRANCAISE`).
 >
-> Pour `CODES`, l’agrégat `CODE` (dans `aggregations`) liste les libellés des 77 codes avec leur identifiant `NC_…` ; le libellé sert ensuite de filtre `{"name": "code", "values": ["Code civil"]}`. C’est de là que vient la table `lex360/data/codes.json` (voir `legis.refresh_codes`).
+> Pour `CODES`, l’agrégat `CODE` (dans `aggregations`) liste les libellés des 77 codes avec leur identifiant `NC_…` ; le libellé sert ensuite de filtre `{"name": "code", "values": ["Code civil"]}`. C’est de là que vient la table `lex360/data/codes.json` (voir `scripts/refresh_codes.py`).
 
 **Tri disponibles** :
 

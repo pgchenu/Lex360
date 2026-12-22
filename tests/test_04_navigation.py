@@ -2,8 +2,8 @@
 
 import pytest
 
-from lex360 import mcp_server
 from lex360.models import NavigationSection
+from lex360.server.format_document import format_links, format_timeline
 from tests.conftest import DOC_ID_FASCICULE, DOC_ID_JP_CASS, stub_client
 
 LINKS = [{"title": "Commentaires", "links": [
@@ -23,18 +23,18 @@ class TestNavigationOffline:
         sections = c.get_links("JP_X", jp=True)
         assert isinstance(sections[0], NavigationSection) and len(sections[0].links) == 2
         assert c.transport.calls[0][2] == {"jp": "true"}
-        out = mcp_server._liens_document_impl(c, "JP_X", jurisprudence=True)
+        out = format_links(sections)
         assert "## Commentaires" in out and "`EN_A`" in out and "**Fasc. 11**" in out
 
     def test_no_links_message(self):
-        assert "Aucun lien" in mcp_server._liens_document_impl(stub_client(get={}), "X")
+        assert "Aucun lien" in format_links(stub_client(get={}).get_links("X"))
 
     def test_timeline_formatted(self):
-        out = mcp_server._frise_chronologique_impl(stub_client(post=TIMELINE), "JP_X")
+        out = format_timeline(stub_client(post=TIMELINE).get_timeline(["JP_X"]))
         assert "Cour de cassation" in out and "Cassation" in out and "22-84.760" in out
 
     def test_empty_timeline_message(self):
-        assert "Aucune frise" in mcp_server._frise_chronologique_impl(stub_client(post={}), "JP_X")
+        assert "Aucune frise" in format_timeline(stub_client(post={}).get_timeline(["JP_X"]))
 
 
 @pytest.mark.integration

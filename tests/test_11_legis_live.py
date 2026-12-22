@@ -14,17 +14,20 @@ import re
 import pytest
 
 from lex360 import legis
+from lex360.legis.codes import load_codes
+from lex360.legis.search import F_CODES, search_body
+from lex360.server.search import api_type_doc
 
 pytestmark = pytest.mark.integration
 
 
 def test_code_table_matches_lexis(client):
     """Chaque libellé du snapshot livré existe encore dans l'agrégat Lexis (détecte la dérive)."""
-    body = legis._search_body("", [legis.F_CODES], size=0, aggregations=["CODE"])
+    body = search_body("", [F_CODES], size=0, aggregations=["CODE"])
     data = client.transport.post("/api/recherche//aggregate", body)
     labels = {b["key"] for a in data if str(a.get("key", "")).lower() == "code" for b in a["buckets"]}
-    missing = {c["label"] for c in legis.load_codes()} - labels
-    assert not missing, f"Libellés absents de Lexis : {missing} (relancer legis.refresh_codes)"
+    missing = {c["label"] for c in load_codes()} - labels
+    assert not missing, f"Libellés absents de Lexis : {missing} (relancer scripts/refresh_codes.py)"
 
 
 def test_civ_1240_current_with_annotations(client):
@@ -81,7 +84,6 @@ def test_doctrine_jurisclasseur_on_L442_1(client):
 
 def test_typedoc_filter_values_still_accepted(client):
     """Les valeurs typeDoc envoyées par l'outil `rechercher` ne provoquent pas d'erreur 500."""
-    from lex360.mcp_server import _api_type_doc
-    values = sorted({_api_type_doc(v) for v in ("CODES", "LEGISLATION_FRANCAISE", "JORF", "CONVENTION_COLLECTIVE", "SOURCES_CODE")})
+    values = sorted({api_type_doc(v) for v in ("CODES", "LEGISLATION_FRANCAISE", "JORF", "CONVENTION_COLLECTIVE", "SOURCES_CODE")})
     result = client.search("responsabilité", filters=[{"name": "typeDoc", "values": values}], size=2)
     assert result.data.total > 0

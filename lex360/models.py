@@ -247,25 +247,6 @@ class TimelineEntry(BaseModel):
     solution_label: str | None = Field(default=None, alias="solutionLabel")
 
 
-class CodeTreeNode(BaseModel):
-    """Noeud de l'arborescence d'un code."""
-    model_config = ConfigDict(extra="allow")
-
-    title: str = ""
-    doc_id_stable: str = Field(default="", alias="doc_id_stable")
-    indice: Any = None
-    children: list[CodeTreeNode] = Field(default_factory=list)
-
-
-class CodeTree(BaseModel):
-    """Arborescence complète d'un code."""
-    model_config = ConfigDict(extra="allow")
-
-    title: str = ""
-    doc_id_stable: str = Field(default="", alias="doc_id_stable")
-    root: list[CodeTreeNode] = Field(default_factory=list)
-
-
 # --- Législation (résolution et versions) ---
 
 @dataclass

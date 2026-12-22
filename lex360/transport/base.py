@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Protocol
 from urllib.parse import urlencode
 
 BASE_URL = "https://www.lexis360intelligence.fr"
 
 
-@runtime_checkable
 class Transport(Protocol):
     """Interface commune pour les transports HTTP Lexis 360."""
 

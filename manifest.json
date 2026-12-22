@@ -32,7 +32,7 @@
     "entry_point": "lex360/mcp_server.py",
     "mcp_config": {
       "command": "uv",
-      "args": ["run", "--directory", "${__dirname}", "lex360-mcp"],
+      "args": ["run", "--no-dev", "--directory", "${__dirname}", "lex360-mcp"],
       "env": {
         "LEX_TOKEN": "${user_config.lex_token}",
         "LEX360_NO_CACHE": "${user_config.no_cache}",
@@ -109,6 +109,10 @@
     {
       "name": "diagnostic",
       "description": "Diagnostic de Lex360 : jeton, connexion à Lexis 360, certificats, lenteurs, mise à jour"
+    },
+    {
+      "name": "effacer_donnees_locales",
+      "description": "Vide le cache des documents ou efface le journal des requêtes gardés sur cet ordinateur, sur demande explicite"
     },
     {
       "name": "signaler_probleme",

@@ -627,21 +627,28 @@
     "description": "Tester la connexion à Lexis 360 (une requête légère, ≤ 6 s).",
     "title": "Test Reseau",
     "type": "boolean"
-   },
+   }
+  },
+  "title": "diagnosticArguments",
+  "type": "object",
+  "additionalProperties": false
+ },
+ "effacer_donnees_locales": {
+  "properties": {
    "vider_cache": {
     "default": false,
-    "description": "Vider le cache disque des documents. Uniquement sur demande explicite de l'utilisateur.",
+    "description": "Vider le cache disque des documents.",
     "title": "Vider Cache",
     "type": "boolean"
    },
    "effacer_journal": {
     "default": false,
-    "description": "Effacer le journal des requêtes. Uniquement sur demande explicite de l'utilisateur.",
+    "description": "Effacer le journal des requêtes.",
     "title": "Effacer Journal",
     "type": "boolean"
    }
   },
-  "title": "diagnosticArguments",
+  "title": "effacer_donnees_localesArguments",
   "type": "object",
   "additionalProperties": false
  },

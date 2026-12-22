@@ -131,7 +131,8 @@ Le préfixe identifie le type :
 - `CC_*` — convention collective.
 - `JP_*` — Cour de cassation et autres ; `JU_*` — cour d'appel ; `JK_*` — autres juridictions.
 Les ids Légifrance (LEGIARTI…, LEGISCTA…, JORFTEXT…, LEGITEXT…) sont acceptés
-tels quels dans `id`.
+tels quels dans `id`. Recopie un identifiant tel qu'un outil l'a donné, sans le
+reconstruire : une autre forme est refusée.
 
 ## Workflows recommandés
 
@@ -152,9 +153,11 @@ tels quels dans `id`.
 
 ## Économie de tokens
 
-Toutes les sorties sont compactes (~8 000 caractères par défaut, paginées avec
-`page=`). Lis les annotations par parties (`annotations="plan"` puis une
-section), pas en bloc. Un fascicule fait souvent plus de 100 000 caractères :
+La plupart des sorties sont compactes (~8 000 caractères par défaut, paginées avec
+`page=`). `lire_decision` et `lire_texte` donnent des pages plus longues (30 000
+caractères), pour qu'une décision ordinaire tienne en entier, dispositif compris ;
+si une page suivante est annoncée, lis-la avant de conclure. Lis les annotations
+par parties (`annotations="plan"` puis une section), pas en bloc. Un fascicule fait souvent plus de 100 000 caractères :
 lis son plan puis les seules sections utiles (ToC-first de `lire_doctrine`),
 jamais le document entier.
 
@@ -169,4 +172,5 @@ du bundle `.mcpb`). Si tu reçois une erreur d'authentification, le token doit
 
 Erreurs répétées ou lenteurs : appelle `diagnostic` (cause et action à faire).
 Problème persistant ou bug : propose `signaler_probleme` (ticket GitHub pré-rempli,
-que l'utilisateur relit et soumet lui-même).
+que l'utilisateur relit et soumet lui-même). `effacer_donnees_locales` vide le cache
+ou le journal local : seulement si l'utilisateur le demande explicitement.

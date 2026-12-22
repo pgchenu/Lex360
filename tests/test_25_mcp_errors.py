@@ -36,7 +36,7 @@ NETWORK_CALLS = {
     "jurisprudence_citant": {"code": "Code civil", "article": "1240"},
     "doctrine_liee": {"code": "Code civil", "article": "1240"},
 }
-LOCAL_TOOLS = {"guide", "lister_codes", "diagnostic", "signaler_probleme"}
+LOCAL_TOOLS = {"guide", "lister_codes", "diagnostic", "effacer_donnees_locales", "signaler_probleme"}
 
 
 def read(mcp) -> str:

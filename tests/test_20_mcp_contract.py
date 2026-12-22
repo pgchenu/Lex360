@@ -83,15 +83,16 @@ def test_manifest_lists_the_same_tools(tools, manifest):
 
 
 def test_annotations(tools):
-    """Tout est en lecture seule, sauf `diagnostic` (vide le cache, efface le journal)."""
+    """Tout est en lecture seule, sauf `effacer_donnees_locales` (cache, journal)."""
+    cleanup = "effacer_donnees_locales"
     for name, tool in tools.items():
         assert tool.title and tool.annotations.title == tool.title, name
-        assert tool.annotations.readOnlyHint is (name != "diagnostic"), name
+        assert tool.annotations.readOnlyHint is (name != cleanup), name
+        assert not tool.annotations.destructiveHint or name == cleanup
     assert len({t.title for t in tools.values()}) == len(tools)
-    diagnostic = tools["diagnostic"].annotations
-    assert diagnostic.destructiveHint and diagnostic.idempotentHint
+    assert tools[cleanup].annotations.destructiveHint and tools[cleanup].annotations.idempotentHint
     local = {name for name, t in tools.items() if not t.annotations.openWorldHint}
-    assert local == {"guide", "lister_codes", "signaler_probleme"}
+    assert local == {"guide", "lister_codes", cleanup, "signaler_probleme"}
 
 
 def test_descriptions_guide_the_agent(tools):
@@ -101,7 +102,7 @@ def test_descriptions_guide_the_agent(tools):
         assert "Exemples" in tools[name].description, name
     deprecated = tools["lire_article_code"].description
     assert "DÉPRÉCIÉ" in deprecated and "lire_texte_legal" in deprecated
-    assert "explicitement" in tools["diagnostic"].description  # vidage du cache
+    assert "explicitement" in tools["effacer_donnees_locales"].description
     report = tools["signaler_probleme"].description
     assert "JAMAIS" in report and "confidentiel" in report and "rien n'est envoyé" in report
 
@@ -135,6 +136,12 @@ def test_guide_prompt(mcp):
 # ──────────────────────────────────────────────
 # Extension Claude Desktop et serveur stdio
 # ──────────────────────────────────────────────
+
+
+def test_manifest_does_not_install_the_dev_group(manifest):
+    """`uv run` installe sinon le groupe `dev` (pytest…) chez l'utilisateur de l'extension."""
+    args = manifest["server"]["mcp_config"]["args"]
+    assert args[:2] == ["run", "--no-dev"] and args[-1] == "lex360-mcp"
 
 
 def test_manifest_switches_map_to_opt_outs(manifest, monkeypatch):

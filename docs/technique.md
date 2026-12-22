@@ -24,7 +24,7 @@ Documentation destinée aux développeurs. Pour l’installation « grand public
 
 ## Architecture
 
-Package Python `lex360` (Python >= 3.11, dépendances : `curl_cffi`, `pydantic`, `click`, `beautifulsoup4`, `mcp`, `anyio`).
+Package Python `lex360` (Python >= 3.12, dépendances : `curl_cffi`, `pydantic`, `click`, `beautifulsoup4`, `mcp`, `anyio`).
 
 | Module | Rôle |
 |--------|------|
@@ -325,7 +325,7 @@ Ruff vérifie E, W, F, B, I, UP, SIM et RUF ; sont écartées, avec leur raison 
 
 `.github/workflows/tests.yml` (sur `main`, les pull requests, et avant chaque publication) :
 
-- **`pytest`** : matrice `ubuntu-latest`, `macos-latest`, `windows-latest` × Python 3.11 (minimum du projet) et 3.14, plus 3.13 sous Ubuntu, `fail-fast: false`, `uv run --locked` (un `uv.lock` périmé fait échouer le job). Sans jeton ni corpus : tests hors réseau seulement. `LEX360_TEST_TIME_SLACK=3` multiplie les bornes hautes des assertions de chronométrage (runners partagés) ; les bornes basses gardent 20 ms de tolérance pour l’horloge monotone de Windows (pas de ~15,6 ms en Python 3.11). `PYTHONUTF8` n’est volontairement pas défini : sous Windows, un fichier ouvert sans `encoding="utf-8"` doit échouer en CI avant d’échouer chez un utilisateur.
+- **`pytest`** : matrice `ubuntu-latest`, `macos-latest`, `windows-latest` × Python 3.12 (minimum du projet) et 3.14, plus 3.13 sous Ubuntu, `fail-fast: false`, `uv run --locked` (un `uv.lock` périmé fait échouer le job). Sans jeton ni corpus : tests hors réseau seulement. `LEX360_TEST_TIME_SLACK=3` multiplie les bornes hautes des assertions de chronométrage (runners partagés) ; les bornes basses gardent 20 ms de tolérance pour l’horloge monotone de Windows (pas de ~15,6 ms en Python 3.12). `PYTHONUTF8` n’est volontairement pas défini : sous Windows, un fichier ouvert sans `encoding="utf-8"` doit échouer en CI avant d’échouer chez un utilisateur.
 - **`lint`** : `scripts/pin_deps.py` (épingles de `pyproject.toml` conformes au verrou), ruff et mypy (versions épinglées ci-dessus), puis `uvx uv@0.9.7 lock --check` (le uv embarqué par Claude Desktop doit lire le verrou).
 - **`manifest`** : `mcpb validate manifest.json` (version épinglée, comme `release.yml`), construction du bundle et contrôle de son contenu (`scripts/check_bundle.py`).
 - **`all-checks`** : réussit si tous les autres jobs ont réussi ; c’est le seul contrôle à exiger dans la protection de `main`.
@@ -517,7 +517,7 @@ Les utilisateurs de Claude Desktop n’ont pas accès à la ligne de commande : 
 
 ## Politique de dépendances
 
-Lex360 est une application, pas une bibliothèque : **tous les modes d’installation reçoivent les mêmes versions exactes**. `uv.lock` est versionné, mais seuls l’extension `.mcpb` et `uv sync` / `uv run` depuis un clone le lisent (et vérifient les empreintes des fichiers) ; `uvx`, `uv tool install` et `pip` ne lisent que les métadonnées du paquet. Toute la fermeture des dépendances d’exécution, indirectes comprises, est donc épinglée en `==` dans `[project] dependencies`, aux versions du verrou (`[tool.uv] constraint-dependencies` ne conviendrait pas : `uvx` l’ignore). Contreparties assumées : `pip install` dans un environnement partagé peut entrer en conflit avec d’autres paquets, et un correctif de sécurité d’une dépendance n’arrive qu’avec une mise à jour de Lex360. Une version de Python plus récente que les roues verrouillées (3.11 à 3.15 aujourd’hui) peut exiger une montée de versions.
+Lex360 est une application, pas une bibliothèque : **tous les modes d’installation reçoivent les mêmes versions exactes**. `uv.lock` est versionné, mais seuls l’extension `.mcpb` et `uv sync` / `uv run` depuis un clone le lisent (et vérifient les empreintes des fichiers) ; `uvx`, `uv tool install` et `pip` ne lisent que les métadonnées du paquet. Toute la fermeture des dépendances d’exécution, indirectes comprises, est donc épinglée en `==` dans `[project] dependencies`, aux versions du verrou (`[tool.uv] constraint-dependencies` ne conviendrait pas : `uvx` l’ignore). Contreparties assumées : `pip install` dans un environnement partagé peut entrer en conflit avec d’autres paquets, et un correctif de sécurité d’une dépendance n’arrive qu’avec une mise à jour de Lex360. Une version de Python plus récente que les roues verrouillées (3.12 à 3.15 aujourd’hui) peut exiger une montée de versions.
 
 Les dépendances directes et leurs plages sont dans `[tool.lex360] direct-dependencies` ; le bloc `[project] dependencies` en est généré et ne se modifie pas à la main :
 

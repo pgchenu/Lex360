@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import time
 from typing import Any
 
@@ -47,17 +46,6 @@ def resolve_typedoc(value: str) -> str:
     """Résout un alias typeDoc vers la valeur acceptée par l'API."""
     upper = value.upper()
     return TYPEDOC_ALIASES.get(upper, upper)
-
-
-# Patterns de numéros juridiques
-# Pourvoi Cass. : 22-84.760, 24-15.901, etc.
-_RE_POURVOI = re.compile(r"^\d{2}-\d{2}\.\d{3}$")
-# JurisData : 2025-017611 (année sur 4 chiffres, tiret, 6 chiffres)
-_RE_JURISDATA = re.compile(r"^\d{4}-\d{5,6}$")
-# N° de requête (juridictions administratives) : 1900123, 456789, etc.
-_RE_REQUETE = re.compile(r"^\d{5,7}$")
-# N° RG (cours d'appel, TJ) : 19/01466, 22/03456
-_RE_RG = re.compile(r"^\d{2}/\d{4,5}$")
 
 
 def _collect_post_filter_types(
@@ -159,24 +147,6 @@ def search(
     return response
 
 
-def detect_number_type(number: str) -> str | None:
-    """
-    Détecte le type d'un numéro juridique.
-
-    Retourne : 'pourvoi', 'jurisdata', 'requete', 'rg', ou None.
-    """
-    number = number.strip()
-    if _RE_POURVOI.match(number):
-        return "pourvoi"
-    if _RE_JURISDATA.match(number):
-        return "jurisdata"
-    if _RE_RG.match(number):
-        return "rg"
-    if _RE_REQUETE.match(number):
-        return "requete"
-    return None
-
-
 def search_by_number(
     transport: Transport,
     number: str,
@@ -187,8 +157,7 @@ def search_by_number(
     """
     Recherche une décision par numéro (pourvoi, JurisData, RG, requête).
 
-    Détecte automatiquement le type de numéro et filtre sur la jurisprudence.
-    Le numéro est recherché tel quel comme expression exacte.
+    Le numéro est recherché tel quel comme expression exacte, dans la jurisprudence.
 
     Si strict=True (défaut), ne retourne que les décisions dont le numéro
     apparaît dans le titre ou les signatures (la décision elle-même),

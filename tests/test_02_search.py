@@ -5,23 +5,9 @@ import json
 import pytest
 
 from lex360.models import SearchResponse
-from lex360.search import detect_number_type
 from tests.conftest import FIXTURES, stub_client
 
 SEARCH_JSON = json.loads((FIXTURES / "search_codes_1240.json").read_text(encoding="utf-8"))
-
-
-@pytest.mark.parametrize("text, expected", [
-    ("22-84.760", "pourvoi"),
-    ("24-15.901", "pourvoi"),
-    ("2025-017611", "jurisdata"),
-    ("19/01466", "rg"),
-    ("1900123", "requete"),
-    ("licenciement abusif", None),
-    ("", None),
-])
-def test_detect_number_type(text, expected):
-    assert detect_number_type(text) == expected
 
 
 class TestSearchOffline:

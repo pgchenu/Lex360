@@ -8,6 +8,7 @@ from lex360.server.tooling import tool
 @tool(
     always_notice=True,
     network=False,
+    title="Guide de Lexis 360",
     description=(
         "Recommande les outils Lexis 360 selon le contexte juridique et liste les codes disponibles. "
         "À appeler en premier. Sans argument, retourne un panorama général des outils. Méthode par "

@@ -31,6 +31,7 @@ _CIBLE = (
 
 @tool(
     checks_input=True,
+    title="Lire un article ou un texte de loi",
     description=(
         "Lit un article de code ou de texte (loi, ordonnance, décret, arrêté, circulaire, convention collective) "
         "en droit positif, avec les ANNOTATIONS LexisNexis (commentaire, jurisprudence citée, renvois JurisClasseur). "
@@ -65,6 +66,7 @@ def lire_texte_legal(
 
 @tool(
     checks_input=True,
+    title="Plan d'un code ou d'un texte",
     description=(
         "Table des matières PARESSEUSE d'un code ou d'un texte : un niveau à la fois, avec la plage d'articles de chaque "
         "section et les `id` à réutiliser. Sans `noeud` : parties et livres. Avec `noeud` (id d'une section reçu plus haut) : "
@@ -92,6 +94,7 @@ def plan_texte(
 
 @tool(
     checks_input=True,
+    title="Décisions citant un article ou un texte",
     description=(
         "Décisions de justice qui CITENT un article ou un texte (le plus récent d'abord), avec filtres. "
         + _CIBLE + " "
@@ -121,6 +124,7 @@ def jurisprudence_citant(
 
 @tool(
     checks_input=True,
+    title="Doctrine commentant un article ou un texte",
     description=(
         "Doctrine qui commente un article ou un texte : fascicules JurisClasseur (collection, n° de fascicule) ou, avec "
         "type_doc=\"revues\", articles de revue. Pour un article, c'est la voie vers le fascicule qui le commente : "
@@ -145,6 +149,7 @@ def doctrine_liee(
 
 @tool(
     network=False,
+    title="Liste des codes",
     description=(
         "Liste des codes juridiques disponibles (77 libellés Lexis) avec abréviations usuelles. "
         "Le libellé exact se passe dans le paramètre `code` des outils de législation. "

@@ -12,6 +12,7 @@ from lex360.server.tooling import tool
 
 
 @tool(
+    title="Rechercher dans Lexis 360",
     description=(
         "Recherche full-text dans Lexis 360. Retourne titre, type, date et doc_id. "
         "Utilisez type_doc pour filtrer : DOCTRINE, JURISPRUDENCE, REVUES, FICHES_PRATIQUES, "
@@ -42,6 +43,7 @@ def rechercher(
 
 
 @tool(
+    title="Rechercher une décision par numéro",
     description=(
         "Recherche une décision de justice par numéro : pourvoi (22-84.760), "
         "JurisData (2025-017611), RG (19/01466). "

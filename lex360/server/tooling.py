@@ -9,6 +9,7 @@ from collections.abc import Callable
 import anyio
 import anyio.lowlevel
 import anyio.to_thread
+from mcp.types import ToolAnnotations
 
 from lex360 import disk_cache, update_check
 from lex360.server.app import mcp
@@ -41,8 +42,8 @@ def in_flight() -> tuple[int, int]:
     return (int(state[1].borrowed_tokens) if state else 0, MAX_CONCURRENT_CALLS)
 
 
-def tool(*, description: str, network: bool = True, checks_input: bool = False,
-         notice: bool = True, always_notice: bool = False):
+def tool(*, title: str, description: str, network: bool = True, checks_input: bool = False,
+         notice: bool = True, always_notice: bool = False, hints: ToolAnnotations | None = None):
     """`@mcp.tool(...)` exécuté dans un thread, avec l'avis de mise à jour en fin de texte.
 
     Le corps des outils est synchrone (curl_cffi bloquant, jusqu'à ~25 s). FastMCP appelle
@@ -58,6 +59,10 @@ def tool(*, description: str, network: bool = True, checks_input: bool = False,
       suffit (date, liste de §) ; sinon c'est une erreur inattendue comme une autre.
     - `notice=False` : pas d'avis de mise à jour (diagnostic et signaler_probleme donnent déjà
       la version) ; `always_notice=True` : avis à chaque appel (guide).
+    - `title` : nom lisible affiché par les clients MCP.
+    - `hints` : annotations MCP. Par défaut, lecture seule (le cache et le journal tenus par
+      Lex360 ne comptent pas), et monde ouvert si l'outil interroge Lexis (`network`).
+      `idempotentHint` et `destructiveHint` n'ont de sens que pour un outil qui modifie.
 
     Annulation par le client : le thread va jusqu'au bout (une requête curl ne s'interrompt
     pas) et garde sa place dans le limiteur ; son résultat est ensuite écarté.
@@ -69,6 +74,10 @@ def tool(*, description: str, network: bool = True, checks_input: bool = False,
 
     Le nom du module reste la fonction synchrone (appel direct, tests).
     """
+    hints = hints or ToolAnnotations(readOnlyHint=True, openWorldHint=network)
+    # Titre donné aux deux endroits prévus par le protocole : certains clients n'en lisent qu'un.
+    hints = hints.model_copy(update={"title": title})
+
     def deco[**P](fn: Callable[P, str]) -> Callable[P, str]:
         def body(*args: P.args, **kwargs: P.kwargs) -> str:
             if not network:
@@ -103,7 +112,7 @@ def tool(*, description: str, network: bool = True, checks_input: bool = False,
             await anyio.lowlevel.checkpoint_if_cancelled()
             return result
 
-        mcp.tool(description=description)(run_in_thread)
+        mcp.tool(title=title, description=description, annotations=hints)(run_in_thread)
         return call
     return deco
 

@@ -117,6 +117,18 @@ class TestToolDeclarations:
         for name in ("lire_texte_legal", "plan_texte", "jurisprudence_citant", "doctrine_liee", "lister_codes"):
             assert "Exemples" in TOOLS[name].description, name
 
+    def test_annotations_sent_to_clients(self):
+        """Tout est en lecture seule, sauf `diagnostic` (vide le cache, efface le journal)."""
+        tools = {t.name: t for t in asyncio.run(mcp.list_tools())}
+        for name, tool in tools.items():
+            assert tool.title and tool.annotations.title == tool.title, name
+            assert tool.annotations.readOnlyHint is (name != "diagnostic"), name
+        assert len({t.title for t in tools.values()}) == len(tools)
+        diagnostic = tools["diagnostic"].annotations
+        assert diagnostic.destructiveHint and diagnostic.idempotentHint
+        local = {name for name, t in tools.items() if not t.annotations.openWorldHint}
+        assert local == {"guide", "lister_codes", "signaler_probleme"}
+
     def test_legislation_tools_take_structured_optional_fields(self):
         for name in ("lire_texte_legal", "jurisprudence_citant", "doctrine_liee"):
             schema = TOOLS[name].parameters

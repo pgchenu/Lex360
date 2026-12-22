@@ -166,6 +166,8 @@ Le serveur (`lex360-mcp`, transport stdio) expose 18 outils (déclarés dans `le
 
 Les outils de législation (`lex360/legis/`) sont conçus pour un agent : le texte se désigne par des **champs structurés** (aucune recherche préalable, aucune analyse de citation obligatoire) et la résolution a lieu dans l’outil. Voir [legislation.md](legislation.md) pour le détail de ce qui a été construit et des limites.
 
+Chaque outil porte un titre lisible et des annotations MCP (décorateur `tool`, vérifiées par `tests/test_07_mcp.py`), qu’un client peut utiliser pour ne pas demander de confirmation : `readOnlyHint` partout sauf `diagnostic`, qui peut vider le cache et effacer le journal (`destructiveHint`, `idempotentHint`) ; `openWorldHint` partout sauf `guide`, `lister_codes` et `signaler_probleme`, qui ne contactent aucun service.
+
 ### Recherche
 
 | Outil | Paramètres | Description |

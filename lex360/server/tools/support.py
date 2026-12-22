@@ -2,6 +2,7 @@
 
 from typing import Annotated
 
+from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from lex360.exceptions import redact
@@ -12,6 +13,11 @@ from lex360.server.tooling import in_flight, tool
 @tool(
     network=False,  # hors du limiteur : le diagnostic doit répondre même si 4 appels sont bloqués
     notice=False,
+    title="Diagnostic de Lex360",
+    # Pas en lecture seule : `vider_cache` et `effacer_journal` suppriment des fichiers locaux
+    # (répéter l'appel n'ajoute rien). Monde ouvert : le test de connexion joint Lexis.
+    hints=ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=True,
+                          openWorldHint=True),
     description=(
         "Diagnostic de Lex360, à appeler quand les outils échouent de façon répétée, sont lents ou "
         "quand l'utilisateur le demande (« lance le diagnostic Lex360 »). Rapport Markdown : version "
@@ -44,6 +50,7 @@ def diagnostic(
 @tool(
     network=False,
     notice=False,
+    title="Préparer un ticket GitHub",  # lecture seule : construit un lien, sans contacter GitHub
     description=(
         "Prépare un ticket GitHub pré-rempli pour signaler un problème de Lex360 au développeur : "
         "renvoie un lien à donner à l'utilisateur (rien n'est envoyé ; il relit et soumet lui-même, "

@@ -21,6 +21,7 @@ from lex360.text import parse_paragraph_spec
 
 @tool(
     checks_input=True,
+    title="Lire un fascicule ou un article de revue",
     description=(
         "Lit un fascicule de doctrine ou article de revue (EN_*, PS_*, FP_*). "
         "Le fascicule JurisClasseur est la lecture de première intention d'une question de fond. "
@@ -75,6 +76,7 @@ def read_doctrine(
 
 
 @tool(
+    title="Lire une décision de justice",
     description=(
         "Lit le texte d'une décision de justice (texte brut). "
         "Pour : arrêts de cassation (JP_*), cours d'appel (JU_*), "
@@ -87,6 +89,7 @@ def lire_decision(doc_id: str) -> str:
 
 
 @tool(
+    title="Métadonnées d'un document",
     description=(
         "Métadonnées enrichies d'un document : titre, type, date, auteur, "
         "juridiction, solution, thématique ; pour un fascicule JurisClasseur : collection, n° de fascicule, "
@@ -99,6 +102,7 @@ def metadata_document(doc_id: str) -> str:
 
 
 @tool(
+    title="Liens d'un document",
     description=(
         "Liens croisés d'une décision ou d'un document de doctrine : doctrine citant, décisions liées, "
         "textes visés dans les motifs. jurisprudence=True active le mode JP (commentaires, décisions dans le même sens). "
@@ -114,6 +118,7 @@ def liens_document(doc_id: str, jurisprudence: bool = False) -> str:
 
 
 @tool(
+    title="Historique procédural d'une décision",
     description=(
         "Frise chronologique procédurale d'une décision : parcours de l'affaire "
         "à travers les instances (TGI → CA → Cass.), avec dates, solutions et numéros."
@@ -125,6 +130,7 @@ def frise_chronologique(doc_id: str) -> str:
 
 
 @tool(
+    title="Table des matières d'un document",
     description=(
         "Table des matières d'un document de doctrine (fascicule, fiche pratique). "
         "Pour lire un fascicule JurisClasseur, préférez lire_doctrine(doc_id) : plan avec uid et tailles, puis "
@@ -138,6 +144,7 @@ def table_des_matieres(doc_id: str) -> str:
 
 @tool(
     checks_input=True,
+    title="Lire un article de code (déprécié)",
     description=(
         "DÉPRÉCIÉ (supprimé dans une prochaine version) : utilisez lire_texte_legal, qui accepte `code` + `article` "
         "sans id préalable (ex. lire_texte_legal(code=\"Code civil\", article=\"1240\")). "
@@ -150,6 +157,7 @@ def lire_article_code(doc_id: str, annotations: bool = True) -> str:
 
 
 @tool(
+    title="Lire un document brut",
     description=(
         "Lit un document brut non couvert par lire_doctrine ou lire_decision (publications officielles, "
         "documents JORF, annexes). Pour un article de code, une loi, un décret : préférez lire_texte_legal."

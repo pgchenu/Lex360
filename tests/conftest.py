@@ -29,7 +29,7 @@ from lex360.diagnostic import actions, connection_test, facts
 from lex360.exceptions import MalformedTokenError
 from lex360.legis import fetch, links_graph, tree
 from lex360.server import errors, session
-from lex360.transport import attempts, curl
+from lex360.transport import attempts, curl, deadline
 from lex360.transport.certificates import CA_BUNDLE_ENV_VARS
 from tests import samples
 from tests.fake_lexis import FakeLexis
@@ -84,7 +84,7 @@ def stub_client(**kw) -> Lex360Client:
 # ──────────────────────────────────────────────
 
 _guard = NetworkGuard()
-_ENV_KNOBS = ("LEX360_TIMEOUT_SCALE", "LEX360_MAX_ATTEMPTS", "LEX360_DEBUG", *CA_BUNDLE_ENV_VARS, *facts.PROXY_VARS)
+_ENV_KNOBS = ("LEX360_CALL_TIMEOUT", "LEX360_TIMEOUT_SCALE", "LEX360_MAX_ATTEMPTS", "LEX360_DEBUG", *CA_BUNDLE_ENV_VARS, *facts.PROXY_VARS)
 
 
 @pytest.fixture
@@ -108,6 +108,7 @@ def lexis(monkeypatch, fresh_server):
     monkeypatch.setenv("LEX_TOKEN", fake.token)
     monkeypatch.setattr(curl, "Session", lambda **kw: fake.session())
     monkeypatch.setattr(attempts, "time", fake.clock)
+    monkeypatch.setattr(deadline, "time", fake.clock)
     monkeypatch.setattr(connection_test, "_curl_factory", fake.probe_curl)
     yield fake
     assert not fake.unexpected, f"requêtes que FakeLexis ne connaît pas : {fake.unexpected}"

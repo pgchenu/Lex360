@@ -7,13 +7,17 @@ invalide est une réponse normale qui commence par « ❌ » et dit quoi faire.
 import re
 import time
 
+import anyio
 import pytest
 from curl_cffi.requests.exceptions import CertificateVerifyError
 
+from lex360.server import tooling
+from lex360.server.tooling import MAX_CONCURRENT_CALLS
 from lex360.transport import build_url
 from tests.conftest import make_jwt
-from tests.fake_lexis import CONNECT, HANG, Resp, Stall
-from tests.samples import ID_DECISION, ID_FASCICULE
+from tests.fake_lexis import CONNECT, HANG, Late, Resp, Stall
+from tests.mcp_client import TIMEOUT
+from tests.samples import ID_700, ID_DECISION, ID_FASCICULE
 
 OPENLEGI = "serveur MCP OpenLégi (Légifrance) est connecté"
 NO_DOCTRINE = "OpenLégi ne contient pas de doctrine"
@@ -258,6 +262,92 @@ def test_report_is_suggested_from_the_second_outage(mcp, lexis):
 def test_transient_failure_is_retried_silently(mcp, lexis):
     lexis.fail("/records/", HANG, Resp(502, "x"), None)
     assert "Attendu" in read(mcp) and len(lexis.requests) == 3
+
+
+# ──────────────────────────────────────────────
+# Durée totale d'un appel (temps virtuel : `lexis.clock`)
+# ──────────────────────────────────────────────
+
+LATE = "Délai total de l'appel dépassé"
+LATE_NOTICE = "⚠ Anomalie : délai total de l'appel atteint"
+HISTORY = {"code": "CPC", "article": "700", "historique": True}  # recherche, texte, versions voisines, liens
+
+
+def test_default_limit_leaves_a_document_all_its_attempts(mcp, lexis):
+    lexis.fail("/records/", HANG)
+    out = read(mcp)
+    assert "4 tentatives" in out and LATE not in out
+    assert 24 < lexis.clock.now <= 25
+
+
+def test_every_tool_stops_at_the_limit(mcp, lexis, monkeypatch):
+    """Lexis ignore toutes les requêtes : aucun outil ne dépasse la durée totale."""
+    monkeypatch.setenv("LEX360_CALL_TIMEOUT", "10")
+    lexis.fail("/", HANG)
+    for tool, args in NETWORK_CALLS.items():
+        start = lexis.clock.now
+        assert mcp.call(tool, **args).startswith("❌"), tool
+        assert lexis.clock.now - start <= 10 + 1e-6, tool  # arrondi des flottants
+
+
+def test_error_when_the_limit_cuts_the_only_request(mcp, lexis, monkeypatch):
+    monkeypatch.setenv("LEX360_CALL_TIMEOUT", "10")
+    lexis.fail("/records/", HANG)
+    out = read(mcp)
+    assert out.startswith(f"❌ {LATE} (10 s") and OPENLEGI in out
+    assert f"GET /api/document/records/{ID_DECISION}" in out and "#2 " in out and "budget total épuisé" in out
+    assert lexis.clock.now == pytest.approx(10)
+    lexis.recover()
+    assert "Attendu" in read(mcp)  # l'appel suivant a sa propre durée
+
+
+def test_partial_answer_says_so(mcp, lexis, monkeypatch):
+    """Le texte de l'article est lu ; les anciennes versions et les liens, non."""
+    monkeypatch.setenv("LEX360_CALL_TIMEOUT", "10")
+    lexis.citations[ID_700] = 1000
+    lexis.fail("/metadata/", HANG)
+    lexis.fail("/links/", HANG)
+    out = mcp.call("lire_texte_legal", **HISTORY)
+    head, _, text = out.partition("\n\n")
+    assert head.startswith(f"{LATE_NOTICE} (10 s)") and "\n⚠ Anomalie : historique incomplet" in head
+    assert text.startswith("## Code de procédure civile, art. 700") and "Le juge condamne la partie" in text
+    assert lexis.clock.now == pytest.approx(10)
+
+
+def test_no_request_is_sent_after_the_limit(mcp, lexis, monkeypatch):
+    """Délai épuisé par les versions voisines : ni décompte, ni liens, et l'outil répond aussitôt."""
+    monkeypatch.setenv("LEX360_CALL_TIMEOUT", "10")
+    lexis.citations[ID_700] = 1000
+    lexis.fail("/metadata/", Late(9.8))
+    out = mcp.call("lire_texte_legal", **HISTORY)
+    assert out.startswith(LATE_NOTICE) and "Le juge condamne la partie" in out
+    assert len(lexis.paths("/metadata/")) == 1 and not lexis.paths("/links/") and not lexis.paths("/aggregate")
+
+
+def test_complete_answer_just_before_the_limit_has_no_notice(mcp, lexis, monkeypatch):
+    monkeypatch.setenv("LEX360_CALL_TIMEOUT", "10")
+    lexis.fail("/records/", Late(9.8))
+    assert "⚠" not in mcp.call("lire_texte_legal", code="Code civil", article="1240")
+
+
+def test_waiting_for_a_slot_counts(mcp, lexis):
+    """Un client compte le temps depuis l'envoi : un appel resté en file 45 s répond aussitôt."""
+    async def queued_call():
+        """Rend la main quand un appel attend une place."""
+        with anyio.fail_after(TIMEOUT):
+            while not tooling._limiter().statistics().tasks_waiting:
+                await anyio.sleep(0.001)
+
+    with lexis.hold("/records/") as gate:
+        running = [mcp.start("lire_decision", doc_id=ID_DECISION) for _ in range(MAX_CONCURRENT_CALLS)]
+        assert gate.wait_entered(MAX_CONCURRENT_CALLS)
+        waiting = mcp.start("metadata_document", doc_id=ID_DECISION)
+        mcp.run(queued_call)
+        lexis.clock.sleep(45)
+    out = waiting.result(TIMEOUT)
+    assert out.startswith(f"❌ {LATE} (45 s") and "aucune : délai total de l'appel déjà écoulé" in out
+    assert not lexis.paths("/metadata/")
+    assert all("Attendu" in f.result(TIMEOUT) for f in running)  # réponses arrivées : rendues
 
 
 def test_technical_details_never_leak_secrets(mcp, lexis):

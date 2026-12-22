@@ -26,7 +26,7 @@ RECENT = 24 * 3600  # fenêtre « récente » du journal (secondes)
 
 # Réglages affichés avec leur valeur (aucun n'est secret).
 KNOBS = ("LEX360_NO_CACHE", "LEX360_NO_REQUEST_LOG", "LEX360_NO_UPDATE_CHECK",
-         "LEX360_TIMEOUT_SCALE", "LEX360_MAX_ATTEMPTS", "LEX360_CACHE_MAX_MB", "LEX360_DEBUG")
+         "LEX360_CALL_TIMEOUT", "LEX360_TIMEOUT_SCALE", "LEX360_MAX_ATTEMPTS", "LEX360_CACHE_MAX_MB", "LEX360_DEBUG")
 FLAG_KNOBS = ("LEX360_NO_CACHE", "LEX360_NO_REQUEST_LOG", "LEX360_NO_UPDATE_CHECK")
 # Variables affichées par leur seule présence (un proxy peut contenir un mot de passe).
 PROXY_VARS = ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY",

@@ -112,6 +112,21 @@ def test_cancelled_call_ends_cleanly(mcp, lexis, caplog):
     assert not [r for r in caplog.records if r.levelname in ("WARNING", "ERROR")]
 
 
+def test_cancelled_call_frees_its_slot_at_the_limit(mcp, lexis):
+    """La durée totale vaut aussi pour un appel annulé, qui garde sa place jusqu'au bout."""
+    with lexis.hold("/search") as gate:
+        cancelled = mcp.start("lire_texte_legal", code="Code civil", article="1240")
+        assert gate.wait_entered(1)
+        cancel_last_call(mcp)
+        with pytest.raises(Exception, match="cancelled"):
+            cancelled.result(TIMEOUT)
+        lexis.clock.sleep(45)
+    assert gate.wait_empty()
+    assert_all_read(start(mcp, DOCS), DOCS)
+    assert tooling.in_flight()[0] == 0
+    assert len(lexis.requests) == 1 + len(DOCS)  # la lecture qui suivait la recherche n'est pas partie
+
+
 def test_update_notice_appears_once_among_simultaneous_calls(mcp, lexis, monkeypatch):
     monkeypatch.delenv(uc.ENV_DISABLE)
     monkeypatch.setattr(uc, "_latest", "99.0.0")

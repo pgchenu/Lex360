@@ -12,8 +12,10 @@ import anyio.to_thread
 from mcp.types import ToolAnnotations
 
 from lex360 import disk_cache, update_check
+from lex360.notices import prepend, split_notices
 from lex360.server.app import mcp
 from lex360.server.errors import current_tool, handle_error, lexis_answered
+from lex360.transport import deadline
 
 # Appels d'outils exécutés en même temps vers Lexis (les autres attendent leur tour, sans
 # bloquer le serveur). Un client lance rarement plus de 3-5 appels parallèles ; chacun
@@ -46,7 +48,7 @@ def tool(*, title: str, description: str, network: bool = True, notice: bool = T
          always_notice: bool = False, hints: ToolAnnotations | None = None):
     """`@mcp.tool(...)` exécuté dans un thread, avec l'avis de mise à jour en fin de texte.
 
-    Le corps des outils est synchrone (curl_cffi bloquant, jusqu'à ~25 s). FastMCP appelle
+    Le corps des outils est synchrone (curl_cffi bloquant, jusqu'à 45 s : `deadline`). FastMCP appelle
     une fonction synchrone directement dans la boucle d'événements : un appel lent figeait
     tout le serveur (appels parallèles sérialisés, annulations et pings en attente). On
     enregistre donc une coroutine qui délègue le corps à un thread de travail
@@ -95,16 +97,20 @@ def tool(*, title: str, description: str, network: bool = True, notice: bool = T
                     result = body(*args, **kwargs)
             finally:
                 current_tool.reset(token)
-            if network and not stale and not result.startswith("❌"):
+            limit = deadline.current()
+            late = limit.notice() if limit else ""
+            if network and not stale and not late and not result.startswith("❌"):
                 lexis_answered()
-            result = _with_stale_note(result, stale)
+            result = _with_degraded_notices(result, [late, disk_cache.stale_note(stale)])
             return update_check.with_notice(result, always=always_notice) if notice else result
 
         @functools.wraps(fn)
         async def run_in_thread(**kwargs):
             try:
-                return await anyio.to_thread.run_sync(
-                    functools.partial(call, **kwargs), limiter=_limiter() if network else None)
+                if not network:
+                    return await anyio.to_thread.run_sync(functools.partial(call, **kwargs))
+                with deadline.limit_call():  # avant l'attente d'une place : le client, lui, la compte
+                    return await anyio.to_thread.run_sync(functools.partial(call, **kwargs), limiter=_limiter())
             finally:
                 # Annulé pendant le thread : run_sync (protégé jusqu'à la fin du thread) rend
                 # quand même le résultat, ou l'exception d'un outil local. Sans ce point
@@ -117,13 +123,15 @@ def tool(*, title: str, description: str, network: bool = True, notice: bool = T
     return deco
 
 
-def _with_stale_note(result: str, stale: list[float]) -> str:
-    """Note « version en cache » EN TÊTE quand une copie périmée a été servie.
+def _with_degraded_notices(result: str, degraded: list[str]) -> str:
+    """Avis EN TÊTE quand Lexis n'a répondu qu'en partie : délai total atteint, copie périmée.
 
-    En tête, contrairement à l'avis de mise à jour (en fin) : elle qualifie le contenu
-    juridique lui-même et ne doit pas se perdre après une longue page ou une troncature.
-    Pas de note sur un message d'erreur (une autre requête de l'outil a échoué sans copie :
+    En tête, contrairement à l'avis de mise à jour (en fin) : ils qualifient le contenu
+    juridique lui-même et ne doivent pas se perdre après une longue page ou une troncature.
+    Aucun sur un message d'erreur (une autre requête de l'outil a échoué sans copie :
     l'erreur et son indice OpenLégi suffisent).
     """
-    note = disk_cache.stale_note(stale)
-    return result if not note or result.startswith("❌") else f"{note}\n\n{result}"
+    if result.startswith("❌"):
+        return result
+    notices, text = split_notices(result)
+    return prepend([*degraded, *notices], text)

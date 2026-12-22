@@ -343,8 +343,10 @@ class TestReport:
 
     def test_knobs_shown_and_flagged(self, iso, monkeypatch):
         monkeypatch.setenv("LEX360_TIMEOUT_SCALE", "0.5")
+        monkeypatch.setenv("LEX360_CALL_TIMEOUT", "15")
         out = diagnostic.run(network=False)
         assert "LEX360_TIMEOUT_SCALE=0.5" in out and "délais raccourcis" in out
+        assert "LEX360_CALL_TIMEOUT=15" in out and "abandonné plus tôt" in out
 
     def test_desktop_switches_off_are_not_settings(self, iso, monkeypatch):
         """Claude Desktop passe LEX360_NO_*=false (user_config par défaut) : rien à signaler."""

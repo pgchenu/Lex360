@@ -61,7 +61,7 @@ Lex360 signale aussi les nouvelles versions publiées, à la fin d’une répons
 **Figer une version (facultatif).** Pour utiliser exactement une version publiée, et ne changer qu’au moment choisi, ajoutez `@v` et son numéro à l’adresse dans la configuration du client. Par exemple, pour la version actuelle&nbsp;:
 
 ```bash
-uvx --from git+https://github.com/pgchenu/Lex360@v0.5.1 lex360-mcp
+uvx --from git+https://github.com/pgchenu/Lex360@v0.6.0 lex360-mcp
 ```
 
 Les mises à jour ne sont alors plus automatiques&nbsp;: quand Lex360 annonce une nouvelle version, remplacez le numéro par le nouveau (liste sur la page des [releases](https://github.com/pgchenu/Lex360/releases))&#8239;; votre agent peut le faire pour vous («&nbsp;passe Lex360 à la dernière version publiée&nbsp;»).

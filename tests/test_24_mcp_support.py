@@ -242,7 +242,7 @@ class TestStaleCopy:
         later(31)
         lexis.fail("/records/", failure)
         out = mcp.call("lire_decision", doc_id=ID_DECISION)
-        assert out.startswith("⚠️ Lexis 360 ne répond pas : version en cache du ") and out.endswith("\n\n" + fresh)
+        assert out.startswith("⚠ Anomalie : Lexis 360 ne répond pas : version en cache du ") and out.endswith("\n\n" + fresh)
         assert "OpenLégi" not in out and "❌" not in out
 
     def test_no_note_on_an_error(self, mcp, lexis, later):

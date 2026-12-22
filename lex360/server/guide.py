@@ -121,11 +121,13 @@ def build_guide(contexte_juridique: str = "") -> str:
         "Lex360 est la source principale. Si Lexis 360 échoue (panne, réseau), un serveur MCP "
         "**OpenLégi** (Légifrance) connecté peut servir de repli pour les textes — en le signalant "
         "à l'utilisateur, car OpenLégi ne fournit ni doctrine ni annotations LexisNexis. "
-        "Une réponse commençant par « ⚠️ Lexis 360 ne répond pas : version en cache du … » vient "
+        "Une réponse commençant par « ⚠ Anomalie : Lexis 360 ne répond pas : version en cache du … » vient "
         "d'une copie locale déjà consultée : utilisable, mais signalez sa date à l'utilisateur.\n"
     )
     parts.append(
         "## En cas de problème\n"
+        "Une ligne « ⚠ Anomalie : … » en tête d'une réponse, ou un résultat qui paraît faux ou incomplet : "
+        "dites-le clairement à l'utilisateur, sans l'ignorer ni le contourner en silence. "
         "Erreurs répétées, lenteurs, jeton refusé : `diagnostic` en donne la cause et l'action à "
         "faire. Problème persistant ou bug : proposez `signaler_probleme` (ticket GitHub "
         "pré-rempli que l'utilisateur relit et soumet).\n"

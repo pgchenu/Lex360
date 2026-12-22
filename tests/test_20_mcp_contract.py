@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from lex360.notices import PREFIX
 from tests.samples import FIXTURES
 
 ROOT = Path(__file__).parent.parent
@@ -114,8 +115,9 @@ def test_descriptions_guide_the_agent(tools):
 def test_instructions_state_the_rules(mcp):
     instructions = mcp.instructions()
     for rule in ("JurisClasseur", "question de fond", "source principale", "OpenLégi", "`diagnostic`",
-                 "signaler_probleme"):
+                 "signaler_probleme", f"« {PREFIX} … »", "dites-le clairement à l'utilisateur"):
         assert rule in instructions, rule
+    assert instructions.index(PREFIX) < 400  # au début : le client peut tronquer la fin
 
 
 def test_guide_prompt(mcp):

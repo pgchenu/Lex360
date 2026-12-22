@@ -119,6 +119,9 @@ recherche préalable, avec des champs structurés (`code`, `nature`, `numero`,
   disponible (l'id Légifrance `LEGIARTI…`/`JORFTEXT…` figure dans la sortie).
 - Si une référence est ambiguë, l'outil renvoie des candidats avec leur `id` :
   rappelle l'outil avec `id=`.
+- **Anomalies** : une ligne « ⚠ Anomalie : … » en tête d'une réponse signale un
+  résultat incomplet, incertain ou ancien. Dis-le clairement à l'utilisateur, de
+  même si un résultat te paraît faux ou incomplet sans cet avis.
 
 ## Conventions de doc_id
 

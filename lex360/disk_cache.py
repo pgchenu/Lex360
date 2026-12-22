@@ -47,6 +47,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from lex360.notices import anomaly
 from lex360.private_files import restrict, secure_dir
 from lex360.settings import USER_DIR, env_flag, env_float
 
@@ -434,8 +435,8 @@ def stale_note(served: list[float]) -> str:
     if not served:
         return ""
     day = datetime.fromtimestamp(min(served)).strftime("%d/%m/%Y")
-    return (f"⚠️ Lexis 360 ne répond pas : version en cache du {day} "
-            "(peut ne pas refléter les dernières modifications).")
+    return anomaly(f"Lexis 360 ne répond pas : version en cache du {day} "
+                   "(peut ne pas refléter les dernières modifications).")
 
 
 # ── administration (CLI) ──

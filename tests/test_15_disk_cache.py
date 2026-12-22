@@ -295,7 +295,7 @@ class TestStale:
     def test_note_text(self):
         ts = time.mktime((2026, 12, 12, 10, 0, 0, 0, 0, -1))
         assert disk_cache.stale_note([ts]) == (
-            "⚠️ Lexis 360 ne répond pas : version en cache du 12/12/2026 "
+            "⚠ Anomalie : Lexis 360 ne répond pas : version en cache du 12/12/2026 "
             "(peut ne pas refléter les dernières modifications).")
         assert disk_cache.stale_note([]) == ""
 

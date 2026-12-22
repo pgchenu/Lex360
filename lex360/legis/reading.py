@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from lex360.legis.annotations import format_annotations
+from lex360.legis.annotations import format_annotations, missing_parts_notice
 from lex360.legis.article import parse_article_html
 from lex360.legis.cards import is_ended
 from lex360.legis.fetch import fetch_html
@@ -17,6 +17,7 @@ from lex360.legis.versions import (
     version_at,
 )
 from lex360.models import LegisTarget
+from lex360.notices import EMPTY_DOCUMENT, anomaly, prepend
 from lex360.pagination import DEFAULT_CAP, paginate
 from lex360.text import html_to_markdown
 
@@ -35,54 +36,58 @@ def read_legal(client, *, code="", nature="", numero="", article="", date="", no
         return failure_message(res)
     t = res.target
     if t.kind == "code":
-        return (f"**{t.label}** — c'est un code entier. Parcourez-le avec `plan_texte(code=\"{t.label}\")` "
-                f"puis lisez un article avec `lire_texte_legal(code=\"{t.label}\", article=\"…\")`.")
+        return prepend(res.notices, (
+            f"**{t.label}** — c'est un code entier. Parcourez-le avec `plan_texte(code=\"{t.label}\")` "
+            f"puis lisez un article avec `lire_texte_legal(code=\"{t.label}\", article=\"…\")`."))
     if t.kind == "section":
         return (f"`{t.id}` est une section de code ({t.label}). Utilisez `plan_texte(noeud=\"{t.id}\", code=\"{t.code_label or ''}\")` "
                 "pour la parcourir.")
     if t.kind == "article":
-        text = _read_code_article(client, t, date, annotations, historique)
+        notices, text = _read_code_article(client, t, date, annotations, historique)
     elif t.kind == "texte":
-        text = _read_uncodified(client, t, article or t.article_req or "", date)
+        notices, text = _read_uncodified(client, t, article or t.article_req or "", date)
     elif t.kind == "convention":
-        text = f"## {t.label}\n`{t.id}`\n\n{html_to_markdown(fetch_html(client, t.id))}"
+        notices, text = _read_convention(client, t, article, date)
     else:
         return "Type de document non géré ici : utilisez `lire_doctrine`, `lire_decision` ou `lire_texte` avec cet id."
-    return paginate(text, max_car, page)
+    # Après la pagination : un avis qualifie toutes les pages, pas seulement la première.
+    return prepend([*res.notices, *notices], paginate(text, max_car, page))
 
 
 # ── articles de code ──
 
-def _read_code_article(client, t: LegisTarget, date: str, annotations: str, historique: bool) -> str:
-    """Article en vigueur, ou à `date` si cette version est retrouvée (sinon texte actuel + avertissement)."""
+def _read_code_article(client, t: LegisTarget, date: str, annotations: str, historique: bool) -> tuple[list[str], str]:
+    """(avis, article en vigueur, ou à `date` si cette version est retrouvée ; sinon texte actuel, avec un avis)."""
     parsed = parse_article_html(fetch_html(client, t.id))
     predates = bool(date and t.debut_ms and iso_to_ms(date) < t.debut_ms)
     lookup = _known_versions(client, t, parsed["meta"]) if historique or predates else None
-    shown_id, note = t.id, ""
+    shown_id, notice = t.id, _date_notice(t, date)
     if predates and lookup:
-        shown_id, note = _version_to_show(t, lookup, date)
-    elif date and is_ended(t) and iso_to_ms(date) >= (t.fin_ms or 0):
-        note = f"⚠ Cette version est abrogée/remplacée depuis {t.fin}."
+        shown_id, notice = _version_to_show(t, lookup, date)
+    elif historique and lookup and lookup.failure:
+        notice = notice or anomaly(f"historique incomplet : {lookup.failure}.")
     if shown_id != t.id:
         parsed = parse_article_html(fetch_html(client, shown_id))
 
-    out = [*_article_heading(t.label, shown_id, parsed["banner"], note), *_article_content(parsed, annotations)]
+    out = [*_article_heading(t.label, shown_id, parsed["banner"]), *_article_content(parsed, annotations)]
     if lookup and (historique or len(lookup.versions) > 1):
         out += ["", _versions_section(lookup, shown_id)]
     out += ["", f"_Suite : `jurisprudence_citant(id=\"{t.id}\")`, `doctrine_liee(id=\"{t.id}\")`._"]
-    return "\n".join(out)
+    return [notice, *parsed["notices"], missing_parts_notice(parsed["annotations"], annotations)], "\n".join(out)
 
 
-def _article_heading(label: str, shown_id: str, banner: list[str], note: str) -> list[str]:
-    """Titre (le libellé vaut pour toutes les versions), bandeau de version et avertissement éventuel."""
+def _article_heading(label: str, shown_id: str, banner: list[str]) -> list[str]:
+    """Titre (le libellé vaut pour toutes les versions) et bandeau de version."""
     legi = legi_of(shown_id)
     title = f"## {label} — `{shown_id}`" + (f" (Légifrance {legi})" if legi else "")
-    return [title, *(f"_{line}_" for line in banner), *([note] if note else [])]
+    return [title, *(f"_{line}_" for line in banner)]
 
 
 def _article_content(parsed: dict, annotations: str) -> list[str]:
-    """Texte de l'article, liens relatifs (`annotations="tout"` seulement) et annotations."""
+    """Texte de l'article, NOTA, liens relatifs (`annotations="tout"` seulement) et annotations."""
     out = ["", parsed["corps"] or "_(texte vide)_"]
+    if parsed["nota"]:
+        out += ["", f"**NOTA** : {parsed['nota']}"]
     if parsed["related"] and annotations.strip().lower() == "tout":
         out += ["", "**Liens relatifs** : " + " / ".join(parsed["related"])[:600]]
     ann = format_annotations(parsed["annotations"], annotations, parsed["ann_updated"], parsed["ann_author"])
@@ -93,24 +98,29 @@ def _known_versions(client, t: LegisTarget, meta: dict) -> VersionLookup:
     return collect_versions(client, t, meta.get("lnf-branchversion") or meta.get("id-groupe"))
 
 
+def _date_notice(t: LegisTarget, date: str) -> str:
+    """Avis si la version lue n'est pas, ou n'est pas sûrement, celle en vigueur à `date`."""
+    if date and not t.debut_ms:
+        return anomaly(f"Lexis ne donne pas la date d'entrée en vigueur de cette version : rien ne prouve qu'elle s'appliquait au {date}. "
+                       + LEGIFRANCE_HINT)
+    if date and is_ended(t) and iso_to_ms(date) >= (t.fin_ms or 0):
+        return anomaly(f"cette version est abrogée ou remplacée depuis le {t.fin} : elle ne s'appliquait plus au {date}. " + LEGIFRANCE_HINT)
+    return ""
+
+
 def _version_to_show(t: LegisTarget, lookup: VersionLookup, date: str) -> tuple[str, str]:
-    """(id de la version en vigueur à `date`, "") ; sinon (id de la version actuelle, avertissement)."""
+    """(id de la version en vigueur à `date`, réserve éventuelle) ; sinon (id de la version actuelle, avis)."""
     version, why = version_at(lookup, date)
     if version is None:
-        return t.id, _unavailable_version_note(t, lookup, date, why)
-    return version.id, ""
+        return t.id, _unavailable_version_notice(t, lookup, date, why)
+    return version.id, anomaly(f"version au {date} incertaine : {why}. {LEGIFRANCE_HINT}") if why else ""
 
 
-def _unavailable_version_note(t: LegisTarget, lookup: VersionLookup, date: str, why: str) -> str:
-    cause = ""
-    if lookup.permanent:
-        cause = (" (article cité plus d’un million de fois : limite connue de Lexis, qui ne sait pas "
-                 "calculer l’historique de tels articles ; `/links` n’a pas été appelé)")
-    elif lookup.hot:
-        cause = " (article très cité : Lexis ne sait pas calculer son historique)"
-    return (f"⚠ **Version au {date} non récupérable{cause}** : {why}. "
-            f"Texte en vigueur aujourd'hui (depuis {t.debut}) ci-dessous, à ne PAS utiliser comme texte applicable au {date}. "
-            + LEGIFRANCE_HINT + (f" Id Légifrance de la version courante : {t.legi}." if t.legi else ""))
+def _unavailable_version_notice(t: LegisTarget, lookup: VersionLookup, date: str, why: str) -> str:
+    cause = f" ({lookup.failure})" if lookup.failure else ""
+    return anomaly(f"version au {date} non récupérable{cause} : {why}. "
+                   f"Texte en vigueur aujourd'hui (depuis {t.debut}) ci-dessous, à ne PAS utiliser comme texte applicable au {date}. "
+                   + LEGIFRANCE_HINT + (f" Id Légifrance de la version courante : {t.legi}." if t.legi else ""))
 
 
 def _versions_section(lookup: VersionLookup, shown_id: str) -> str:
@@ -122,8 +132,8 @@ def _versions_section(lookup: VersionLookup, shown_id: str) -> str:
 
 # ── textes non codifiés ──
 
-def _read_uncodified(client, t: LegisTarget, article: str, date: str) -> str:
-    """Un article d'une loi, d'un décret… ou, sans `article`, le plan du texte."""
+def _read_uncodified(client, t: LegisTarget, article: str, date: str) -> tuple[list[str], str]:
+    """(avis, un article d'une loi, d'un décret… ou, sans `article`, le plan du texte)."""
     html = fetch_html(client, t.id)
     meta, head = text_header(html)
     arts, outline = split_articles(html)
@@ -133,15 +143,21 @@ def _read_uncodified(client, t: LegisTarget, article: str, date: str) -> str:
         f"`{t.id}` (Légifrance {t.legi or legi_of(t.id) or '?'})" + (f" — NOR {meta['nor']}" if meta.get("nor") else ""),
         f"_Consolidation : {label}. Les textes non codifiés n'ont pas de version datée dans Lexis._" if label else "",
     ]
-    if date:
-        out.append(f"⚠ `date` ignorée : Lexis ne donne que la consolidation courante des textes non codifiés. {LEGIFRANCE_HINT}")
-    if article:
+    notices = [anomaly(f"`date` ignorée : Lexis ne donne que la consolidation courante des textes non codifiés, pas le texte au {date}. "
+                       + LEGIFRANCE_HINT) if date else ""]
+    if not arts:  # circulaire, texte sans articles… : rendu en entier plutôt qu'un plan vide
+        if article:
+            notices.append(anomaly(f"article {article} introuvable : aucun article n'a été repéré dans ce texte, rendu en entier."))
+        text = html_to_markdown(html)
+        notices.append("" if text else EMPTY_DOCUMENT)
+        out += ["", text]
+    elif article:
         out += _article_lines(arts, outline, article)
     else:
         out += ["", f"{len(arts)} article(s). Plan (précisez `article=\"…\"` pour lire un article) :", *outline[:80]]
-        if not outline and arts:
+        if not outline:
             out.append("Articles : " + ", ".join(list(arts)[:60]))
-    return "\n".join(out)
+    return notices, "\n".join(out)
 
 
 def _article_lines(arts: dict[str, str], outline: list[str], article: str) -> list[str]:
@@ -155,3 +171,12 @@ def _article_lines(arts: dict[str, str], outline: list[str], article: str) -> li
     i = numbers.index(key)
     nav = [f"précédent : {numbers[i - 1]}" if i > 0 else "", f"suivant : {numbers[i + 1]}" if i + 1 < len(numbers) else ""]
     return ["", text, "\n_" + " — ".join(x for x in nav if x) + "_"]
+
+
+# ── conventions collectives ──
+
+def _read_convention(client, t: LegisTarget, article: str, date: str) -> tuple[list[str], str]:
+    ignored = " et ".join(name for name, value in (("`article`", article), ("`date`", date)) if value)
+    notice = anomaly(f"{ignored} sans effet sur une convention collective : elle est rendue en entier, dans sa version courante.") if ignored else ""
+    text = html_to_markdown(fetch_html(client, t.id))
+    return [notice, "" if text else EMPTY_DOCUMENT], f"## {t.label}\n`{t.id}`\n\n{text}"

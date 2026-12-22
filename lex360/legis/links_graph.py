@@ -1,7 +1,7 @@
 """Graphe de liens de Lexis (`/api/navigation/links`) : quand l'appeler, et quand s'en passer.
 
-Cet endpoint échoue de façon déterministe sur les articles très cités. On compte donc d'abord
-les décisions citantes (1 requête légère) et on mémorise les échecs pour ne les payer qu'une fois.
+Cet endpoint échoue de façon déterministe sur les articles les plus cités. On compte donc d'abord
+les décisions citantes (1 requête légère), et on ne l'appelle pas au-delà d'un million.
 """
 
 from __future__ import annotations
@@ -18,26 +18,27 @@ from lex360.models import LegisVersion
 
 HOT_THRESHOLD = 5000  # au-delà : article « très cité »
 
-_links_failed: set[str] = set()
 # Articles cités plus de GRAPH_UNCOMPUTABLE_THRESHOLD fois : /links ne réussit jamais, on ne l'appelle plus.
+# Seul un décompte obtenu de Lexis y inscrit un article, jamais un échec : une panne passagère ne se mémorise pas.
 _links_permanent: set[str] = set()
-# Plafond de ces mémos (processus Desktop de longue durée) : au-delà, le mémo repart de zéro,
-# ce qui ne coûte qu'un nouvel essai de /links par article.
+# Plafond du mémo (processus Desktop de longue durée) : au-delà, il repart de zéro, ce qui ne
+# coûte qu'un nouveau décompte par article.
 _LINKS_MEMO_MAX = 1000
 
 
 @dataclass
 class GraphVersions:
-    """Versions lues dans le graphe ; `found` est None si le graphe n'a pas pu répondre."""
+    """Versions lues dans le graphe ; s'il n'a pas pu répondre, `found` est None et `failure` dit pourquoi."""
     found: list[LegisVersion] | None = None
-    hot: bool = False  # article très cité
-    permanent: bool = False  # cité plus d'~1 million de fois : limite connue de Lexis
+    failure: str = ""
 
 
-def _memo_add(memo: set[str], docid: str) -> None:
-    if len(memo) >= _LINKS_MEMO_MAX:
-        memo.clear()
-    memo.add(docid)
+# Causes affichées à l'agent. « très cité » : seulement si le décompte de Lexis le montre.
+_PERMANENT = ("article cité plus d’un million de fois : limite connue de Lexis, qui ne sait pas "
+              "calculer l’historique de tels articles ; `/links` n’a pas été appelé")
+_VERY_CITED = "article très cité : Lexis n'a pas fini de calculer son historique ; un nouvel essai plus tard peut réussir"
+_TIMEOUT = "Lexis n'a pas fini de calculer l'historique de cet article ; réessayez dans une minute"
+REQUEST_FAILED = "une requête à Lexis a échoué, l'historique n'a pas pu être lu en entier ; réessayez dans une minute"
 
 
 def citing_count(client, docid: str) -> int:
@@ -71,7 +72,9 @@ def _links_skipped(docid: str, count: int | None) -> bool:
     if docid in _links_permanent:
         return True
     if count is not None and count >= GRAPH_UNCOMPUTABLE_THRESHOLD:
-        _memo_add(_links_permanent, docid)
+        if len(_links_permanent) >= _LINKS_MEMO_MAX:
+            _links_permanent.clear()
+        _links_permanent.add(docid)
         return True
     return False
 
@@ -88,25 +91,19 @@ def guard_links(client, docid: str) -> None:
         raise GraphTimeoutError(permanent=True, status_code=None)  # aucune requête /links : pas de statut HTTP
 
 
-def known_failure(docid: str) -> GraphVersions | None:
-    """Échec du graphe déjà mémorisé pour cet article (aucune requête) ; None sinon."""
-    if docid in _links_failed or docid in _links_permanent:
-        return GraphVersions(hot=True, permanent=docid in _links_permanent)
-    return None
-
-
 def versions_from_graph(client, docid: str) -> GraphVersions:
     """Anciennes versions d'un article d'après /links (section COMBINING). Ne lève jamais de
-    Lex360Error : un échec est mémorisé."""
-    count = _count_or_none(client, docid)
+    Lex360Error ; un échec n'est pas mémorisé : l'appel suivant réessaie."""
+    count = None if docid in _links_permanent else _count_or_none(client, docid)
     if _links_skipped(docid, count):  # > ~1 M de décisions : /links échoue toujours, on ne l'appelle pas
-        return GraphVersions(hot=True, permanent=True)
+        return GraphVersions(failure=_PERMANENT)
     try:
-        found = _combining_versions(client, docid)
-    except Lex360Error:  # GraphTimeoutError et autres 5xx : mémorisé, jamais bloquant
-        _memo_add(_links_failed, docid)
-        return GraphVersions(hot=True)
-    return GraphVersions(found, hot=count is not None and count >= HOT_THRESHOLD)
+        return GraphVersions(_combining_versions(client, docid))
+    except GraphTimeoutError:
+        very_cited = count is not None and count >= HOT_THRESHOLD
+        return GraphVersions(failure=_VERY_CITED if very_cited else _TIMEOUT)
+    except Lex360Error:
+        return GraphVersions(failure=REQUEST_FAILED)
 
 
 def _combining_versions(client, docid: str) -> list[LegisVersion]:

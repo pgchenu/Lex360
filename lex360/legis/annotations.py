@@ -6,8 +6,10 @@ import re
 
 from lex360.legis.html_text import para_text
 from lex360.legis.normalize import norm
+from lex360.notices import anomaly
 
 _MODES_NONE = ("non", "aucune", "no", "none", "false")
+_RE_PARTS = re.compile(r"\s*s\d+(\s*,\s*s\d+)*\s*", re.I)  # « s3,s5 »
 
 
 # ── analyse ──
@@ -87,10 +89,23 @@ def format_annotations(sections: list[dict], mode: str, updated: str | None = No
         return head + "\n" + _format_plan(sections)
     if mode.lower() == "tout":
         return "\n".join([head, *map(_format_section, sections)])
-    if re.fullmatch(r"\s*s\d+(\s*,\s*s\d+)*\s*", mode, re.I):
-        wanted = {int(x) for x in re.findall(r"\d+", mode)}
+    wanted = _part_numbers(mode)
+    if wanted:
         return "\n".join([head, *(_format_section(s) for s in sections if s["n"] in wanted)])
     return head + _format_matching(sections, mode)
+
+
+def missing_parts_notice(sections: list[dict], mode: str) -> str:
+    """Avis si `mode` (« s3,s99 ») demande des parties absentes du plan des annotations."""
+    missing = sorted(_part_numbers(mode) - {s["n"] for s in sections})
+    if not missing:
+        return ""
+    return anomaly(f"partie(s) d'annotation introuvable(s) : {', '.join(f's{n}' for n in missing)} (voir `annotations=\"plan\"`).")
+
+
+def _part_numbers(mode: str) -> set[int]:
+    """« s3,s5 » -> {3, 5} ; vide pour les autres modes."""
+    return {int(x) for x in re.findall(r"\d+", mode)} if _RE_PARTS.fullmatch(mode) else set()
 
 
 def _format_matching(sections: list[dict], keyword: str) -> str:

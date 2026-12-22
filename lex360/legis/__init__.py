@@ -10,7 +10,7 @@ Les fonctions publiques retournent du Markdown compact (français) destiné à u
 
 Par où passe un appel :
 
-    resolution  référence -> document (s'appuie sur reference, codes, ids, search, cards)
+    resolution  référence -> document (s'appuie sur reference, codes, ids, search, cards, titles)
     reading     lire_texte_legal  (article, annotations, versions, uncodified, fetch)
     outline     plan_texte        (tree, uncodified)
     citing      jurisprudence_citant, doctrine_liee
@@ -22,15 +22,12 @@ from lex360.legis.codes import format_codes
 from lex360.legis.links_graph import guard_links
 from lex360.legis.outline import plan
 from lex360.legis.reading import read_legal
-from lex360.legis.resolution import format_candidates, resolve
 
 __all__ = [
     "citing_decisions",
-    "format_candidates",
     "format_codes",
     "guard_links",
     "plan",
     "read_legal",
     "related_doctrine",
-    "resolve",
 ]

@@ -9,15 +9,13 @@ from lex360.exceptions import NotFoundError
 from lex360.legis.cards import card_line, fetch_card, hit_card, target_from_card
 from lex360.legis.codes import find_code, load_codes
 from lex360.legis.ids import kind_of_id, legi_of, normalize_id
-from lex360.legis.normalize import article_key, norm, norm_article
-from lex360.legis.reference import RE_DATE_FR, parse_reference
+from lex360.legis.normalize import article_key, french_date, norm_article
+from lex360.legis.reference import parse_reference
 from lex360.legis.search import F_CC, F_CODES, F_LEGIS, hits, raw_search
+from lex360.legis.titles import NATURES, covers, matching_texts
 from lex360.models import LegisTarget
+from lex360.notices import anomaly, prepend
 
-NATURES = [
-    "loi", "loi organique", "loi constitutionnelle", "ordonnance", "décret",
-    "décret-loi", "arrêté", "circulaire", "instruction", "convention collective",
-]
 _NATURE_ALIASES = {
     "lo": "loi organique", "loi org.": "loi organique", "l. org.": "loi organique",
     "decret": "décret", "décr.": "décret", "decr.": "décret",
@@ -31,24 +29,24 @@ _NATURE_ALIASES = {
 class Resolution:
     """Résultat de la résolution d'une référence.
 
-    `target` est renseigné si la résolution est certaine ; sinon `candidates`
-    (cartes {id, titre, …}) et `message` guident le nouvel appel de l'agent.
+    `target` est renseigné si un document et un seul répond à la référence ; sinon `candidates`
+    (cartes {id, titre, …}) et `message` guident le nouvel appel de l'agent. `doubt` dit ce que
+    l'agent doit vérifier ou savoir : il est toujours affiché, en anomalie, avec le document.
     """
     target: LegisTarget | None = None
     candidates: list[dict] = field(default_factory=list)
     message: str = ""
     code: dict | None = None
+    doubt: str = ""
 
-
-def format_candidates(res: Resolution) -> str:
-    lines = [res.message] if res.message else []
-    lines += [card_line(c) for c in res.candidates]
-    return "\n".join(lines)
+    @property
+    def notices(self) -> list[str]:
+        return [anomaly(self.doubt)] if self.doubt else []
 
 
 def failure_message(res: Resolution) -> str:
-    """Réponse d'un outil quand la référence n'est pas résolue."""
-    return format_candidates(res) or res.message or "Référence introuvable."
+    """Réponse d'un outil quand la référence n'est pas résolue : le message et les candidats."""
+    return prepend(res.notices, "\n".join([res.message, *map(card_line, res.candidates)]))
 
 
 @dataclass(frozen=True)
@@ -72,7 +70,7 @@ class _Fields:
         """Convention collective, ou IDCC donné seul (« 1486 »)."""
         if self.nature:
             return self.nature == "convention collective"
-        return bool(not self.code and re.fullmatch(r"\d{3,4}", self.numero))
+        return bool(re.fullmatch(r"\d{3,4}", self.numero))
 
 
 def resolve(client, *, code: str = "", nature: str = "", numero: str = "", article: str = "",
@@ -85,10 +83,10 @@ def resolve(client, *, code: str = "", nature: str = "", numero: str = "", artic
         return Resolution(message=f"Nature « {ref.nature} » inconnue. Valeurs : {', '.join(NATURES)}.")
     if ref.id:
         return _resolve_id(client, ref.id, ref.article)
+    if ref.code:
+        return replace(_resolve_code(client, ref.code, ref.article), doubt=_ignored_with_code(ref))
     if ref.is_convention:
-        return _resolve_convention(client, ref.numero, ref.titre)
-    if ref.code and not ref.nature:
-        return _resolve_code(client, ref.code, ref.article)
+        return _resolve_convention(client, ref.numero)
     if not (ref.nor or ref.nature or ref.numero or ref.titre):
         return Resolution(message=("Précisez `code` + `article`, ou `nature` + `numero` (ex. nature=\"loi\", numero=\"2016-1691\"), "
                                    "ou `nor`, ou `id`."))
@@ -105,7 +103,14 @@ def _read_fields(reference: str, **fields: str) -> _Fields:
     reference = (reference or "").strip()
     if reference and not ref.designates_text:
         ref = replace(ref, **parse_reference(reference))
-    return replace(ref, nature=_NATURE_ALIASES.get(ref.nature, ref.nature))
+    return replace(ref, nature=_NATURE_ALIASES.get(ref.nature, ref.nature),
+                   numero=re.sub(r"^(?:n[°ºo]\.?|idcc)\s*", "", ref.numero, flags=re.I))
+
+
+def _ignored_with_code(ref: _Fields) -> str:
+    """`code` l'emporte sur les champs d'un texte non codifié, à condition de le dire."""
+    ignored = [f"`{name}`" for name in ("nature", "numero", "nor") if getattr(ref, name)]
+    return f"`code` désigne un code, pas un texte non codifié : {', '.join(ignored)} ignoré(s)." if ignored else ""
 
 
 # ── par identifiant ──
@@ -126,7 +131,11 @@ def _resolve_id(client, raw_id: str, article: str) -> Resolution:
         card = fetch_card(client, nid)
     except NotFoundError:
         return Resolution(message=f"Aucun document Lexis pour l'id « {nid} ». (Les anciennes versions d'articles ne sont pas toujours indexées.)")
-    return Resolution(target=target_from_card(card, kind, article_req=article or None))
+    target = target_from_card(card, kind, article_req=article or None)
+    if kind == "article" and article and target.article and article_key(article) != article_key(target.article):
+        return Resolution(target=target, doubt=(f"l'id `{nid}` est celui de l'article {target.article}, pas de l'article {article} demandé : "
+                                                f"c'est l'article {target.article} qui est rendu."))
+    return Resolution(target=target)
 
 
 # ── codes ──
@@ -163,69 +172,65 @@ def _resolve_code_article(client, code: dict, article: str) -> Resolution:
 # ── textes non codifiés ──
 
 def _resolve_nor(client, nor: str) -> Resolution:
-    found = hits(raw_search(client, nor, [F_LEGIS], size=3))
-    if found:
-        return Resolution(target=target_from_card(hit_card(found[0]), "texte"))
-    return Resolution(message=f"Aucun texte pour le NOR {nor}.")
+    cards = [hit_card(h) for h in hits(raw_search(client, nor, [F_LEGIS], size=5))]
+    if not cards:
+        return Resolution(message=f"Aucun texte pour le NOR {nor}.")
+    same_nor = next((c for c in cards if c["nor"] == nor.upper()), None)
+    if same_nor:
+        return Resolution(target=target_from_card(same_nor, "texte"))
+    return Resolution(candidates=cards, message=f"Aucun texte trouvé avec le NOR {nor}. Textes proches, à vérifier (rappelez avec `id`) :")
 
 
 def _resolve_text(client, ref: _Fields) -> Resolution:
     """Loi, décret, arrêté… : recherche, puis choix d'après le titre (nature, numéro, date)."""
+    if not (ref.numero or ref.date_texte or ref.titre):
+        return Resolution(message=f"« {ref.nature} » ne suffit pas à désigner un texte. Précisez `numero` (ex. \"2016-1691\"), "
+                                  "`nor`, ou `reference` avec sa date (ex. « arrêté du 12 mars 2020 »).")
     parts = [ref.nature, f"n° {ref.numero}", ref.date_texte] if ref.numero else [ref.nature, ref.date_texte, ref.titre]
-    q = " ".join(p for p in parts if p).strip()
+    q = " ".join(p for p in parts if p)
     cards = [hit_card(h) for h in hits(raw_search(client, q, [F_LEGIS], size=10))]
     if not cards:
         return Resolution(message=f"Aucun texte pour « {q} ».")
-    scored = sorted(((_title_score(c, ref), c) for c in cards), key=lambda x: -x[0])
-    chosen = _certain_match(scored, bool(ref.numero))
-    if chosen:
-        return Resolution(target=target_from_card(chosen, "texte"))
-    top = [c for s, c in scored if s >= 2] or [c for _, c in scored]
-    return Resolution(candidates=top[:5], message=f"Référence ambiguë ou introuvable ({q}). Candidats (rappelez avec `id`) :")
+    matches = matching_texts(cards, nature=ref.nature, numero=ref.numero, date=french_date(ref.date_texte))
+    if len(matches) == 1 and ref.numero:
+        return Resolution(target=target_from_card(matches[0], "texte"))
+    if ref.date_texte and not ref.numero:
+        return _resolve_by_date(matches, cards, ref, q)
+    return _ambiguous(matches or cards, q)
 
 
-def _certain_match(scored: list[tuple[int, dict]], by_number: bool) -> dict | None:
-    """Le texte visé si le meilleur score (en tête de liste) ne laisse pas de doute."""
-    best, card = scored[0]
-    if not by_number:
-        return card if best >= 2 else None
-    runner_up = scored[1][0] if len(scored) > 1 else -1
-    # Nature et numéro concordent, sans ex æquo ; à défaut, seul titre à concorder en partie.
-    if (best >= 4 and best > runner_up) or (best >= 2 and runner_up < 2):
-        return card
-    return None
+def _resolve_by_date(matches: list[dict], cards: list[dict], ref: _Fields, q: str) -> Resolution:
+    """Texte cité sans numéro : plusieurs textes de même nature sont signés le même jour,
+    seul l'objet (« relatif à… ») les distingue."""
+    if ref.titre:
+        same_subject = [c for c in matches if covers(c["titre"], ref.titre)]
+        if len(same_subject) == 1:
+            return Resolution(target=target_from_card(same_subject[0], "texte"))
+    elif len(matches) == 1:
+        return Resolution(
+            target=target_from_card(matches[0], "texte"),
+            doubt=(f"référence incertaine : « {ref.nature} du {ref.date_texte} » ne donne ni numéro ni objet, et d'autres textes "
+                   "peuvent porter la même date. Vérifiez que le titre ci-dessous est bien celui du texte cherché."))
+    return _ambiguous(matches or cards, q)
 
 
-def _title_score(c: dict, ref: _Fields) -> int:
-    """Concordance du titre avec la référence : numéro (2), nature (2), date (1)."""
-    title = c.get("titre") or ""
-    score = 0
-    if ref.numero and re.search(rf"n°\s*{re.escape(ref.numero)}\b", title):
-        score += 2
-    if ref.nature and norm(title).startswith(norm(ref.nature)) and not (
-            ref.nature == "loi" and norm(title).startswith("loi organique")):
-        score += 2
-    d = RE_DATE_FR.search(ref.date_texte)
-    if d and _has_date(title, *d.groups()):
-        score += 1
-    return score
-
-
-def _has_date(title: str, day: str, month: str, year: str) -> bool:
-    return month.lower() in title.lower() and year in title and day.replace("1er", "1") in title.replace("1er", "1")
+def _ambiguous(cards: list[dict], q: str) -> Resolution:
+    return Resolution(candidates=cards[:5], message=f"Référence ambiguë ou introuvable ({q}). Candidats (rappelez avec `id`) :")
 
 
 # ── conventions collectives ──
 
-def _resolve_convention(client, numero: str, titre: str) -> Resolution:
-    q = " ".join(x for x in [f"IDCC {numero}" if numero else "", titre] if x)
-    cards = [hit_card(h) for h in hits(raw_search(client, q, [F_CC], size=8))]
+def _resolve_convention(client, idcc: str) -> Resolution:
+    if not idcc:
+        return Resolution(message="Précisez l'IDCC de la convention collective dans `numero` (ex. \"1486\"), "
+                                  "ou cherchez-la avec `rechercher`, type_doc=\"CONVENTION_COLLECTIVE\".")
+    cards = [hit_card(h) for h in hits(raw_search(client, f"IDCC {idcc}", [F_CC], size=8))]
     fiches = [c for c in cards if c["id"].startswith("CC_SCC")]
-    if numero:
-        same_idcc = [c for c in fiches if c.get("idcc") == numero.lstrip("0")]
-        if len(same_idcc) == 1:
-            return Resolution(target=target_from_card(same_idcc[0], "convention"))
-    if len(fiches) == 1:
-        return Resolution(target=target_from_card(fiches[0], "convention"))
-    return Resolution(candidates=(fiches or cards)[:6],
-                      message="Conventions collectives trouvées (rappelez avec `id`, de préférence la fiche `CC_SCC-…`) :")
+    same_idcc = [c for c in fiches if c["idcc"] == idcc.lstrip("0")]
+    if len(same_idcc) == 1:
+        return Resolution(target=target_from_card(same_idcc[0], "convention"))
+    if not cards:
+        return Resolution(message=f"Aucune convention collective pour l'IDCC {idcc}.")
+    return Resolution(candidates=(same_idcc or fiches or cards)[:6],
+                      message=(f"IDCC {idcc} : " + ("plusieurs fiches" if same_idcc else "aucune fiche à cet IDCC ; conventions proches, à vérifier")
+                               + " (rappelez avec `id`, de préférence la fiche `CC_SCC-…`) :"))

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+from lex360.legis.codes import code_by_nc
 from lex360.legis.ids import kind_of_id, legi_of
 from lex360.legis.normalize import NO_END_MS, ms_date
 from lex360.models import LegisTarget
@@ -12,13 +13,17 @@ from lex360.models import LegisTarget
 def card_from_metadata(docid: str, m: dict) -> dict:
     """Carte d'un document à partir de `m` = {"document": …, "legislation": …}."""
     d, leg = m.get("document") or {}, m.get("legislation") or {}
+    nor, signed = _nor_and_date(d)
+    # Les métadonnées d'un article ne donnent que la clé NC_… de son code (ni libellé, ni arbre).
+    code = code_by_nc(leg.get("nomCode") or "") or {}
     return {
         "id": docid, "titre": d.get("title") or "", "type": d.get("type"), "date": ms_date(d.get("date")),
         "statut": leg.get("statutJuridique"), "debut": ms_date(leg.get("dateDebutValidite")),
         "fin": ms_date(leg.get("dateFinValidite")), "debut_ms": leg.get("dateDebutValidite"),
-        "fin_ms": leg.get("dateFinValidite"), "nc": leg.get("nomCode"), "code_label": leg.get("nomCodeLabel"),
-        "toc": leg.get("tocId"), "article": leg.get("numeroArticle"), "legi": legi_of(docid),
-        "leg_type": leg.get("type"),
+        "fin_ms": leg.get("dateFinValidite"), "nc": leg.get("nomCode"),
+        "code_label": leg.get("nomCodeLabel") or code.get("label"), "toc": leg.get("tocId") or code.get("toc"),
+        "article": leg.get("numeroArticle"), "legi": legi_of(docid), "leg_type": leg.get("type"),
+        "nor": nor, "signed": signed,
     }
 
 
@@ -33,11 +38,20 @@ def fetch_card(client, docid: str) -> dict:
     return card_from_metadata(docid, client.transport.get(f"/api/document/metadata/{docid}"))
 
 
+def _nor_and_date(d: dict) -> tuple[str, str]:
+    """(NOR, date AAAA-MM-JJ) d'un texte, lus dans sa signature « 15#2016-02-10|TT_LORDO|JUSC1522466R »."""
+    for sig in d.get("signatures") or []:
+        m = re.fullmatch(r"\d+#(\d{4}-\d\d-\d\d)\|TT_[^|]*\|([A-Z0-9]*)", sig)
+        if m:
+            return m.group(2), m.group(1)
+    return "", ""
+
+
 def _idcc(d: dict) -> str | None:
     for sig in d.get("signatures") or []:
-        m = re.fullmatch(r"\d+#TT_LCCOLNAT\|(\d{3,5})", sig)
+        m = re.fullmatch(r"\d+#TT_LCCOLNAT\|(\d{1,5})", sig)
         if m:
-            return m.group(1)
+            return m.group(1).lstrip("0")
     return None
 
 

@@ -6,10 +6,8 @@ import re
 
 from lex360.legis.codes import code_aliases
 from lex360.legis.ids import RE_LEGI, RE_NOR, lexis_id_from_legi, normalize_id
-from lex360.legis.normalize import norm, norm_article
+from lex360.legis.normalize import RE_DATE_FR, norm, norm_article
 
-RE_DATE_FR = re.compile(
-    r"(\d{1,2}|1er)\s+(janvier|f[ée]vrier|mars|avril|mai|juin|juillet|ao[uû]t|septembre|octobre|novembre|d[ée]cembre)\s+(\d{4})", re.I)
 _RE_ARTICLE = re.compile(r"\bart(?:icles?|\.)?\s*([LRDA]?\.?\s*\d+(?:-\d+)*)", re.I)
 # Ordre significatif : les natures composées avant « loi » et « décret ».
 _NATURES_RX = [
@@ -64,13 +62,19 @@ def _parse_numbered_text(t: str) -> dict[str, str] | None:
 
 
 def _parse_dated_text(t: str) -> dict[str, str] | None:
-    """« arrêté du 12 mars 2020 relatif à… » : textes le plus souvent cités sans numéro."""
+    """« arrêté du 12 mars 2020 relatif à… » : textes le plus souvent cités sans numéro.
+    `titre` : l'objet du texte, après sa date ("" s'il n'est pas donné)."""
     d = RE_DATE_FR.search(t)
     if not d:
         return None
     for nature, rx in _NATURES_RX:
         if nature in ("arrêté", "circulaire", "instruction") and re.search(rf"(?<!\w)(?:{rx})\s+du\s", t, re.I):
-            return {"nature": nature, "date_texte": d.group(0), "titre": t}
+            subject = t[d.end():].strip(" ,;.")
+            # « art. 3 de l'arrêté du … » ou « arrêté du …, art. 3 » ; plus loin, l'article est celui d'un autre texte.
+            after = _RE_ARTICLE.match(subject)
+            article = _article_field(t[:d.start()]) or _article_field(after.group(0) if after else "")
+            return {"nature": nature, "date_texte": d.group(0),
+                    "titre": subject[after.end() if after else 0:].strip(" ,;."), **article}
     return None
 
 

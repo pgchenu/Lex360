@@ -132,7 +132,8 @@ def _render(doc_id: str, html: str) -> str:
         return html_to_markdown(html)
     if doc_id.startswith("LG_"):
         art = parse_article_html(html)
-        return "\n\n".join([*art["banner"], art["corps"], *art["related"], art["ann_author"] or "",
+        nota = f"NOTA : {art['nota']}" if art["nota"] else ""
+        return "\n\n".join([*art["banner"], art["corps"], nota, *art["related"], art["ann_author"] or "",
                             *(f"{s['title']}\n{s['text']}" for s in art["annotations"])])
     return html_to_text(html)
 
@@ -193,6 +194,18 @@ def test_both_converters(docs, doc_id, convert):
     assert len(out) > 200
     assert not introduced_welds(out, reference_text(html))
     assert not lost_paragraphs(out, html)
+
+
+@pytest.mark.parametrize("doc_id", [i for i in IDS if i.startswith("LG_")])
+def test_article_block_is_complete(docs, doc_id):
+    """Chaque mot de l'article (tableaux et NOTA compris) est rendu ; seuls ses titres et la mention DILA manquent."""
+    html, out = docs(doc_id)
+    block = BeautifulSoup(html, "html.parser").select_one("div.articleBlock")
+    for el in block.select("p"):
+        if set(el.get("class") or []) & {"titleLvl1", "titleLvl2", "titleLvl3", "grayPara"} or "© Direction" in el.get_text():
+            el.decompose()
+    missing = {w for w in _tokens(reference_text(str(block))) if w and w not in out}
+    assert not missing
 
 
 FASCICULES = [i for i in IDS if i.startswith("EN_")]

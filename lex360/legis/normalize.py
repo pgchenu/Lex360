@@ -8,6 +8,10 @@ import unicodedata
 
 NO_END_MS = 3e13  # au-delà, une date de fin de Lexis signifie « sans fin »
 
+RE_DATE_FR = re.compile(
+    r"(\d{1,2}|1er)\s+(janvier|f[ée]vrier|mars|avril|mai|juin|juillet|ao[uû]t|septembre|octobre|novembre|d[ée]cembre)\s+(\d{4})", re.I)
+_MONTHS = ("jan", "fev", "mar", "avr", "mai", "juin", "juil", "aou", "sep", "oct", "nov", "dec")
+
 
 def norm(s: str) -> str:
     """Minuscules, sans accents ni ponctuation (pour comparer des libellés)."""
@@ -31,6 +35,16 @@ def norm_article(a: str) -> str:
 def article_key(a: str) -> str:
     """Clé de comparaison d'un numéro d'article (sans espaces ni points)."""
     return re.sub(r"[\s.]", "", (a or "")).lower()
+
+
+def french_date(text: str) -> str:
+    """Première date en toutes lettres (« 1er mars 2020 ») au format AAAA-MM-JJ ; "" sinon."""
+    m = RE_DATE_FR.search(text or "")
+    if not m:
+        return ""
+    day, month, year = m.groups()
+    number = next(i for i, name in enumerate(_MONTHS, 1) if norm(month).startswith(name))
+    return f"{year}-{number:02d}-{int(day.lower().removesuffix('er')):02d}"
 
 
 def ms_date(t: int | None) -> str | None:

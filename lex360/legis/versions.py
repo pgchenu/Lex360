@@ -6,9 +6,9 @@ import itertools
 import re
 from dataclasses import dataclass
 
-from lex360.exceptions import Lex360Error
+from lex360.exceptions import Lex360Error, NotFoundError
 from lex360.legis.cards import fetch_card
-from lex360.legis.links_graph import known_failure, versions_from_graph
+from lex360.legis.links_graph import REQUEST_FAILED, versions_from_graph
 from lex360.legis.normalize import article_key, iso_to_ms, ms_date
 from lex360.models import LegisTarget, LegisVersion
 
@@ -17,8 +17,7 @@ from lex360.models import LegisTarget, LegisVersion
 class VersionLookup:
     versions: list[LegisVersion]
     method: str  # « liens », « ids consécutifs », « aucune »
-    hot: bool = False
-    permanent: bool = False  # cité plus d'~1 million de fois : limite connue de Lexis
+    failure: str = ""  # pourquoi l'historique est incomplet ("" s'il est complet ou si tout a répondu)
 
 
 def collect_versions(client, head: LegisTarget, branch_id: str | None) -> VersionLookup:
@@ -27,53 +26,52 @@ def collect_versions(client, head: LegisTarget, branch_id: str | None) -> Versio
     1. Sondage des ids LEGIARTI consécutifs depuis la 1re version (`lnf-branchversion`) :
        robuste, 1 requête `metadata` par version.
     2. Si l'historique n'est pas complet (trou ; complet, il couvre toute date depuis la
-       1re version), dernier recours : /links (COMBINING). Il échoue de façon déterministe sur les
-       articles très cités (plafond de 10 000 décisions) ; l'échec est mémorisé et ne coûte
-       qu'une fois. Compte des décisions citantes (1 `search` légère) pour qualifier l'article.
+       1re version), dernier recours : /links (COMBINING), qui échoue de façon déterministe sur
+       les articles les plus cités (voir links_graph).
     """
     versions = {head.id: LegisVersion(id=head.id, debut_ms=head.debut_ms, fin_ms=head.fin_ms, statut=head.statut)}
-    method = "aucune"
-    if branch_id:
-        for v in _versions_from_siblings(client, branch_id, head.nc or "", head.article or ""):
-            versions.setdefault(v.id, v)
-        if len(versions) > 1:
-            method = "ids consécutifs"
+    siblings, failure = _versions_from_siblings(client, branch_id, head.nc or "", head.article or "")
+    versions = {v.id: v for v in siblings} | versions
+    method = "ids consécutifs" if len(versions) > 1 else "aucune"
 
-    graph = known_failure(head.id)
-    if graph is None and not _is_complete(versions, branch_id):
+    if not _is_complete(versions, branch_id):
         graph = versions_from_graph(client, head.id)
+        failure = graph.failure or failure
         if graph.found is not None:
-            for v in graph.found:
-                versions.setdefault(v.id, v)
+            versions = {v.id: v for v in graph.found} | versions
             method = "liens" if method == "aucune" else "ids consécutifs + liens"
 
-    for v in versions.values():
-        _fill_missing_dates(client, v)
+    if not all([_fill_missing_dates(client, v) for v in versions.values()]):
+        failure = failure or REQUEST_FAILED
     return VersionLookup(sorted(versions.values(), key=lambda v: v.debut_ms or 0), method,
-                         hot=bool(graph and graph.hot), permanent=bool(graph and graph.permanent))
+                         failure="" if _is_complete(versions, branch_id) else failure)
 
 
-def _versions_from_siblings(client, branch_id: str, nc: str, article: str, limit: int = 10) -> list[LegisVersion]:
-    """Sondage des ids LEGIARTI consécutifs à partir de la 1re version (`lnf-branchversion`).
+def _versions_from_siblings(client, branch_id: str | None, nc: str, article: str,
+                            limit: int = 10) -> tuple[list[LegisVersion], str]:
+    """(versions, cause d'interruption ou "") : sondage des ids LEGIARTI consécutifs à partir de la
+    1re version (`lnf-branchversion`).
 
     Les versions chargées en bloc par Lexis portent des ids consécutifs ; les versions
     postérieures (ids isolés) restent hors d'atteinte -> trous détectés par l'appelant.
     """
     m = re.fullmatch(r"LEGIARTI(\d{12})", branch_id or "")
     if not m:
-        return []
+        return [], ""
     base = int(m.group(1))
     out: list[LegisVersion] = []
     for k in range(limit):
         vid = f"LG_SLD-LEGIARTI{base + k:012d}_0WJN"
         try:
             c = fetch_card(client, vid)
-        except Lex360Error:  # id inexistant (fin de la série) ou panne
+        except NotFoundError:  # fin de la série
             break
+        except Lex360Error:
+            return out, REQUEST_FAILED
         if c["nc"] != nc or article_key(c["article"]) != article_key(article):
             break
         out.append(LegisVersion(id=vid, debut_ms=c["debut_ms"], fin_ms=c["fin_ms"], statut=c["statut"]))
-    return out
+    return out, ""
 
 
 def _is_complete(versions: dict[str, LegisVersion], branch_id: str | None) -> bool:
@@ -85,23 +83,31 @@ def _is_complete(versions: dict[str, LegisVersion], branch_id: str | None) -> bo
                for a, b in itertools.pairwise(ordered))
 
 
-def _fill_missing_dates(client, v: LegisVersion) -> None:
-    """Complète une version sans date de fin ou sans statut ; laissée telle quelle en cas d'échec."""
+def _fill_missing_dates(client, v: LegisVersion) -> bool:
+    """Complète une version sans date de fin ou sans statut ; en cas de panne, faux et version inchangée."""
     if v.fin_ms is not None and v.statut is not None:
-        return
+        return True
     try:
         c = fetch_card(client, v.id)
+    except NotFoundError:
+        return True
     except Lex360Error:
-        return
+        return False
     v.debut_ms, v.fin_ms, v.statut = c["debut_ms"] or v.debut_ms, c["fin_ms"], c["statut"]
+    return True
 
 
 def version_at(vl: VersionLookup, date_iso: str) -> tuple[LegisVersion | None, str]:
-    """Version en vigueur à `date_iso` parmi les versions connues, ou (None, explication)."""
+    """(version en vigueur à `date_iso`, réserve éventuelle), ou (None, explication).
+
+    Une version sans date de fin connue s'arrête au plus tard au début de la suivante."""
     ms = iso_to_ms(date_iso)
-    for v in vl.versions:
-        if (v.debut_ms or 0) <= ms < (v.fin_ms or 4e13):
-            return v, ""
+    next_starts = [v.debut_ms for v in vl.versions[1:]] + [None]
+    for v, next_start in zip(vl.versions, next_starts, strict=True):
+        if (v.debut_ms or 0) <= ms < (v.fin_ms or next_start or 4e13):
+            unsure = v.debut_ms is None or (v.fin_ms is None and next_start is not None)
+            return v, ("Lexis ne donne pas toutes les dates de cette version : une autre version, absente de la liste, "
+                       "a pu s'appliquer à cette date") if unsure else ""
     first = vl.versions[0].debut_ms if vl.versions else None
     if first and ms < first:
         return None, "date antérieure à la première version connue"

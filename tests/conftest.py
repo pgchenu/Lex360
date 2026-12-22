@@ -94,7 +94,7 @@ def fresh_server(monkeypatch, tmp_path):
     monkeypatch.setattr(errors, "_lexis_failures", 0)
     monkeypatch.setattr(actions, "_last_probe", None)
     monkeypatch.setattr(settings, "USER_DIR", tmp_path / "lex360-home")
-    for memo in (tree._tree_mem, fetch._html_cache, links_graph._links_failed, links_graph._links_permanent):
+    for memo in (tree._tree_mem, fetch._html_cache, links_graph._links_permanent):
         memo.clear()
 
 

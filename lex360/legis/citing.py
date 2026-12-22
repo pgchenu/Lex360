@@ -11,7 +11,10 @@ from lex360.legis.cards import is_ended
 from lex360.legis.normalize import check_date, iso_to_ms, ms_date, norm
 from lex360.legis.resolution import failure_message, resolve
 from lex360.legis.search import hits, raw_search
+from lex360.legis.titles import short_title
 from lex360.models import LegisTarget
+from lex360.notices import anomaly, prepend
+from lex360.search import resolve_typedoc
 
 SEARCH_CAP = 10000  # plafond de `total` et de la pagination côté Lexis
 
@@ -53,12 +56,11 @@ def citing_decisions(client, *, code="", nature="", numero="", article="", nor="
     total = int((resp.get("data") or {}).get("total") or 0)
     head = _decisions_head(t, _criteria(juridiction, depuis, jusqua, q), total, page)
     found = hits(resp)
-    if not found:
-        return head
+    notices = [*res.notices, _missing_hits_notice(found, total, (page - 1) * taille)]
     suite = ""
-    if total > page * taille and page * taille < SEARCH_CAP:
-        suite = f"\n_Suite : même appel avec `page={page + 1}`. Lire une décision : `lire_decision(id)`._"
-    return head + "\n" + "\n".join(_decision_lines(found)) + suite
+    if found and page * taille < min(total, SEARCH_CAP):
+        suite = f"_Suite : même appel avec `page={page + 1}`. Lire une décision : `lire_decision(id)`._"
+    return prepend(notices, "\n".join(x for x in [head, *_decision_lines(found), suite] if x))
 
 
 def _criteria(juridiction: str, depuis: str, jusqua: str, q: str) -> str:
@@ -106,31 +108,53 @@ def related_doctrine(client, *, code="", nature="", numero="", article="", nor="
     t = res.target
     if not t:
         return failure_message(res)
-    taille = max(1, min(int(taille), 20))
+    taille, page = max(1, min(int(taille), 20)), max(1, int(page))
     article_number = t.article if t.kind == "article" and t.code_label else None
-    if article_number:
-        q = f'"{article_number}" "{(t.code_label or "").lower()}"'
-    elif t.kind == "texte":
-        q = f'"{_short_title(t.label)}"'
-    else:
+    q = _doctrine_query(t)
+    if not q:
         return "Indiquez un article (`code` + `article`) ou un texte (`nature` + `numero`)."
-    dtype = "REVUES" if type_doc == "revues" else "DOCTRINE"
-    resp = raw_search(client, q, [{"name": "typeDoc", "values": [dtype]}], size=taille * 2,
-                      offset=(max(1, page) - 1) * taille * 2, cache_kind="graph")
-    total = (resp.get("data") or {}).get("total", 0)
+    # Les documents qui citent l'article passent en tête sur deux pages à la fois : ces deux pages
+    # lisent la même fenêtre de résultats et en montrent chacune une moitié.
+    window, half = divmod(page - 1, 2)
+    offset = window * 2 * taille
+    resp = raw_search(client, q, [{"name": "typeDoc", "values": [_doctrine_type(type_doc)]}], size=taille * 2,
+                      offset=offset, cache_kind="graph")
+    total = int((resp.get("data") or {}).get("total") or 0)
     head = f"## Doctrine liée à {t.label}\n{total} résultat(s) plein texte (✓ = l'article figure dans les références citées du document)."
     found = hits(resp)
-    if not found:
-        return head + "\nAucun résultat."
-    found = sorted(found, key=lambda h: not _cites(h, article_number))  # tri stable : pertinence conservée
-    lines = [_doctrine_line(h, _cites(h, article_number)) for h in found[:taille]]
-    return head + "\n" + "\n".join(lines) + "\n_Lire : `lire_doctrine(id)` (table des matières d'abord)._"
+    notices = [*res.notices, _missing_hits_notice(found, total, offset)]
+    ranked = sorted(found, key=lambda h: not _cites(h, article_number))  # tri stable : pertinence conservée
+    shown = ranked[half * taille:][:taille]
+    if not shown:
+        return prepend(notices, head + ("\nAucun résultat." if page == 1 else "\nAucun résultat sur cette page."))
+    lines = [_doctrine_line(h, _cites(h, article_number)) for h in shown]
+    suite = f"_Suite : même appel avec `page={page + 1}`._ " if page * taille < min(total, SEARCH_CAP) else ""
+    return prepend(notices, "\n".join([head, *lines, suite + "_Lire : `lire_doctrine(id)` (table des matières d'abord)._"]))
 
 
-def _short_title(label: str) -> str:
-    """« Loi n° 2016-1691 » : la partie du titre que la doctrine cite telle quelle."""
-    m = re.search(r"((?:LOI|Loi|loi|ORDONNANCE|DÉCRET|Décret|décret)[^()]{0,40}?n°\s*\d{2,4}-\d+)", label)
-    return m.group(1) if m else label[:80]
+def _doctrine_query(t: LegisTarget) -> str:
+    """Termes cherchés dans la doctrine ; "" si la cible n'est ni un article ni un texte."""
+    if t.kind == "article" and t.article and t.code_label:
+        return f'"{t.article}" "{t.code_label.lower()}"'
+    if t.kind == "texte":
+        named = short_title(t.label)
+        return f'"{named}"' if named else t.label[:200]  # sans numéro ni date : les mots du titre, sans exiger la phrase
+    return ""
+
+
+def _doctrine_type(type_doc: str) -> str:
+    """Filtre Lexis de `type_doc` (mêmes alias que `rechercher`)."""
+    api = resolve_typedoc(type_doc or "fascicules").api
+    if api not in ("DOCTRINE", "REVUES"):
+        raise ValueError(f"type_doc « {type_doc} » inconnu ici. Valeurs : fascicules, revues.")
+    return api
+
+
+def _missing_hits_notice(found: list[dict], total: int, offset: int) -> str:
+    """Avis si Lexis annonce des résultats à cette page sans les renvoyer."""
+    if found or not offset < min(total, SEARCH_CAP):
+        return ""
+    return anomaly(f"Lexis annonce {total} résultats mais n'en a renvoyé aucun pour cette page : liste incomplète, à redemander.")
 
 
 def _cites(h: dict, article_number: str | None) -> bool:

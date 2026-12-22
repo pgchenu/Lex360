@@ -20,9 +20,10 @@ from lex360.legis.codes import ABBR, find_code, load_codes
 from lex360.legis.ids import kind_of_id, legi_of, lexis_id_from_legi, normalize_id
 from lex360.legis.normalize import norm_article
 from lex360.legis.reference import parse_reference
+from lex360.legis.titles import own_date, own_nature, own_number, short_title
 from lex360.legis.uncodified import find_article
 from lex360.pagination import paginate
-from lex360.server.search import api_type_doc
+from lex360.search import TYPEDOC_ALIASES, resolve_typedoc
 from tests.fake_lexis import HANG, Resp
 from tests.samples import (
     ID_700,
@@ -110,12 +111,25 @@ class TestCodes:
 
 
 def test_type_doc_aliases():
-    assert api_type_doc("SOURCES_CODE") == "CODES"
-    assert api_type_doc("codes") == "CODES"
-    assert api_type_doc("legislation") == "LEGISLATION_FRANCAISE"
-    assert api_type_doc("convention collective") == "CONVENTION_COLLECTIVE"
-    assert api_type_doc("JORF") == "JORF"
-    assert api_type_doc("DOCTRINE") == "DOCTRINE"
+    for value, api in (("SOURCES_CODE", "CODES"), ("codes", "CODES"), ("Législation", "LEGISLATION_FRANCAISE"),
+                       ("convention collective", "CONVENTION_COLLECTIVE"), ("JORF", "JORF"), ("DOCTRINE", "DOCTRINE")):
+        assert resolve_typedoc(value).api == api, value
+    # Seuls deux sous-types, que l'API ne sait pas filtrer, sont triés à la réception.
+    assert {t.hit_type for t in TYPEDOC_ALIASES.values()} == {"", "DOCTRINE_FASCICULE", "DOCTRINE_SYNTHESE"}
+
+
+@pytest.mark.parametrize("title, nature, number, day, short", [
+    ("LOI n° 2018-287 du 20 avril 2018 ratifiant l'ordonnance n° 2016-131 du 10 février 2016",
+     "loi", "2018-287", "2018-04-20", "LOI n° 2018-287"),
+    ("Loi organique n° 2001-692 du 1er août 2001", "loi organique", "2001-692", "2001-08-01", "Loi organique n° 2001-692"),
+    ("Arrêté du 5 mai 2021 pris pour l'application du décret n° 2020-1 du 3 mars 2020",
+     "arrêté", "", "2021-05-05", "Arrêté du 5 mai 2021"),
+    ("Décret-loi du 30 octobre 1935", "décret-loi", "", "1935-10-30", "Décret-loi du 30 octobre 1935"),
+    ("Avis relatif au tarif", "", "", "", ""),
+])
+def test_a_title_names_its_own_text(title, nature, number, day, short):
+    """Numéro et date du texte lui-même, jamais ceux des textes que son titre cite."""
+    assert (own_nature(title), own_number(title), own_date(title), short_title(title)) == (nature, number, day, short)
 
 
 def test_juridiction_aliases():
@@ -146,7 +160,11 @@ class TestParse:
         ("décret n° 2019-1333", {"nature": "décret", "numero": "2019-1333"}),
         ("ECFM1605542L", {"nor": "ECFM1605542L"}),
         ("LEGIARTI000032041571", {"id": ID_1240}),
-        ("arrêté du 8 octobre 2020 relatif aux masques", {"nature": "arrêté"}),
+        ("arrêté du 8 octobre 2020 relatif aux masques",
+         {"nature": "arrêté", "date_texte": "8 octobre 2020", "titre": "relatif aux masques", "article": None}),
+        ("arrêté du 8 octobre 2020, art. 3", {"nature": "arrêté", "titre": "", "article": "3"}),
+        ("art. 3 de l'arrêté du 8 octobre 2020", {"nature": "arrêté", "titre": "", "article": "3"}),
+        ("arrêté du 8 octobre 2020 pris pour l'application de l'article L. 123-4", {"article": None}),
     ])
     def test_parse_reference(self, text, exp):
         got = parse_reference(text)
@@ -245,14 +263,15 @@ class TestLinksGraph:
     def test_citing_count_is_exact_beyond_search_cap(self, client):
         assert links_graph.citing_count(client, ID_700) == 2_305_745
 
-    def test_memos_are_capped(self, monkeypatch):
+    def test_memo_is_capped(self, monkeypatch):
         monkeypatch.setattr(links_graph, "_LINKS_MEMO_MAX", 3)
-        memo: set[str] = set()
         for i in range(3):
-            links_graph._memo_add(memo, f"A{i}")
-        assert len(memo) == 3
-        links_graph._memo_add(memo, "A3")  # plafond atteint : le mémo repart de zéro
-        assert memo == {"A3"}
+            assert links_graph._links_skipped(f"A{i}", 2_000_000)
+        assert links_graph._links_permanent == {"A0", "A1", "A2"}
+        assert links_graph._links_skipped("A3", 2_000_000)  # plafond atteint : le mémo repart de zéro
+        assert links_graph._links_permanent == {"A3"}
+        assert not links_graph._links_skipped("A4", None)  # décompte en échec : rien n'est retenu
+        assert links_graph._links_permanent == {"A3"}
 
     def test_messages(self):
         t, p = GraphTimeoutError(), GraphTimeoutError(permanent=True)
@@ -312,6 +331,11 @@ class TestTreeCache:
         assert not lexis.requests
         assert stat.S_IMODE(f.stat().st_mode) == 0o600
         assert stat.S_IMODE(folder.stat().st_mode) == 0o700
+
+    def test_outage_copy_is_not_kept_as_fresh(self, client, folder, cache_on, monkeypatch):
+        monkeypatch.setattr(disk_cache, "stale_count", iter([0, 1]).__next__)
+        assert tree.code_tree(client, TOC_CONSO).get("root")
+        assert not tree._tree_mem and not folder.exists()
 
     def test_caps_and_clear(self, client, lexis, folder, cache_on, monkeypatch):
         monkeypatch.setattr(tree, "_TREE_FILES_MAX", 3)

@@ -87,8 +87,10 @@ def code_tree(client, toc: str) -> dict:
                 return tree
         except (OSError, ValueError):
             pass
+    # Copie périmée servie pendant une panne : pas gardée, sinon elle passerait ensuite pour fraîche.
+    stale_before = disk_cache.stale_count()
     tree = client.transport.get(f"/api/navigation/codes/{toc}")
-    if isinstance(tree, dict) and tree.get("root"):
+    if isinstance(tree, dict) and tree.get("root") and disk_cache.stale_count() == stale_before:
         _tree_remember(toc, tree)
         if use_disk:
             # Dossier 0700, fichier 0600, remplacement atomique : un appel parallèle ne

@@ -82,14 +82,8 @@ def plan_texte(
     profondeur: int = 1, nature: _P_NATURE = None, numero: _P_NUMERO = "", id: _P_ID = "", nor: _P_NOR = "",
 ) -> str:
     """Plan paresseux d'un code ou d'un texte."""
-    client = session.get_client()
-    ident = id
-    if not (code or ident) and (nature or numero or nor):
-        res = legis.resolve(client, nature=nature or "", numero=numero, nor=nor)
-        if not res.target:
-            return legis.format_candidates(res)
-        ident = res.target.id
-    return legis.plan(client, code=code, id=ident, noeud=noeud, profondeur=profondeur)
+    return legis.plan(session.get_client(), code=code, nature=nature or "", numero=numero, nor=nor, id=id,
+                      noeud=noeud, profondeur=profondeur)
 
 
 @tool(

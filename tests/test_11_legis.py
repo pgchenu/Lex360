@@ -23,6 +23,11 @@ from lex360.legis.normalize import norm_article
 from lex360.legis.reference import parse_reference
 from lex360.legis.uncodified import find_article
 from lex360.pagination import paginate
+from lex360.server import session
+from lex360.server.errors import handle_error
+from lex360.server.guide import build_guide
+from lex360.server.search import api_type_doc
+from lex360.server.tools.documents import lire_article_code
 
 FX = Path(__file__).parent / "fixtures"
 ID_1240 = "LG_SLD-LEGIARTI000032041571_0WJN"
@@ -456,18 +461,17 @@ class TestLinksGuard:
     """liens_document / CLI : pré-contrôle du nombre de décisions citantes (articles de code seulement)."""
 
     def test_code_article_over_a_million_is_refused_without_links(self):
-        from lex360 import mcp_server
         fc = FakeClient(citing_total=2_305_745)
         with pytest.raises(GraphTimeoutError) as ei:
-            mcp_server._liens_document_impl(fc, ID_700)
+            legis.guard_links(fc, ID_700)
         assert ei.value.permanent and "plus d’un million de fois" in str(ei.value)
         assert "inutile de réessayer" in str(ei.value) and "jurisprudence_citant" in str(ei.value)
         assert not any("/links/" in p for _, p in fc.transport.calls)
-        out = mcp_server._handle_error(ei.value)
+        out = handle_error(ei.value)
         assert out.startswith("❌") and "plus d’un million" in out and "Statut HTTP" not in out
         n = len(fc.transport.calls)
         with pytest.raises(GraphTimeoutError):  # mémorisé : plus aucune requête
-            mcp_server._liens_document_impl(fc, ID_700)
+            legis.guard_links(fc, ID_700)
         assert len(fc.transport.calls) == n
 
     def test_code_article_under_a_million_passes(self):
@@ -713,21 +717,20 @@ class TestDoctrine:
 
 class TestServerGlue:
     def test_type_doc_aliases(self):
-        from lex360.mcp_server import _api_type_doc
-        assert _api_type_doc("SOURCES_CODE") == "CODES"
-        assert _api_type_doc("codes") == "CODES"
-        assert _api_type_doc("legislation") == "LEGISLATION_FRANCAISE"
-        assert _api_type_doc("convention collective") == "CONVENTION_COLLECTIVE"
-        assert _api_type_doc("JORF") == "JORF"
-        assert _api_type_doc("DOCTRINE") == "DOCTRINE"
+        assert api_type_doc("SOURCES_CODE") == "CODES"
+        assert api_type_doc("codes") == "CODES"
+        assert api_type_doc("legislation") == "LEGISLATION_FRANCAISE"
+        assert api_type_doc("convention collective") == "CONVENTION_COLLECTIVE"
+        assert api_type_doc("JORF") == "JORF"
+        assert api_type_doc("DOCTRINE") == "DOCTRINE"
 
-    def test_deprecated_alias_redirects(self, fc):
-        from lex360.mcp_server import _lire_article_code_impl
-        out = _lire_article_code_impl(fc, ID_1240)
+    def test_deprecated_alias_redirects(self, fc, monkeypatch):
+        monkeypatch.setenv("LEX360_NO_UPDATE_CHECK", "1")
+        monkeypatch.setattr(session, "get_client", lambda: fc)
+        out = lire_article_code(ID_1240)
         assert "Tout fait quelconque" in out and "Annotations LexisNexis" in out
-        assert "Annotations" not in _lire_article_code_impl(fc, ID_1240, annotations=False)
+        assert "Annotations" not in lire_article_code(ID_1240, annotations=False)
 
     def test_guide_lists_codes_and_new_tools(self):
-        from lex360.mcp_server import _guide_impl
-        out = _guide_impl("article du code civil")
+        out = build_guide("article du code civil")
         assert "lire_texte_legal" in out and "Code du travail" in out

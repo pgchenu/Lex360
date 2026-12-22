@@ -21,7 +21,7 @@ from lex360 import (
     diagnostic,
     disk_cache,
     issue_report,
-    mcp_server,
+    legis,
     settings,
 )
 from lex360 import request_log as rl
@@ -38,9 +38,15 @@ from lex360.exceptions import (
     ServerError,
     TokenRejectedError,
 )
+from lex360.mcp_server import mcp
+from lex360.server import errors, session
+from lex360.server.errors import REPORT_HINT, handle_error
+from lex360.server.guide import build_guide
+from lex360.server.guide import prompt as guide_prompt
+from lex360.server.tooling import MAX_CONCURRENT_CALLS
 from tests.conftest import TIME_SLACK, _b64, stub_client
 
-TOOLS = mcp_server.mcp._tool_manager._tools
+TOOLS = mcp._tool_manager._tools
 HOME = str(Path.home())
 DOC_ID = "JP_KODCASS-0519779_0KRH"
 SECRET_SUB = "sub-tres-secret-42"
@@ -105,7 +111,7 @@ def iso(tmp_path, monkeypatch):
     monkeypatch.setattr(TokenManager.__init__, "__defaults__", (token_path,))
     monkeypatch.setattr(diagnostic, "_last_probe", None)
     monkeypatch.setattr(diagnostic, "_curl_factory", fake_curl())
-    monkeypatch.setattr(mcp_server, "_lexis_failures", 0)
+    monkeypatch.setattr(errors, "_lexis_failures", 0)
     yield tmp_path
     disk_cache.reset_state()
 
@@ -122,7 +128,7 @@ def _text(result) -> str:
 
 
 async def _call(name, args):
-    return _text(await mcp_server.mcp.call_tool(name, args))
+    return _text(await mcp.call_tool(name, args))
 
 
 def assert_safe(out: str, token: str | None = None):
@@ -443,7 +449,7 @@ class TestToolAndCli:
         assert "RAPPORT-COMMUN" in CliRunner().invoke(cli_main, ["diagnostic", "--hors-ligne"]).output
         assert asyncio.run(_call("diagnostic", {})) == "RAPPORT-COMMUN"
         assert [k["network"] for k in seen] == [True, False, True]
-        assert seen[2]["in_flight"] == (0, mcp_server.MAX_CONCURRENT_CALLS)
+        assert seen[2]["in_flight"] == (0, MAX_CONCURRENT_CALLS)
 
     def test_no_update_notice_appended(self, iso, monkeypatch):
         monkeypatch.delenv(uc.ENV_DISABLE, raising=False)
@@ -457,13 +463,13 @@ class TestToolAndCli:
         """diagnostic et signaler_probleme répondent pendant que 5 appels Lexis occupent
         les 4 places du limiteur, et voient les appels en cours."""
         monkeypatch.setenv(uc.ENV_DISABLE, "1")
-        monkeypatch.setattr(mcp_server, "_get_client", lambda: stub_client())
-        monkeypatch.setattr(mcp_server, "_lire_decision_impl",
-                            lambda c, d: (time.sleep(1.0), "ok")[1])
+        client = stub_client()
+        client.get_document = lambda doc_id, format: (time.sleep(1.0), "ok")[1]
+        monkeypatch.setattr(session, "get_client", lambda: client)
 
         async def main():
             slow = [asyncio.create_task(_call("lire_decision", {"doc_id": str(i)}))
-                    for i in range(mcp_server.MAX_CONCURRENT_CALLS + 1)]
+                    for i in range(MAX_CONCURRENT_CALLS + 1)]
             await asyncio.sleep(0.1)
             t0 = time.monotonic()
             diag = await _call("diagnostic", {})
@@ -474,15 +480,15 @@ class TestToolAndCli:
 
         diag, report, dt = asyncio.run(main())
         assert dt < 0.6 * TIME_SLACK, dt
-        assert f"appels Lexis en cours : 4/{mcp_server.MAX_CONCURRENT_CALLS}" in diag
+        assert f"appels Lexis en cours : 4/{MAX_CONCURRENT_CALLS}" in diag
         assert "Ouvrir le ticket pré-rempli" in report
 
     def test_guide_and_instructions_mention_tools(self):
-        guide = mcp_server._guide_impl()
+        guide = build_guide()
         assert "`diagnostic`" in guide and "`signaler_probleme`" in guide
-        assert "`diagnostic`" in mcp_server.mcp.instructions
-        assert "signaler_probleme" in mcp_server.mcp.instructions
-        assert "`diagnostic`" in mcp_server._GUIDE_PROMPT_FR
+        assert "`diagnostic`" in mcp.instructions
+        assert "signaler_probleme" in mcp.instructions
+        assert "`diagnostic`" in guide_prompt()
 
 
 # ──────────────────────────────────────────────
@@ -491,19 +497,18 @@ class TestToolAndCli:
 
 
 class TestErrorHint:
-    HINT = mcp_server._REPORT_HINT
+    HINT = REPORT_HINT
 
     @pytest.mark.parametrize("err", [
         CertificateError("/x.pem"), APIError("Erreur API 418", status_code=418),
         RuntimeError("bug"),
     ], ids=["certificat", "api", "inattendue"])
     def test_immediate_for_deterministic_failures(self, iso, err):
-        assert self.HINT in mcp_server._handle_error(err, tool_name="lire_decision")
+        assert self.HINT in handle_error(err, tool_name="lire_decision")
 
     def test_from_second_transient_failure(self, iso):
-        first = mcp_server._handle_error(LexisHangError(4, 24.5, ["no_byte"]), tool_name="lire_decision")
-        second = mcp_server._handle_error(ServerError("HTTP 503", status_code=503),
-                                          tool_name="lire_decision")
+        first = handle_error(LexisHangError(4, 24.5, ["no_byte"]), tool_name="lire_decision")
+        second = handle_error(ServerError("HTTP 503", status_code=503), tool_name="lire_decision")
         assert self.HINT not in first and self.HINT in second
 
     @pytest.mark.parametrize("err", [
@@ -512,7 +517,7 @@ class TestErrorHint:
     ], ids=["expire", "refuse", "introuvable", "graphe"])
     def test_never_for_user_fixable_errors(self, iso, err):
         for _ in range(3):
-            assert self.HINT not in mcp_server._handle_error(err, tool_name="lire_decision")
+            assert self.HINT not in handle_error(err, tool_name="lire_decision")
 
     def test_order_error_details_openlegi_hint_notice(self, iso, monkeypatch):
         monkeypatch.delenv(uc.ENV_DISABLE, raising=False)
@@ -520,10 +525,10 @@ class TestErrorHint:
         monkeypatch.setattr(uc, "_shown", False)
         monkeypatch.setattr(uc, "_thread", threading.Thread())
 
-        def fail(**kw):
+        def fail(*a, **kw):
             raise CertificateError("/x.pem").with_context(method="GET", path="/api/x", curl_code=60)
-        monkeypatch.setattr(mcp_server, "_get_client", lambda: stub_client())
-        monkeypatch.setattr(mcp_server, "_lire_texte_legal_impl", lambda c, **kw: fail())
+        monkeypatch.setattr(session, "get_client", stub_client)
+        monkeypatch.setattr(legis, "read_legal", fail)
         out = asyncio.run(_call("lire_texte_legal", {"code": "Code civil", "article": "1240"}))
         assert (out.index("❌") < out.index("Détails techniques") < out.index("OpenLégi")
                 < out.index(self.HINT) < out.index("nouvelle version de Lex360"))

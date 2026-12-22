@@ -4,7 +4,6 @@ import time
 
 import pytest
 
-from lex360 import mcp_server
 from lex360.auth import TokenManager, _strip_token, is_placeholder, is_well_formed
 from lex360.exceptions import (
     APIError,
@@ -20,6 +19,10 @@ from lex360.exceptions import (
     ServerError,
     TokenRejectedError,
 )
+from lex360.mcp_server import mcp
+from lex360.server import errors, session
+from lex360.server.errors import handle_error
+from lex360.server.guide import build_guide
 from lex360.transport_curl import CurlCffiTransport, check_status
 from tests.conftest import make_jwt
 
@@ -27,7 +30,7 @@ from tests.conftest import make_jwt
 @pytest.fixture(autouse=True)
 def _fresh_failure_count(monkeypatch):
     """Compteur de pannes Lexis du processus remis à zéro (ligne diagnostic/signalement)."""
-    monkeypatch.setattr(mcp_server, "_lexis_failures", 0)
+    monkeypatch.setattr(errors, "_lexis_failures", 0)
 
 
 @pytest.fixture
@@ -139,20 +142,20 @@ class TestHandleError:
     def test_messages_distinct(self):
         errs = [MissingTokenError("a manque"), ExpiredTokenError("b exp"),
                 NetworkError("c réseau"), NotFoundError("d id", doc_id="d")]
-        msgs = {mcp_server._handle_error(e) for e in errs}
+        msgs = {handle_error(e) for e in errs}
         assert len(msgs) == 4
         assert all(m.startswith("❌ ") for m in msgs)
 
     def test_unexpected_redacts_token(self):
         tok = make_jwt(1)
-        out = mcp_server._handle_error(ValueError(f"boom {tok}"))
+        out = handle_error(ValueError(f"boom {tok}"))
         assert tok not in out and "ValueError" in out
 
     def test_get_client_expired(self, tmp_path, monkeypatch):
         monkeypatch.setenv("LEX_TOKEN", make_jwt(time.time() - 60))
-        monkeypatch.setattr(mcp_server, "_client", None)
+        monkeypatch.setattr(session, "_client", None)
         with pytest.raises(ExpiredTokenError):
-            mcp_server._get_client()
+            session.get_client()
 
 
 class _Resp:
@@ -184,7 +187,7 @@ class TestTechnicalDetails:
         e = self._err(status, f'{{"error":"boom","token":"{tok}"}}', {
             "x-request-id": "req-123", "retry-after": "30", "x-envoy-upstream-service-time": "12",
             "set-cookie": "sid=SECRETCOOKIE", "authorization": "Bearer zzz", "content-type": "x"})
-        out = mcp_server._handle_error(e)
+        out = handle_error(e)
         assert out.startswith("❌ ")
         assert "\n\nDétails techniques :\n```\n" in out
         if status == 500:  # panne côté Lexis : l'indice OpenLégi suit le bloc de détails
@@ -203,12 +206,12 @@ class TestTechnicalDetails:
     def test_header_token_masked_in_body_and_header(self):
         tok = make_jwt(1)
         e = self._err(500, f"echo {tok}", {"x-request-id": tok})
-        out = mcp_server._handle_error(e)
+        out = handle_error(e)
         assert tok not in out and "[masqué]" in out
 
     def test_body_truncated(self):
         e = self._err(500, "é" * 5000, {})
-        out = mcp_server._handle_error(e)
+        out = handle_error(e)
         assert "é" * 800 in out and "é" * 801 not in out
 
     def test_network_error_details(self):
@@ -217,14 +220,14 @@ class TestTechnicalDetails:
         t = _transport(exc=CurlErr("Could not resolve host: x"))
         with pytest.raises(NetworkError) as ei:
             t.get("/api/x")
-        out = mcp_server._handle_error(ei.value)
+        out = handle_error(ei.value)
         assert "curl 6" in out and "resolve host" in out and "GET /api/x" in out
 
     def test_unexpected_exception(self):
         try:
             {}["k"]
         except KeyError as e:
-            out = mcp_server._handle_error(e)
+            out = handle_error(e)
         assert "Détails techniques" in out and "KeyError" in out
         assert "test_09_errors.py:" in out
 
@@ -235,11 +238,11 @@ class TestTechnicalDetails:
         try:
             {}["k"]
         except KeyError as e:
-            out = mcp_server._handle_error(e)
+            out = handle_error(e)
         assert str(here) not in out and "~" in out and "test_09_errors.py:" in out
 
     def test_no_details_for_missing_token(self):
-        out = mcp_server._handle_error(MissingTokenError("a manque"))
+        out = handle_error(MissingTokenError("a manque"))
         assert out == "❌ a manque"
 
     def test_debug_traceback_to_stderr(self, monkeypatch, capsys):
@@ -247,13 +250,13 @@ class TestTechnicalDetails:
         try:
             raise ValueError("kaboom")
         except ValueError as e:
-            mcp_server._handle_error(e)
+            handle_error(e)
         assert "Traceback" in capsys.readouterr().err
         monkeypatch.delenv("LEX360_DEBUG")
         try:
             raise ValueError("kaboom")
         except ValueError as e:
-            mcp_server._handle_error(e)
+            handle_error(e)
         assert capsys.readouterr().err == ""
 
 
@@ -271,7 +274,7 @@ class TestOpenlegiFallbackHint:
         CertificateError(ca_bundle="/etc/ssl/cert.pem"),
     ])
     def test_hint_present_on_lexis_side_failures(self, err):
-        out = mcp_server._handle_error(err, tool_name="lire_texte_legal")
+        out = handle_error(err, tool_name="lire_texte_legal")
         assert self.HINT in out
         assert self.NO_DOCTRINE not in out
 
@@ -286,23 +289,23 @@ class TestOpenlegiFallbackHint:
         ValueError("saisie invalide"),
     ])
     def test_hint_absent_on_non_lexis_failures(self, err):
-        out = mcp_server._handle_error(err, tool_name="lire_texte_legal")
+        out = handle_error(err, tool_name="lire_texte_legal")
         assert "OpenLégi" not in out
 
     @pytest.mark.parametrize("tool", ["lire_doctrine", "doctrine_liee"])
     def test_doctrine_variant(self, tool):
-        out = mcp_server._handle_error(NetworkError("réseau coupé"), tool_name=tool)
+        out = handle_error(NetworkError("réseau coupé"), tool_name=tool)
         assert self.NO_DOCTRINE in out
         assert self.HINT not in out
 
     def test_doctrine_flag_for_doctrine_search(self):
-        out = mcp_server._handle_error(ServerError("500", status_code=500), tool_name="rechercher", doctrine=True)
+        out = handle_error(ServerError("500", status_code=500), tool_name="rechercher", doctrine=True)
         assert self.NO_DOCTRINE in out
 
     def test_no_tool_context_gives_standard_hint(self):
-        # Hors outil (pas de nom posé par `_tool`), pas de déduction par la pile d'appels.
+        # Hors outil (pas de nom posé par `@tool`), pas de déduction par la pile d'appels.
         def lire_doctrine():
-            return mcp_server._handle_error(NetworkError("réseau coupé"))
+            return handle_error(NetworkError("réseau coupé"))
         out = lire_doctrine()
         assert self.HINT in out and self.NO_DOCTRINE not in out
 
@@ -311,24 +314,25 @@ class TestOpenlegiFallbackHint:
         ("lire_decision", HINT, NO_DOCTRINE),
     ])
     def test_tool_name_from_tool_wrapper_via_call_tool(self, monkeypatch, tool, expected, absent):
-        """Le nom vient du décorateur `_tool`, posé dans le thread de travail (FastMCP call_tool)."""
+        """Le nom vient du décorateur `@tool`, posé dans le thread de travail (FastMCP call_tool)."""
         import asyncio
 
         from lex360 import update_check as uc
         from tests.conftest import stub_client
 
         monkeypatch.setenv(uc.ENV_DISABLE, "1")
-        monkeypatch.setattr(mcp_server, "_get_client", lambda: stub_client())
 
         def boom(*a, **kw):
             raise NetworkError("réseau coupé")
 
-        monkeypatch.setattr(mcp_server, f"_{tool}_impl", boom)
-        result = asyncio.run(mcp_server.mcp.call_tool(tool, {"doc_id": "X"}))
+        client = stub_client()
+        client.get_document = client.get_doctrine = boom
+        monkeypatch.setattr(session, "get_client", lambda: client)
+        result = asyncio.run(mcp.call_tool(tool, {"doc_id": "X"}))
         content = result[0] if isinstance(result, tuple) else result
         out = "".join(getattr(c, "text", "") for c in content)
         assert expected in out and absent not in out
-        assert mcp_server._current_tool.get() is None
+        assert errors.current_tool.get() is None
 
     def test_order_message_details_hint_then_update_notice_once(self, monkeypatch, tmp_path):
         """Via call_tool : ❌ message → détails → indice OpenLégi → avis de mise à jour (une fois)."""
@@ -343,12 +347,13 @@ class TestOpenlegiFallbackHint:
         monkeypatch.setattr(uc, "CACHE_PATH", tmp_path / "update_check.json")
         monkeypatch.setattr(uc, "fetch_latest", lambda *a, **kw: {
             "version": "0.5.0", "url": uc.RELEASES_URL, "published_at": None})
-        monkeypatch.setattr(mcp_server, "_get_client", lambda: stub_client())
 
         def boom(*a, **kw):
             raise ServerError("HTTP 503", status_code=503).with_context(method="GET", path="/api/x")
 
-        monkeypatch.setattr(mcp_server, "_lire_decision_impl", boom)
+        client = stub_client()
+        client.get_document = boom
+        monkeypatch.setattr(session, "get_client", lambda: client)
         uc._reset()
         uc.check()
         uc._thread = threading.Thread()  # start() : vérification déjà faite
@@ -356,7 +361,7 @@ class TestOpenlegiFallbackHint:
             async def main():
                 outs = []
                 for _ in range(2):
-                    result = await mcp_server.mcp.call_tool("lire_decision", {"doc_id": "X"})
+                    result = await mcp.call_tool("lire_decision", {"doc_id": "X"})
                     content = result[0] if isinstance(result, tuple) else result
                     outs.append("".join(getattr(c, "text", "") for c in content))
                 return outs
@@ -371,19 +376,19 @@ class TestOpenlegiFallbackHint:
 
     def test_hint_after_details_and_message(self):
         err = ServerError("HTTP 500", status_code=500).with_context(method="GET", path="/api/x")
-        out = mcp_server._handle_error(err, tool_name="lire_texte_legal")
+        out = handle_error(err, tool_name="lire_texte_legal")
         assert out.index("❌") < out.index("Détails techniques") < out.index(self.HINT)
         assert out.rstrip().endswith("annotations LexisNexis.")
         assert "«" not in out and "»" not in out
 
     def test_certificate_hint_after_fix_message(self):
-        out = mcp_server._handle_error(CertificateError(), tool_name="lire_texte_legal")
+        out = handle_error(CertificateError(), tool_name="lire_texte_legal")
         assert out.index("SSL_CERT_FILE") < out.index(self.HINT)
 
     def test_instructions_state_the_rule(self):
-        instr = mcp_server.mcp.instructions
+        instr = mcp.instructions
         assert "OpenLégi" in instr and "source principale" in instr
 
     def test_guide_states_the_rule(self):
-        out = mcp_server._guide_impl("responsabilité civile")
+        out = build_guide("responsabilité civile")
         assert "OpenLégi" in out and "repli" in out

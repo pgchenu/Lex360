@@ -15,7 +15,7 @@ import time
 import pytest
 from click.testing import CliRunner
 
-from lex360 import cli, disk_cache, mcp_server
+from lex360 import cli, disk_cache
 from lex360.client import Lex360Client
 from lex360.exceptions import (
     CertificateError,
@@ -27,6 +27,8 @@ from lex360.exceptions import (
     ServerError,
     TokenRejectedError,
 )
+from lex360.server import session
+from lex360.server.tools.documents import lire_decision
 from lex360.transport_curl import CurlCffiTransport
 from tests.conftest import _b64, sse_stream
 
@@ -313,26 +315,26 @@ class TestToolOutput:
     def test_tool_serves_stale_with_note_and_no_hint(self, cache, clock, monkeypatch, exc):
         bad = exc if exc is not None else res("id: x\ndata: {}\n")
         t = Scripted(res(SSE), bad)
-        monkeypatch.setattr(mcp_server, "_get_client", lambda: _tool_client(t))
-        first = mcp_server.lire_decision("JP_KODCASS-0519779_0KRH")
+        monkeypatch.setattr(session, "get_client", lambda: _tool_client(t))
+        first = lire_decision("JP_KODCASS-0519779_0KRH")
         assert "Attendu que la Cour" in first and "⚠️" not in first
         clock.advance(31 * DAY)
-        out = mcp_server.lire_decision("JP_KODCASS-0519779_0KRH")
+        out = lire_decision("JP_KODCASS-0519779_0KRH")
         assert out.startswith("⚠️ Lexis 360 ne répond pas : version en cache du ")
         assert "Attendu que la Cour" in out
         assert "OpenLégi" not in out and "❌" not in out
 
     def test_tool_error_without_copy_keeps_hint(self, cache, monkeypatch):
         t = Scripted(LexisHangError(4, 24.5, ["no_byte"]))
-        monkeypatch.setattr(mcp_server, "_get_client", lambda: _tool_client(t))
-        out = mcp_server.lire_decision("JP_KODCASS-0519779_0KRH")
+        monkeypatch.setattr(session, "get_client", lambda: _tool_client(t))
+        out = lire_decision("JP_KODCASS-0519779_0KRH")
         assert out.startswith("❌") and "OpenLégi" in out and "version en cache" not in out
 
     def test_fresh_hit_has_no_note(self, cache, monkeypatch):
         t = Scripted(res(SSE))
-        monkeypatch.setattr(mcp_server, "_get_client", lambda: _tool_client(t))
-        mcp_server.lire_decision("JP_KODCASS-0519779_0KRH")
-        out = mcp_server.lire_decision("JP_KODCASS-0519779_0KRH")
+        monkeypatch.setattr(session, "get_client", lambda: _tool_client(t))
+        lire_decision("JP_KODCASS-0519779_0KRH")
+        out = lire_decision("JP_KODCASS-0519779_0KRH")
         assert "⚠️" not in out and len(t.calls) == 1
 
 

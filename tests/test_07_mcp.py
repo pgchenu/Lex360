@@ -9,8 +9,13 @@ from pathlib import Path
 
 import pytest
 
-from lex360 import mcp_server
+from lex360 import legis
 from lex360.mcp_server import mcp
+from lex360.server.format_document import format_metadata, format_toc
+from lex360.server.format_fascicule import fascicule_date_kind
+from lex360.server.guide import TOOL_CATALOG, build_guide
+from lex360.server.guide import prompt as guide_prompt
+from lex360.server.search import COLLECTION_POOL, search_documents
 from tests.conftest import FIXTURES, sse_stream, stub_client
 
 ROOT = Path(__file__).parent.parent
@@ -133,11 +138,11 @@ class TestToolDeclarations:
         assert "DÉPRÉCIÉ" in desc and "lire_texte_legal" in desc
 
     def test_catalog_is_consistent_with_registered_tools(self):
-        catalog = mcp_server._TOOL_CATALOG
-        assert {"doctrine", "jurisprudence", "navigation", "recherche", "législation_et_réglementation"} <= set(catalog)
-        for name, group in catalog.items():
+        assert {"doctrine", "jurisprudence", "navigation", "recherche",
+                "législation_et_réglementation"} <= set(TOOL_CATALOG)
+        for name, group in TOOL_CATALOG.items():
             assert group["description"] and group["mots_clés"] and group["outils"], name
-        listed = {o.split()[0] for g in catalog.values() for o in g["outils"]}  # "nom (précision)"
+        listed = {o.split()[0] for g in TOOL_CATALOG.values() for o in g["outils"]}  # "nom (précision)"
         assert listed <= EXPECTED_TOOLS, listed - EXPECTED_TOOLS
 
 
@@ -156,7 +161,7 @@ class TestGuide:
         ("article du code civil sur la responsabilité", "lire_texte_legal"),
     ])
     def test_guide_recommends_the_right_tool(self, contexte, outil):
-        result = mcp_server._guide_impl(contexte)
+        result = build_guide(contexte)
         assert result.startswith("#")  # Markdown
         assert outil in result
         assert "arborescence_code" not in result
@@ -164,11 +169,11 @@ class TestGuide:
     def test_prompt_is_registered_and_covers_essentials(self):
         assert list(mcp._prompt_manager._prompts) == ["guide_lexis360"]
         for needle in ("lire_doctrine", "EN_", "JurisClasseur", "LEX_TOKEN", "halluciner"):
-            assert needle in mcp_server._GUIDE_PROMPT_FR
+            assert needle in guide_prompt()
 
     def test_method_starts_with_jurisclasseur(self):
         """Question de fond : JurisClasseur, puis textes en vigueur, jurisprudence, revues (prompt, guide, instructions)."""
-        prompt = mcp_server._GUIDE_PROMPT_FR
+        prompt = guide_prompt()
         assert "JurisClasseur d'abord" in prompt
         method = prompt[prompt.index("## Méthode de recherche"):prompt.index("## Outils disponibles")]
         steps = [method.index(s) for s in ("**JurisClasseur.**", "**Droit positif.**", "**Jurisprudence.**", "**Reste de la doctrine.**")]
@@ -176,11 +181,11 @@ class TestGuide:
         # article précis : doctrine_liee avant jurisprudence_citant
         ciblee = method[method.index("article précis"):]
         assert ciblee.index("doctrine_liee") < ciblee.index("jurisprudence_citant")
-        guide = mcp_server._guide_impl()
+        guide = build_guide()
         assert "JurisClasseur d'abord" in guide and guide.index("### Doctrine") < guide.index("### Législation")
         assert "JurisClasseur" in mcp.instructions and "question de fond" in mcp.instructions
-        assert next(iter(mcp_server._TOOL_CATALOG)) == "doctrine"
-        assert any(o.startswith("doctrine_liee") for o in mcp_server._TOOL_CATALOG["doctrine"]["outils"])
+        assert next(iter(TOOL_CATALOG)) == "doctrine"
+        assert any(o.startswith("doctrine_liee") for o in TOOL_CATALOG["doctrine"]["outils"])
 
 
 # ──────────────────────────────────────────────
@@ -188,23 +193,28 @@ class TestGuide:
 # ──────────────────────────────────────────────
 
 
+def _metadata(response: dict) -> str:
+    """Métadonnées d'un document, de la réponse JSON de Lexis au texte rendu."""
+    return format_metadata(stub_client(get=response).get_metadata("X"))
+
+
 class TestToolsOffline:
 
     def test_rechercher_formats_a_numbered_list(self):
         c = stub_client(post=json.loads((FIXTURES / "search_codes_1240.json").read_text(encoding="utf-8")))
-        out = mcp_server._rechercher_impl(c, "responsabilité", type_doc="SOURCES_CODE", limite=3)
+        out = search_documents(c, "responsabilité", type_doc="SOURCES_CODE", limite=3)
         assert "1." in out and "Code civil - Article 1240" in out
         assert c.transport.calls[0][2]["filters"][0]["values"] == ["CODES"]
 
     def test_metadata_document(self):
         meta = json.loads((FIXTURES / "metadata_cpc700.json").read_text(encoding="utf-8"))
-        out = mcp_server._metadata_document_impl(stub_client(get=meta["LG_SLD-LEGIARTI000045268436_0WJN"]), "X")
+        out = _metadata(meta["LG_SLD-LEGIARTI000045268436_0WJN"])
         assert "titre" in out.lower() or "type" in out.lower()
         assert "Dernière mise à jour" not in out and "Collection" not in out
 
     def test_metadata_fascicule_shows_collection_number_and_update_date(self):
         """Structure documentée dans docs/api-lexis360.md (« metadata d'encyclopédie »)."""
-        out = mcp_server._metadata_document_impl(stub_client(get=FASCICULE_META), "X")
+        out = _metadata(FASCICULE_META)
         assert "- **Collection** : JurisClasseur Alsace-Moselle (ENOI_ELNFAL0)" in out
         assert "- **Fascicule n°** : 212" in out
         assert "- **Auteur(s)** : Elsa WOELFLI, Jean-Materne STAUB" in out
@@ -215,15 +225,15 @@ class TestToolsOffline:
         # mis à jour après son intégration : dernière mise à jour ; sans creationDate : neutre
         upd = json.loads(json.dumps(FASCICULE_META))
         upd["document"]["creationDate"] = 1587859200000  # 2020
-        assert "- **Dernière mise à jour** : " in mcp_server._metadata_document_impl(stub_client(get=upd), "X")
+        assert "- **Dernière mise à jour** : " in _metadata(upd)
         del upd["document"]["creationDate"], upd["doctrine"]
-        out2 = mcp_server._metadata_document_impl(stub_client(get=upd), "X")
+        out2 = _metadata(upd)
         assert "- **Date (publication ou dernière mise à jour)** : " in out2
         assert "- **Thématique** : CT_CTFR" in out2  # pas de libellé : code brut
         # matricule absent : repris de document.signatures
         meta = json.loads(json.dumps(FASCICULE_META))
         meta["encyclo"]["matricule"] = ""
-        assert "- **Fascicule n°** : 212" in mcp_server._metadata_document_impl(stub_client(get=meta), "X")
+        assert "- **Fascicule n°** : 212" in _metadata(meta)
 
     @pytest.mark.parametrize("date, creation, first, kind", [
         # cas réels vérifiés en direct le 2026-12-16 (en-tête du fascicule)
@@ -239,11 +249,11 @@ class TestToolsOffline:
     def test_fascicule_date_kind(self, date, creation, first, kind):
         def ms(d):
             return int(datetime.fromisoformat(d).replace(tzinfo=UTC).timestamp() * 1000) if d else None
-        assert mcp_server._fascicule_date_kind(ms(date), ms(creation), first) == kind
+        assert fascicule_date_kind(ms(date), ms(creation), first) == kind
 
     def test_rechercher_doctrine_shows_collection_number_authors(self):
         c = stub_client(post=doctrine_search_response())
-        out = mcp_server._rechercher_impl(c, "sanction disciplinaire", type_doc="DOCTRINE", limite=10)
+        out = search_documents(c, "sanction disciplinaire", type_doc="DOCTRINE", limite=10)
         assert c.transport.calls[0][2]["size"] == 10
         assert "Collections : JurisClasseur Travail Traité (2) ; JurisClasseur Civil Code (1)" in out
         assert "Collection : JurisClasseur Travail Traité — fasc. 18-40 — Jeanne DUPONT" in out
@@ -263,32 +273,32 @@ class TestToolsOffline:
     ])
     def test_rechercher_collection_filter(self, collection, ids):
         c = stub_client(post=doctrine_search_response())
-        out = mcp_server._rechercher_impl(c, "q", collection=collection, limite=5)
+        out = search_documents(c, "q", collection=collection, limite=5)
         body = c.transport.calls[0][2]
-        assert body["size"] == mcp_server._COLLECTION_POOL
+        assert body["size"] == COLLECTION_POOL
         assert body["filters"] == [{"name": "typeDoc", "values": ["DOCTRINE"]}]  # implicite
         assert f"**{len(ids)} résultat(s) de la collection « {collection} »**" in out and "filtre local" in out
         assert [i for i in ("EN_TT_1", "EF_TT_2", "EN_CC_3", "PS_REV_4") if f"`{i}`" in out] == ids
 
     def test_rechercher_collection_without_match_lists_collections(self):
-        out = mcp_server._rechercher_impl(stub_client(post=doctrine_search_response()), "q", collection="Alsace")
+        out = search_documents(stub_client(post=doctrine_search_response()), "q", collection="Alsace")
         assert "**0 résultat(s)" in out
         assert "Collections présentes : JurisClasseur Travail Traité (2) ; JurisClasseur Civil Code (1)" in out
 
     def test_lire_decision_and_texte_return_plain_content(self):
         html = (FIXTURES / "article_1240.html").read_text(encoding="utf-8")
         c = stub_client(get_text=sse_stream(html))
-        for impl in (mcp_server._lire_decision_impl, mcp_server._lire_texte_impl):
-            assert "Tout fait quelconque" in impl(c, "JP_X")
+        for fmt in ("text", "auto"):  # lire_decision, lire_texte
+            assert "Tout fait quelconque" in c.get_document("JP_X", format=fmt)
 
     def test_table_des_matieres(self):
         toc = {"title": "Fascicule", "children": [{"title": "I. Principes"}]}
-        out = mcp_server._table_des_matieres_impl(stub_client(get=toc), "EN_X")
+        out = format_toc(stub_client(get=toc).get_toc("EN_X"))
         assert "- Fascicule" in out and "  - I. Principes" in out
-        assert "Aucune" in mcp_server._table_des_matieres_impl(stub_client(get={}), "EN_X")
+        assert "Aucune" in format_toc(stub_client(get={}).get_toc("EN_X"))
 
     def test_lister_codes(self):
-        assert "Code du travail" in mcp_server._lister_codes_impl("travail")
+        assert "Code du travail" in legis.format_codes("travail")
 
 
 # ──────────────────────────────────────────────

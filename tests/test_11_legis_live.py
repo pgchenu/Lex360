@@ -16,6 +16,7 @@ import pytest
 from lex360 import legis
 from lex360.legis.codes import load_codes
 from lex360.legis.search import F_CODES, search_body
+from lex360.server.search import api_type_doc
 
 pytestmark = pytest.mark.integration
 
@@ -83,7 +84,6 @@ def test_doctrine_jurisclasseur_on_L442_1(client):
 
 def test_typedoc_filter_values_still_accepted(client):
     """Les valeurs typeDoc envoyées par l'outil `rechercher` ne provoquent pas d'erreur 500."""
-    from lex360.mcp_server import _api_type_doc
-    values = sorted({_api_type_doc(v) for v in ("CODES", "LEGISLATION_FRANCAISE", "JORF", "CONVENTION_COLLECTIVE", "SOURCES_CODE")})
+    values = sorted({api_type_doc(v) for v in ("CODES", "LEGISLATION_FRANCAISE", "JORF", "CONVENTION_COLLECTIVE", "SOURCES_CODE")})
     result = client.search("responsabilité", filters=[{"name": "typeDoc", "values": values}], size=2)
     assert result.data.total > 0

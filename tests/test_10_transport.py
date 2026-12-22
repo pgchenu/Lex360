@@ -14,7 +14,7 @@ import certifi
 import pytest
 from curl_cffi.requests.exceptions import CertificateVerifyError, Timeout
 
-from lex360 import mcp_server, transport_curl
+from lex360 import transport_curl
 from lex360.exceptions import (
     CertificateError,
     FingerprintBlockedError,
@@ -27,6 +27,7 @@ from lex360.exceptions import (
     TokenRejectedError,
     technical_details,
 )
+from lex360.server.errors import handle_error
 from lex360.transport_curl import IMPERSONATE, CurlCffiTransport
 
 META = "/api/document/metadata/DOC_1"
@@ -478,5 +479,5 @@ class TestCertificates:
         assert certifi.where() in msg
         assert "proxy d'entreprise" in msg and "antivirus" in msg and "SSL_CERT_FILE" in msg
         assert "curl 60" in technical_details(e)
-        out = mcp_server._handle_error(e)
+        out = handle_error(e)
         assert out.startswith("❌ Impossible de vérifier le certificat") and "Détails techniques" in out

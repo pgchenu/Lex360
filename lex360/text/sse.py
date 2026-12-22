@@ -62,18 +62,22 @@ def parse_sse(raw: str) -> str:
 def document_html(raw: str, doc_id: str) -> str:
     """HTML d'un flux SSE `records` : événement DOCVIEW, coupé après `</html>`.
 
-    Lève IncompleteResponseError si Lexis a répondu sans le contenu (pas de `<body`) :
-    une chaîne vide ferait croire à l'agent que le document n'a pas de texte.
+    Lève IncompleteResponseError si Lexis a répondu sans le contenu (pas de `<body`), ou l'a
+    coupé en route (ni `</html>`, ni événement final COMPLETE) : l'agent croirait que le document
+    n'a pas de texte, ou qu'une décision n'a pas de dispositif.
     """
     html = parse_sse(raw)
     end = html.find("</html>")
     if end >= 0:
         html = html[: end + 7]
-    if "<body" not in html:
-        path = f"/api/document/records/{doc_id}"
-        raise IncompleteResponseError(
-            f"Lexis 360 a renvoyé le document « {doc_id} » sans son contenu (réponse "
-            "incomplète). Réessayez dans quelques secondes.",
-            status_code=200, body=raw[:300],
-        ).with_context(method="GET", path=path)
-    return html
+    has_body = "<body" in html
+    if has_body and (end >= 0 or any(name == "COMPLETE" for name, _ in sse_events(raw))):
+        return html
+    problem = ("a été coupé avant la fin" if has_body else "a été renvoyé sans son contenu")
+    raise IncompleteResponseError(
+        f"Le document « {doc_id} » {problem} par Lexis 360 (réponse incomplète). "
+        "Réessayez dans quelques secondes.",
+        # Jamais le texte reçu : ce message peut finir dans un ticket public.
+        status_code=200, body=f"flux de {len(raw)} caractères, `<body` {'présent' if has_body else 'absent'}, "
+                              f"`</html>` {'présent' if end >= 0 else 'absent'}",
+    ).with_context(method="GET", path=f"/api/document/records/{doc_id}")

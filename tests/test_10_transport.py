@@ -39,6 +39,7 @@ from tests.fake_lexis import (
     Resp,
     Stall,
     play,
+    sse_stream,
     total,
 )
 
@@ -279,6 +280,7 @@ class TestStatusClassification:
 
 
 RECORDS = "/api/document/records/DOC_1"
+STREAM = sse_stream("<html><body><p>Texte</p></body></html>")
 
 
 class TestDocumentDeadlines:
@@ -290,8 +292,8 @@ class TestDocumentDeadlines:
         assert not hasattr(p, "stream")  # plus de détecteur LOW_SPEED_TIME (mode stream)
 
     def test_hard_deadline_then_immediate_retry_on_fresh_session(self, make):
-        t = make(HANG, Resp(200, "data: hello"))
-        assert t.get_text(RECORDS) == "data: hello"
+        t = make(HANG, Resp(200, STREAM))
+        assert t.get_text(RECORDS) == STREAM
         assert len(t.calls) == 2 and len(t.sessions) == 2  # connexion neuve pour la reprise
         connect, rest = t.calls[0][2]
         assert connect == pytest.approx(0.3) and connect + rest == pytest.approx(0.6)  # 3 s, 6 s x 0,1
@@ -319,8 +321,8 @@ class TestDocumentDeadlines:
 
     def test_mid_stream_stall_retried_with_same_deadline(self, make):
         # Le blocage réel livre ~3 Ko puis se fige : pas de plafond allongé ensuite.
-        t = make(Stall(3274), Resp(200, "data: ok"))
-        assert t.get_text(RECORDS) == "data: ok"
+        t = make(Stall(3274), Resp(200, STREAM))
+        assert t.get_text(RECORDS) == STREAM
         assert total(t.calls[1][2]) == pytest.approx(0.6)
 
     def test_stall_message_does_not_claim_zero_bytes(self, make, monkeypatch):
@@ -358,8 +360,8 @@ class TestDocumentDeadlines:
     def test_http2_stream_reset_is_retried(self, make):
         class Reset(OSError):
             code = 92
-        t = make(Reset("HTTP/2 stream 1 was not closed cleanly: INTERNAL_ERROR"), Resp(200, "data: x"))
-        assert t.get_text(RECORDS) == "data: x"
+        t = make(Reset("HTTP/2 stream 1 was not closed cleanly: INTERNAL_ERROR"), Resp(200, STREAM))
+        assert t.get_text(RECORDS) == STREAM
         assert len(t.calls) == 2
 
 
@@ -375,8 +377,9 @@ class TestPolicies:
         assert policy_for(path).name == name
 
     def test_env_scale_and_attempts_clamped(self, monkeypatch):
-        monkeypatch.setenv("LEX360_TIMEOUT_SCALE", "abc")
-        assert timeout_scale() == 1.0
+        for unusable in ("abc", "nan"):
+            monkeypatch.setenv("LEX360_TIMEOUT_SCALE", unusable)
+            assert timeout_scale() == 1.0
         monkeypatch.setenv("LEX360_MAX_ATTEMPTS", "99")
         assert max_attempts() == 6
 

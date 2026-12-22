@@ -113,7 +113,7 @@ def _check_status(result: dict, url: str) -> None:
         )
     if status >= 400:
         raise APIError(
-            f"Erreur API {status} pour {url}",
+            f"Erreur API {status} pour {safe_path(url)}",
             status_code=status,
             body=result.get("body"),
         )

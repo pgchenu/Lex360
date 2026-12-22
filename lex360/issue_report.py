@@ -4,8 +4,8 @@ Rien n'est envoyé : l'outil renvoie un lien (titre et corps dans l'URL) que l'u
 ouvre, relit, modifie puis soumet lui-même depuis son compte GitHub.
 
 Le corps reprend la description technique rédigée par l'agent, l'outil concerné, le message
-d'erreur (jeton masqué, identifiants de documents masqués, dossier personnel remplacé par
-`~`) et le rapport de `diagnostic` (sans test réseau, sauf résultat récent réutilisé).
+d'erreur (dans les deux textes : jeton et identifiants de documents masqués, dossier personnel
+remplacé par `~`) et le rapport de `diagnostic` (sans test réseau, sauf résultat récent réutilisé).
 
 Longueur : GitHub et les navigateurs tronquent ou refusent les URL trop longues ; au-delà de
 MAX_URL caractères, le diagnostic est raccourci (interprétation, version, jeton, connexion),
@@ -18,7 +18,7 @@ import re
 from itertools import product
 from urllib.parse import urlencode
 
-from lex360 import diagnostic
+from lex360 import diagnostic, doc_ids
 from lex360.exceptions import redact
 
 NEW_ISSUE_URL = "https://github.com/pgchenu/Lex360/issues/new"
@@ -26,20 +26,14 @@ LABEL = "bug"  # étiquette existante du dépôt (appliquée seulement si GitHub
 MAX_URL = 7500
 REUSE_PROBE = 900.0  # secondes : réutilise un test de connexion récent de `diagnostic`
 
-# Identifiants Lexis (EN_…, JP_…, LG_SLD-…) et Légifrance (LEGIARTI…, JORFTEXT…) : masqués
-# dans le message d'erreur, qui peut citer le document demandé (affaire d'un client).
-_DOC_ID_RE = re.compile(
-    r"\b(?:(?:EN|PS|FP|FO|KC|LG|CC|J[A-Z])_[A-Za-z0-9][A-Za-z0-9_\-.]*|SLD-[A-Za-z0-9_\-.]+"
-    r"|(?:LEGI|JORF|KALI|CNIL|JURI|CETA|CONS)[A-Z]{2,6}\d{6,}[A-Za-z0-9_\-]*)")
 # Sections du diagnostic gardées quand le lien serait trop long.
 _KEEP = ("Interprétation", "Version et environnement", "Jeton", "Connexion")
 
 
 def sanitize(text: str, limit: int = 3000) -> str:
-    """Jeton et identifiants de documents masqués, dossier personnel remplacé par `~`."""
-    s = diagnostic.home(text or "")
-    s = _DOC_ID_RE.sub("[id masqué]", s)
-    return redact(s, limit)
+    """Jeton et identifiants de documents masqués, dossier personnel remplacé par `~`. Un
+    identifiant désigne le document demandé, donc parfois l'affaire d'un client."""
+    return redact(doc_ids.mask(diagnostic.home(text or "")), limit)
 
 
 def short_report(report: str) -> str:
@@ -82,8 +76,8 @@ def _title(desc: str, outil: str, erreur: str) -> str:
     """« [version] outil : première ligne de l'erreur (ou de la description) », 100 caractères."""
     from lex360 import __version__
 
-    text = (erreur or desc).strip()
-    first = text.lstrip("❌⚠️ ").splitlines()[0] if text else ""
+    text = (erreur or desc).strip().lstrip("❌⚠️ \n")
+    first = text.splitlines()[0] if text else ""
     title = f"[{__version__}] " + (f"{outil} : " if outil else "") + (first or "problème")
     return title if len(title) <= 100 else title[:99] + "…"
 
@@ -105,7 +99,7 @@ def _fit_without_report(title: str, desc: str, outil: str, erreur: str) -> tuple
 def build(description: str = "", outil: str = "", message_erreur: str = "", *,
           diag: str | None = None) -> dict:
     """{"url", "title", "body", "report", "detached"} ; `detached` : diagnostic hors du lien."""
-    desc = diagnostic.home(redact(description or "", 2000))
+    desc = sanitize(description, 2000)
     outil = re.sub(r"[^\w\-]", "", outil or "")[:40]
     erreur = sanitize(message_erreur, 3000)
     report = diag if diag is not None else diagnostic.run(network=False, reuse_probe=REUSE_PROBE)

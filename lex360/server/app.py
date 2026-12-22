@@ -3,12 +3,42 @@
 from __future__ import annotations
 
 import time
+from typing import Any
 
 from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp.exceptions import ToolError
+from mcp.types import Tool
 
 STARTED = time.time()  # affiché par `diagnostic` (redémarrage après un nouveau jeton ?)
 
-mcp = FastMCP(
+
+class StrictFastMCP(FastMCP):
+    """FastMCP qui refuse un argument inconnu, au lieu de l'ignorer.
+
+    Ignoré, un `date` mal orthographié rendrait la version actuelle d'un article comme si c'était
+    celle demandée. Un client légitime n'envoie que les paramètres déclarés (ses propres
+    métadonnées passent par `_meta`, hors des arguments), et l'erreur permet à l'agent de corriger.
+    """
+
+    async def list_tools(self) -> list[Tool]:
+        return [t.model_copy(update={"inputSchema": {**t.inputSchema, "additionalProperties": False}})
+                for t in await super().list_tools()]
+
+    async def call_tool(self, name: str, arguments: dict[str, Any]):
+        for tool in await super().list_tools():
+            if tool.name == name:
+                _check_arguments(name, arguments, list(tool.inputSchema["properties"]))
+        return await super().call_tool(name, arguments)
+
+
+def _check_arguments(tool: str, arguments: dict[str, Any], accepted: list[str]) -> None:
+    unknown = [f"`{a}`" for a in arguments if a not in accepted]
+    if unknown:
+        raise ToolError(f"Paramètre inconnu de `{tool}` : {', '.join(unknown)}. L'outil n'a pas été exécuté. "
+                        f"Paramètres acceptés : {', '.join(f'`{a}`' for a in accepted)}.")
+
+
+mcp = StrictFastMCP(
     "lex360",
     instructions=(
         "Serveur Lexis 360 Intelligence — doctrine juridique française (JurisClasseur, revues), "

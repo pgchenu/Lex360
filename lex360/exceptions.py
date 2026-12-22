@@ -44,6 +44,10 @@ class Lex360Error(Exception):
         return self
 
 
+class UserInputError(Lex360Error, ValueError):
+    """Paramètre d'outil mal formé (identifiant, date, liste de §) : le message dit quoi corriger."""
+
+
 def debug_enabled() -> bool:
     """Vrai si LEX360_DEBUG est défini (1/true/yes/on)."""
     return os.environ.get("LEX360_DEBUG", "").strip().lower() in ("1", "true", "yes", "on")

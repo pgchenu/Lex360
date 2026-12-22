@@ -103,6 +103,12 @@ class TestLireDoctrine:
         assert mcp.call("lire_doctrine", doc_id=ID_FASCICULE, sections=["s1"], page=3) == (
             "_Page 3 inexistante : 1 page au total (`page=1`)._")
 
+    def test_paragraphs_beyond_the_limit_are_announced(self, mcp):
+        out = mcp.call("lire_doctrine", doc_id=ID_FASCICULE, paragraphes="1-60")
+        assert out.startswith("⚠️ 40 paragraphes au plus par appel : § 1 à 40 ci-dessous. "
+                              "Suite : même appel avec `paragraphes=\"41-60\"`.\n\n<!-- § 1")
+        assert "§ 41 not found" not in out
+
     @pytest.mark.corpus
     @pytest.mark.parametrize("doc_id", corpus_ids("EN_", "FP_") or [
         pytest.param("", marks=pytest.mark.skip(reason="corpus absent"))])
@@ -130,8 +136,22 @@ def test_lire_decision_is_plain_text(mcp, lexis):
     assert lexis.paths() == [f"/api/document/records/{ID_DECISION}"]
 
 
+@pytest.mark.parametrize("tool, doc_id", [("lire_decision", ID_DECISION), ("lire_texte", "CE_LONG")])
+def test_long_documents_are_paged(mcp, lexis, tool, doc_id):
+    """Une décision ordinaire (~23 000 caractères) tient en une page, dispositif compris."""
+    lexis.documents[doc_id] = html("<p>Motif.</p>" * 2500 + "<p>PAR CES MOTIFS, REJETTE.</p>")
+    whole = mcp.call(tool, doc_id=doc_id)
+    assert "PAR CES MOTIFS" in whole and "_[page" not in whole and len(whole) > 8000
+    lexis.documents[doc_id] = html("<p>Motif.</p>" * 6000 + "<p>PAR CES MOTIFS, REJETTE.</p>")
+    first = mcp.call(tool, doc_id=doc_id)
+    assert "PAR CES MOTIFS" not in first and "_[page 1/2 — suite : même appel avec `page=2`]_" in first
+    assert "PAR CES MOTIFS" in mcp.call(tool, doc_id=doc_id, page=2)
+    assert len(mcp.call(tool, doc_id=doc_id, max_car=2000)) < 2200
+
+
 @pytest.mark.parametrize("doc_id, expected", [
     ("LG_ANNEXE", "## Annexe\n\nTarif **réglementé**."),  # document structuré : Markdown
+    ("FO_ANNEXE", "## Annexe\n\nTarif **réglementé**."),
     ("JO_ANNEXE", "Annexe\n\nTarif réglementé."),
 ])
 def test_lire_texte_format_depends_on_the_document(mcp, lexis, doc_id, expected):
@@ -255,10 +275,12 @@ def test_frise_chronologique(mcp, lexis):
         {"docId": "JU_1", "title": "Arrêt d'appel", "classeJuridiction": "Cour d'appel", "date": [2022, 5, 3],
          "numeros": ["19/01466"], "solutionLabel": "Confirmation"},
         {"docId": ID_DECISION, "title": "Arrêt", "classeJuridiction": "Cour de cassation", "date": [2024, 6, 28],
-         "numeros": ["22-84.760"], "solutionLabel": "Cassation"}]
+         "numeros": ["22-84.760"], "solutionLabel": "Cassation"},
+        {"docId": None, "title": "Jugement", "classeJuridiction": "Tribunal", "date": [2020, 1, 7]}]
     out = mcp.call("frise_chronologique", doc_id=ID_DECISION)
     assert "- **3/5/2022** — Cour d'appel — Confirmation (n° 19/01466)\n  Arrêt d'appel\n  `JU_1`" in out
     assert out.index("JU_1") < out.index("Cassation (n° 22-84.760)")
+    assert out.endswith("Jugement\n  _(décision absente de Lexis)_") and "None" not in out
     assert mcp.call("frise_chronologique", doc_id="JP_SEULE") == "Aucune frise chronologique disponible."
 
 

@@ -13,7 +13,7 @@ from mcp.types import ToolAnnotations
 
 from lex360 import disk_cache, update_check
 from lex360.server.app import mcp
-from lex360.server.errors import current_tool, handle_error
+from lex360.server.errors import current_tool, handle_error, lexis_answered
 
 # Appels d'outils exécutés en même temps vers Lexis (les autres attendent leur tour, sans
 # bloquer le serveur). Un client lance rarement plus de 3-5 appels parallèles ; chacun
@@ -42,8 +42,8 @@ def in_flight() -> tuple[int, int]:
     return (int(state[1].borrowed_tokens) if state else 0, MAX_CONCURRENT_CALLS)
 
 
-def tool(*, title: str, description: str, network: bool = True, checks_input: bool = False,
-         notice: bool = True, always_notice: bool = False, hints: ToolAnnotations | None = None):
+def tool(*, title: str, description: str, network: bool = True, notice: bool = True,
+         always_notice: bool = False, hints: ToolAnnotations | None = None):
     """`@mcp.tool(...)` exécuté dans un thread, avec l'avis de mise à jour en fin de texte.
 
     Le corps des outils est synchrone (curl_cffi bloquant, jusqu'à ~25 s). FastMCP appelle
@@ -53,10 +53,8 @@ def tool(*, title: str, description: str, network: bool = True, checks_input: bo
     (`anyio.to_thread.run_sync`), au plus MAX_CONCURRENT_CALLS à la fois pour les outils
     réseau.
 
-    - `network=False` (guide, lister_codes, diagnostic, signaler_probleme) : pas de file
-      d'attente derrière Lexis, et les exceptions ne sont pas traduites (panne de Lexis exclue).
-    - `checks_input=True` : une ValueError du corps est une saisie invalide, dont le message
-      suffit (date, liste de §) ; sinon c'est une erreur inattendue comme une autre.
+    - `network=False` (guide, lister_codes et outils d'assistance) : pas de file d'attente
+      derrière Lexis, et les exceptions ne sont pas traduites (panne de Lexis exclue).
     - `notice=False` : pas d'avis de mise à jour (diagnostic et signaler_probleme donnent déjà
       la version) ; `always_notice=True` : avis à chaque appel (guide).
     - `title` : nom lisible affiché par les clients MCP.
@@ -85,8 +83,6 @@ def tool(*, title: str, description: str, network: bool = True, checks_input: bo
             try:
                 return fn(*args, **kwargs)
             except Exception as e:
-                if checks_input and isinstance(e, ValueError):
-                    return f"❌ {e}"
                 return handle_error(e)
 
         @functools.wraps(fn)
@@ -99,6 +95,8 @@ def tool(*, title: str, description: str, network: bool = True, checks_input: bo
                     result = body(*args, **kwargs)
             finally:
                 current_tool.reset(token)
+            if network and not stale and not result.startswith("❌"):
+                lexis_answered()
             result = _with_stale_note(result, stale)
             return update_check.with_notice(result, always=always_notice) if notice else result
 

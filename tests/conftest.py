@@ -296,7 +296,7 @@ def _no_disk_cache(tmp_path_factory):
 @pytest.fixture(scope="session", autouse=True)
 def _no_user_dir(tmp_path_factory):
     """Ni lecture ni écriture (arbres de codes, codes.json) dans le vrai ~/.lex360 ;
-    `diagnostic(vider_cache=True)` n'y efface donc rien."""
+    `effacer_donnees_locales` n'y efface donc rien."""
     mp = pytest.MonkeyPatch()
     mp.setattr(settings, "USER_DIR", tmp_path_factory.mktemp("lex360-home"))
     yield

@@ -4,11 +4,13 @@ Deux formes : un appel mal formé est refusé par le serveur (`isError`), une pa
 invalide est une réponse normale qui commence par « ❌ » et dit quoi faire.
 """
 
+import re
 import time
 
 import pytest
 from curl_cffi.requests.exceptions import CertificateVerifyError
 
+from lex360.transport import build_url
 from tests.conftest import make_jwt
 from tests.fake_lexis import CONNECT, HANG, Resp, Stall
 from tests.samples import ID_DECISION, ID_FASCICULE
@@ -59,6 +61,96 @@ def test_invalid_arguments(mcp, lexis, tool, args, message):
     assert not lexis.requests
 
 
+@pytest.mark.parametrize("tool, args, unknown", [
+    ("lire_texte_legal", {"code": "Code civil", "article": "1240", "datte": "2015-01-01"}, "`datte`"),
+    ("lire_decision", {"doc_id": ID_DECISION, "format": "html", "Page": 2}, "`format`, `Page`"),
+    ("lister_codes", {"filter": "travail"}, "`filter`"),
+])
+def test_unknown_argument_is_refused(mcp, lexis, tool, args, unknown):
+    """Ignoré, un `date` mal orthographié rendrait la version actuelle à la place de l'ancienne."""
+    out = mcp.refused(tool, **args)
+    assert f"Paramètre inconnu de `{tool}` : {unknown}. L'outil n'a pas été exécuté." in out
+    accepted = re.findall(r"`(\w+)`", out[out.index("Paramètres acceptés"):])
+    assert accepted == list(mcp.tools()[tool].inputSchema["properties"])
+    assert not lexis.requests
+
+
+def test_unknown_arguments_are_declared_forbidden(mcp):
+    assert all(t.inputSchema["additionalProperties"] is False for t in mcp.tools().values())
+
+
+@pytest.mark.parametrize("tool, args", [
+    ("rechercher", {"requete": "x", "limite": 0}), ("rechercher", {"requete": "x", "limite": 1000}),
+    ("rechercher", {"requete": "x", "tri": "récent"}),
+    ("jurisprudence_citant", {"code": "Code civil", "article": "1240", "tri": "récent"}),
+])
+def test_values_outside_the_declared_range(mcp, lexis, tool, args):
+    """Refusées ici : Lexis répondrait par une erreur 500, prise pour une panne."""
+    mcp.refused(tool, **args)
+    assert not lexis.requests
+
+
+# ──────────────────────────────────────────────
+# Identifiants de documents
+# ──────────────────────────────────────────────
+
+# Tous les paramètres qui reçoivent un identifiant, avec les autres arguments d'un appel valide.
+ID_PARAMS = [
+    *((tool, "doc_id", {}) for tool in (
+        "lire_doctrine", "lire_decision", "lire_texte", "metadata_document", "liens_document",
+        "frise_chronologique", "table_des_matieres", "lire_article_code")),
+    *((tool, "id", {}) for tool in ("lire_texte_legal", "plan_texte", "jurisprudence_citant", "doctrine_liee")),
+    ("plan_texte", "noeud", {"code": "Code de la consommation"}),
+]
+BAD_IDS = {
+    "remontée": "../../user/whoami", "remontée après préfixe": "LG_SLD-LEGIARTI/../../../user/whoami",
+    "encodé": "JP_KODCASS-0519779_0KRH%2F..%2F..", "requête": "JP_KODCASS-0519779_0KRH?jp=true",
+    "fragment": "JP_KODCASS-0519779_0KRH#x", "sous-ressource": "JP_KODCASS-0519779_0KRH/pdf",
+    "espace": "JP_KODCASS 0519779", "saut de ligne": "JP_KODCASS\n0519779", "chiffres arabes": "JP_KODCASS-٠٥١٩",
+    "texte": "coucou", "trop long": "JP_" + "0" * 500,
+}
+
+
+def test_every_id_parameter_is_listed_here(mcp):
+    declared = {(name, p) for name, t in mcp.tools().items() for p in t.inputSchema["properties"]
+                if p in ("doc_id", "id", "noeud")}
+    assert declared == {(tool, param) for tool, param, _ in ID_PARAMS}
+
+
+@pytest.mark.parametrize("doc_id", BAD_IDS.values(), ids=BAD_IDS)
+@pytest.mark.parametrize("tool, param, others", ID_PARAMS, ids=[f"{t}-{p}" for t, p, _ in ID_PARAMS])
+def test_malformed_id_is_refused_before_any_request(mcp, lexis, tool, param, others, doc_id):
+    out = mcp.call(tool, **others, **{param: doc_id})
+    assert not lexis.requests, f"requêtes envoyées : {lexis.paths()}"
+    assert out.startswith("❌ Identifiant « ") and "non reconnu. Attendu : un id Lexis" in out
+    assert "Détails techniques" not in out and REPORT not in out and len(out) < 600
+
+
+@pytest.mark.parametrize("tool", ["lire_doctrine", "lire_decision", "metadata_document", "liens_document"])
+def test_missing_id_is_refused(mcp, lexis, tool):
+    assert re.match(r"❌ Identifiant «\s+» non reconnu", mcp.call(tool, doc_id="  "))
+    assert not lexis.requests
+
+
+@pytest.mark.parametrize("copied", ["{}", " {}\n", "`{}`", "« {} »", '"{}"'])
+def test_id_copied_with_its_quotes_is_accepted(mcp, lexis, copied):
+    assert "Attendu" in mcp.call("lire_decision", doc_id=copied.format(ID_DECISION))
+    assert lexis.paths() == [f"/api/document/records/{ID_DECISION}"]
+
+
+def test_legifrance_id_is_accepted_by_document_tools(mcp, lexis):
+    url = "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000032041571"
+    assert "faute" in mcp.call("lire_texte", doc_id=url)
+    assert lexis.paths() == ["/api/document/records/LG_SLD-LEGIARTI000032041571_0WJN"]
+
+
+def test_api_paths_are_checked_a_second_time():
+    for path in ("/api/document/records/../../user/whoami", "/api/x?y=1", "/api/%2e%2e/x", ""):
+        with pytest.raises(ValueError):
+            build_url(path)
+    assert build_url("/api/recherche//search").endswith("/api/recherche//search")
+
+
 def test_unknown_tool(mcp):
     assert mcp.refused("arborescence_code") == "Unknown tool: arborescence_code"
 
@@ -79,8 +171,9 @@ def test_lexis_outage(mcp, lexis, tool):
     out = mcp.call(tool, **NETWORK_CALLS[tool])
     assert out.startswith("❌ Lexis 360 n'a pas répondu") and "Réessayez" in out
     assert "\n\nDétails techniques :\n```\n" in out and "aucun octet reçu (curl 28)" in out
-    doctrine = tool in ("lire_doctrine", "doctrine_liee")
-    assert (NO_DOCTRINE in out, OPENLEGI in out) == (doctrine, not doctrine)
+    doctrine = tool in ("lire_doctrine", "doctrine_liee", "table_des_matieres")
+    lexis_only = tool in ("liens_document", "frise_chronologique")  # rien à proposer à la place
+    assert (NO_DOCTRINE in out, OPENLEGI in out) == (doctrine, not doctrine and not lexis_only)
 
 
 @pytest.mark.parametrize("tool", NETWORK_CALLS)
@@ -156,6 +249,10 @@ def test_report_is_suggested_from_the_second_outage(mcp, lexis):
     lexis.fail("/records/", Resp(503, "x"))
     assert REPORT not in read(mcp)
     assert REPORT in read(mcp)
+    lexis.recover()
+    read(mcp)
+    lexis.fail("/records/", Resp(503, "x"))
+    assert REPORT not in read(mcp)  # Lexis a répondu entre-temps : pas une panne persistante
 
 
 def test_transient_failure_is_retried_silently(mcp, lexis):

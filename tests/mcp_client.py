@@ -36,36 +36,27 @@ class McpClient:
 
     def __init__(self, portal: BlockingPortal, session: ClientSession):
         self._portal, self.session = portal, session
-        self._known: dict[str, set[str]] = {}  # outil → paramètres déclarés
         self._started: list[Future[str]] = []
 
     def run(self, func: Callable[..., Any], *args) -> Any:
         return self._portal.start_task_soon(func, *args).result(TIMEOUT)
 
-    async def _call(self, tool: str, arguments: dict[str, Any]) -> types.CallToolResult:
-        # Le serveur ignore un argument inconnu : une faute de frappe rendrait un test sans objet.
-        if not self._known:
-            self._known = {t.name: set(t.inputSchema["properties"]) for t in (await self.session.list_tools()).tools}
-        unknown = set(arguments) - self._known.get(tool, set(arguments))
-        assert not unknown, f"{tool} n'a pas de paramètre {unknown}"
-        return await self.session.call_tool(tool, arguments)
-
     def call(self, tool: str, /, **arguments) -> str:
         """Réponse d'un outil. Une panne de Lexis en est une : elle commence par « ❌ »."""
-        result = self.run(self._call, tool, arguments)
+        result = self.run(self.session.call_tool, tool, arguments)
         assert not result.isError, text_of(result)
         return text_of(result)
 
     def refused(self, tool: str, /, **arguments) -> str:
         """Message d'un appel que le serveur refuse avant d'exécuter l'outil (isError)."""
-        result = self.run(self._call, tool, arguments)
+        result = self.run(self.session.call_tool, tool, arguments)
         assert result.isError, text_of(result)
         return text_of(result)
 
     def start(self, tool: str, /, **arguments) -> Future[str]:
         """Appel en arrière-plan ; `.result(TIMEOUT)` rend le texte."""
         async def run() -> str:
-            result = await self._call(tool, arguments)
+            result = await self.session.call_tool(tool, arguments)
             assert not result.isError, text_of(result)
             return text_of(result)
         future = self._portal.start_task_soon(run)

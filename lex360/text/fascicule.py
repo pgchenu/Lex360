@@ -5,6 +5,7 @@ from __future__ import annotations
 import html as html_mod
 import re
 
+from lex360.exceptions import UserInputError
 from lex360.text.dom import WS_RE
 from lex360.text.toc import HEADING_LINE_RE
 
@@ -12,26 +13,26 @@ from lex360.text.toc import HEADING_LINE_RE
 # (`<span class="pnum">§ 16 </span>` dans le HTML de Lexis). Les blocs « Mise à jour » propres
 # à un paragraphe sont des titres « ## § 16Exercice du pouvoir… » placés après lui.
 _PNUM_RE = re.compile(r"^(#{1,6}\s+)?§\s*(\d+)(?!\d)")
-_MAX_PARAGRAPHS = 40
+MAX_PARAGRAPHS = 40  # lus en un appel
 
 
 def parse_paragraph_spec(spec: str) -> list[int]:
-    """« 16 », « 16-18 », « 16, 22, 30-31 » → numéros triés (au plus 40). ValueError si illisible."""
+    """« 16 », « 16-18 », « 16, 22, 30-31 » → numéros triés. UserInputError si illisible."""
     out: set[int] = set()
     spec = re.sub(r"\s*(?:-|–|\bà\b)\s*", "-", (spec or "").replace("§", " ").strip())
     for part in re.split(r"[,;\s]+", spec):
         if not part:
             continue
-        m = re.fullmatch(r"(\d+)(?:[-–à](\d+))?", part)
+        m = re.fullmatch(r"(\d{1,4})(?:[-–à](\d{1,4}))?", part)
         if not m:
-            raise ValueError(f"Paragraphe illisible : « {part} » (ex. « 16 », « 16-18 », « 16,22 »).")
+            raise UserInputError(f"Paragraphe illisible : « {part} » (ex. « 16 », « 16-18 », « 16,22 »).")
         a, b = int(m.group(1)), int(m.group(2) or m.group(1))
         if b < a:
             a, b = b, a
-        out.update(range(a, min(b, a + _MAX_PARAGRAPHS) + 1))
+        out.update(range(a, b + 1))
     if not out:
-        raise ValueError("Indiquez au moins un numéro de paragraphe (ex. « 16 » ou « 16-18 »).")
-    return sorted(out)[:_MAX_PARAGRAPHS]
+        raise UserInputError("Indiquez au moins un numéro de paragraphe (ex. « 16 » ou « 16-18 »).")
+    return sorted(out)
 
 
 def extract_paragraphs(full_markdown: str, numbers: list[int]) -> str:

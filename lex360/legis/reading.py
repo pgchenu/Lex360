@@ -193,7 +193,7 @@ def _article_lines(arts: list[TextArticle], outline: list[str], article: str) ->
     out = ["", f"**{total} passages de ce texte correspondent à « {article} »**, tous reproduits ci-dessous : "
                + " ; ".join(f"({n}) {arts[i].place}" for n, i in enumerate(found, 1)) + "."]
     for n, i in enumerate(found, 1):
-        label = f"Article {arts[i].number}" if arts[i].number else "Bloc sans numéro"
+        label = f"Article {arts[i].number}" if arts[i].number else arts[i].label or "Bloc sans numéro"
         out += ["", f"### ({n}/{total}) {label} — {arts[i].place}", "", arts[i].text, _neighbours(arts, i)]
     return out
 

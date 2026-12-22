@@ -55,6 +55,21 @@ def text_section(title: str, *content: str) -> str:
             f'{title}<a id="etl_title_0" name="etl_title_0" class="noColor"> </a></div>{"".join(content)}</p></div>')
 
 
+def text_paragraphs(*lines: str) -> str:
+    """Bloc sans marque d'article : visas, signatures, travaux préparatoires."""
+    return ('<div class="marginTopBottom14">' + "".join(f'<p class=" marginTopBottom14  editable">{line}</p>' for line in lines)
+            + "</div>")
+
+
+def full_text(title: str, *content: str) -> str:
+    """Texte non codifié entier : en-tête, contenu, mention de la DILA."""
+    return html('<main><div id="content"><div id="Legislation"><div class="textAlignCenter">'
+                f'<div class="marginTop14 textAlignCenter"><b>{title}</b></div>'
+                '<div class="marginTop14 textAlignCenter">Journal Officiel  du 7 janvier 1978</div></div>'
+                f'{"".join(content)}<p class="textAlignCenter marginTop14">'
+                "© Direction légale de l'information administrative - DILA</p></div></div></main>")
+
+
 # ── résultats de recherche (formes de docs/api-lexis360.md) ──
 
 def hit(doc_id: str, type_: str, title: str, day: str | None = "2026-02-18", *, signatures=(), **source) -> dict:

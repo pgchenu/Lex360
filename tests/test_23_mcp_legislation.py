@@ -20,11 +20,13 @@ from tests.samples import (
     corpus_stream,
     decision,
     fascicule,
+    full_text,
     hit,
     html,
     ms,
     text_article,
     text_hit,
+    text_paragraphs,
     text_section,
 )
 
@@ -342,6 +344,104 @@ class TestRepeatedArticleNumbers:
         assert "réglementaire" not in self.read(mcp, "L. 12")
 
 
+class TestTextAroundTheArticles:
+    """Visas, formule de promulgation, signatures, travaux préparatoires : lisibles à part, jamais perdus."""
+
+    VISAS = text_paragraphs("Le Premier ministre,<br/>Vu le code civil ;<br/>Le Conseil d'Etat entendu,<br/>Décrète :")
+    FORMULA = text_paragraphs("L'Assemblée nationale et le Sénat ont adopté.",
+                              "Le Président de la République promulgue la loi dont la teneur suit :")
+    SIGNATURES = text_paragraphs("Fait le 6 janvier 1978.", "Le Premier ministre :", "Jeanne Martin")
+    HISTORY = text_paragraphs("Travaux préparatoires. Assemblée nationale :", "Projet de loi (n° 2516) ;")
+    ARTICLES = (text_section("Titre Ier : Principes", text_article("1", "Premier article."), text_article("2", "Second article.")),
+                text_section("Titre II : Sanctions (abrogé)"))
+
+    def publish(self, lexis, *content):
+        lexis.documents[ID_ORD] = full_text("Loi n° 78-17 du 6 janvier 1978", *content)
+
+    def read(self, mcp, article="", tool="lire_texte_legal", **args):
+        return mcp.call(tool, id=ID_ORD, **({"article": article} if article else {}), **args)
+
+    @pytest.mark.parametrize("tool", ["plan_texte", "lire_texte_legal"])
+    def test_outline_of_a_law(self, mcp, lexis, tool):
+        """Forme de la loi 78-17 : les signatures suivent un intertitre sans article."""
+        self.publish(lexis, self.FORMULA, *self.ARTICLES, self.SIGNATURES, self.HISTORY)
+        out = self.read(mcp, tool=tool)
+        assert "2 articles et 2 blocs sans numéro" in out
+        assert ("- Formule de promulgation\n- Titre Ier : Principes (art. 1–2)\n- Titre II : Sanctions (abrogé)\n"
+                "- Signatures et travaux préparatoires\n") in out
+        assert '`article="Formule de promulgation"`, `article="Signatures et travaux préparatoires"`' in out
+        assert "Jeanne Martin" not in out and "ont adopté" not in out and "Anomalie" not in out
+
+    @pytest.mark.parametrize("article", ["Signatures et travaux préparatoires", "signatures", "signature", "Travaux préparatoires"])
+    def test_end_of_a_law(self, mcp, lexis, article):
+        self.publish(lexis, self.FORMULA, *self.ARTICLES, self.SIGNATURES, self.HISTORY)
+        out = self.read(mcp, article)
+        assert "Fait le 6 janvier 1978." in out and "Jeanne Martin" in out and "Projet de loi (n° 2516)" in out
+        assert "_précédent : 2_" in out and "Second article" not in out
+
+    @pytest.mark.parametrize("article", ["Visas", "visa", "préambule"])
+    def test_recitals_of_a_decree(self, mcp, lexis, article):
+        self.publish(lexis, self.VISAS, *self.ARTICLES)
+        out = self.read(mcp, article)
+        assert "\n\nLe Premier ministre,\nVu le code civil;\nLe Conseil d'Etat entendu,\nDécrète:\n" in out
+        assert "_suivant : 1_" in out and "Journal Officiel" not in out and "Premier article" not in out
+
+    @pytest.mark.parametrize("lines, name", [
+        (["Vu le code civil ;", "Considérant que le délai est trop court,"], "Visas et considérants"),
+        (["Publics concernés : avocats.", "Notice : le décret réforme la procédure.", "Vu le code civil ;"], "Notice et visas"),
+        (["Avertissement au lecteur."], "Préambule"),
+    ])
+    def test_opening_is_named_after_its_content(self, mcp, lexis, lines, name):
+        self.publish(lexis, text_paragraphs(*lines), *self.ARTICLES)
+        assert f"- {name}\n- Titre Ier" in self.read(mcp)
+        text = "\n".join(lines).replace(" ;", ";").replace(" :", ":")
+        assert f"\n\n{text}\n" in self.read(mcp, name)
+
+    def test_articles_are_read_without_them(self, mcp, lexis):
+        """Signatures juste après le dernier article : à part, l'article ne garde que son texte."""
+        self.publish(lexis, self.VISAS, text_article("1", "Premier article."), text_article("2", "Second article."), self.SIGNATURES)
+        first, last = self.read(mcp, "1"), self.read(mcp, "2")
+        assert "Premier article." in first and "Vu le code" not in first and "_précédent : Visas — suivant : 2_" in first
+        assert "Second article." in last and "Jeanne Martin" not in last and "_précédent : 1 — suivant : Signatures_" in last
+        assert "Articles : Visas, 1, 2, Signatures\n" in self.read(mcp)
+
+    def test_signatures_between_the_text_and_its_annex(self, mcp, lexis):
+        self.publish(lexis, text_article("1", "Le cahier est approuvé."), self.SIGNATURES,
+                     text_section("Annexe", text_article("1", "Champ d'application.")))
+        assert "- Hors intertitre (art. 1)\n- Signatures\n- Annexe (art. 1)" in self.read(mcp)
+        assert "Jeanne Martin" in self.read(mcp, "Signatures") and "Jeanne Martin" not in self.read(mcp, "1")
+
+    def test_text_under_a_heading_without_article(self, mcp, lexis):
+        self.publish(lexis, *self.ARTICLES, text_section("Tableau annexé", text_paragraphs("Barème : 10 euros.")), self.SIGNATURES)
+        assert "- Tableau annexé (sans numéro)\n- Signatures" in self.read(mcp)
+        out = self.read(mcp, "Tableau annexé")
+        assert "Barème: 10 euros." in out and "Jeanne Martin" not in out
+
+    def test_unrecognised_end_stays_with_the_last_article(self, mcp, lexis):
+        self.publish(lexis, text_article("1", "Premier article."), text_paragraphs("Mention finale inconnue."))
+        assert "Mention finale inconnue." in self.read(mcp, "1")
+
+    def test_absent_part_is_not_replaced_by_another(self, mcp, lexis):
+        self.publish(lexis, self.VISAS, *self.ARTICLES, self.SIGNATURES)
+        out = self.read(mcp, "Travaux préparatoires")
+        assert "introuvable" in out and ": Visas, 1, 2, Signatures)" in out
+
+    def test_whole_text_in_order(self, mcp, lexis):
+        self.publish(lexis, self.FORMULA, *self.ARTICLES, self.SIGNATURES, self.HISTORY)
+        out = mcp.call("lire_texte", doc_id=ID_ORD)
+        places = [out.index(x) for x in ("ont adopté", "Premier article", "Second article", "Jeanne Martin", "n° 2516")]
+        assert places == sorted(places)
+
+    def test_text_with_neither(self, mcp, lexis):
+        """La mention de la DILA n'est pas un bloc du texte."""
+        self.publish(lexis, *self.ARTICLES)
+        out = self.read(mcp)
+        assert "\n2 articles. Plan" in out and "sans numéro" not in out
+        assert out.endswith("- Titre Ier : Principes (art. 1–2)\n- Titre II : Sanctions (abrogé)")
+        assert self.read(mcp, "1").endswith("Premier article.\n\n_suivant : 2_")
+        assert "introuvable" in self.read(mcp, "Visas") and "introuvable" in self.read(mcp, "Signatures")
+
+
 class TestLireTexteNonCodifie:
 
     def test_article_with_its_neighbours(self, mcp):
@@ -357,11 +457,12 @@ class TestLireTexteNonCodifie:
 
     def test_without_article_gives_the_outline(self, mcp):
         out = mcp.call("lire_texte_legal", nature="loi", numero="2016-1691")
-        assert "3 articles. Plan" in out and "- Chapitre III" in out and "(art. 17–18)" in out
+        assert "3 articles et 1 bloc sans numéro. Plan" in out and "- Visas et formule de promulgation\n" in out
+        assert "- Chapitre III" in out and "(art. 17–18)" in out
 
     def test_unknown_article_lists_those_present(self, mcp):
         out = mcp.call("lire_texte_legal", id=ID_ORD, article="99")
-        assert "Article « 99 » introuvable dans ce texte (3 articles : 8, 9, 10)" in out
+        assert "Article « 99 » introuvable dans ce texte (3 articles et 2 blocs sans numéro : Visas, 8, 9, 10, Signatures et nota)" in out
 
     def test_date_is_refused_openly(self, mcp):
         out = mcp.call("lire_texte_legal", id=ID_ORD, article="9", date="2016-05-01")

@@ -11,7 +11,6 @@ from mcp.types import Tool
 from pydantic import ValidationError
 
 from lex360.server.arguments import invalid_arguments
-
 from lex360.server.stdio import serve_stdio
 
 STARTED = time.time()  # affiché par `diagnostic` (redémarrage après un nouveau jeton ?)

@@ -692,7 +692,7 @@ LEX_TOKEN="$(python3 -c 'import json,os;print(json.load(open(os.path.expanduser(
   uv run --locked pytest
 ```
 
-Si les 28 tests restent ignorés, lisez la raison affichée en fin de session : le plus souvent le jeton a expiré (validité ~24 h, et la marge de 5 minutes avant `exp` compte déjà comme expiré). Dernier passage avec un jeton frais : le 2026-12-22, 28 tests sur 28 (environ 12 s).
+Si les 32 tests restent ignorés, lisez la raison affichée en fin de session : le plus souvent le jeton a expiré (validité ~24 h, et la marge de 5 minutes avant `exp` compte déjà comme expiré). Dernier passage avec un jeton frais : le 2026-12-22, 28 tests sur 28 (environ 12 s).
 
 Pendant la session de tests, `~/.lex360/token.json` est neutralisé (chemin par défaut redirigé vers un fichier inexistant) : aucun test ne peut utiliser ce fichier par accident.
 

@@ -54,7 +54,7 @@ Package Python `lex360` (Python >= 3.12, dépendances : `curl_cffi`, `pydantic`,
 | `lex360/diagnostic/` | Rapport de diagnostic commun à l’outil MCP `diagnostic` et à `lex360 diagnostic` : version, certificats, jeton, test de connexion, journal, cache, réglages, interprétation (voir [Diagnostic et signalement](#diagnostic-et-signalement)) |
 | `lex360/issue_report.py` | Outil `signaler_probleme` : lien GitHub « nouvelle issue » pré-rempli avec le diagnostic |
 | `lex360/private_files.py` | Fichiers privés sous `~/.lex360` : dossier 0700, fichiers 0600 écrits atomiquement (fichier temporaire propre au processus et au thread, puis `os.replace`), droits trop ouverts resserrés à la lecture (`restrict`) ; sans effet sous Windows (ACL du profil) |
-| `scripts/bump_version.py` | Met à jour la version dans `pyproject.toml` et `manifest.json` (voir [Publier une version](#publier-une-version)) |
+| `scripts/bump_version.py` | Met à jour la version dans `pyproject.toml`, `manifest.json` et l’exemple « figer une version » d’agents-cli.md (voir [Publier une version](#publier-une-version)) |
 | `scripts/corpus.py` | Constitue le corpus local de conversion, hors dépôt (voir [Corpus local de conversion](#corpus-local-de-conversion)) |
 | `scripts/refresh_codes.py` | Régénère la table des codes (voir [Rafraîchir la table des codes](#rafraîchir-la-table-des-codes)) |
 
@@ -632,14 +632,20 @@ Le paquet est construit à chaque installation, et `uv.lock` ne couvre pas cette
 ## Publier une version
 
 ```bash
-python scripts/bump_version.py X.Y.Z && uv lock   # met à jour pyproject.toml, manifest.json et uv.lock
+git switch -c release/vX.Y.Z                      # main est protégée : la version passe par une pull request
+python scripts/bump_version.py X.Y.Z && uv lock   # pyproject.toml, manifest.json, exemple d’agents-cli.md et uv.lock
 uvx uv@0.9.7 lock --check                         # le uv embarqué par Claude Desktop lit le verrou
 uvx ruff@0.17.7 check . && uvx mypy@2.5.0 --python-executable .venv/bin/python
 LEX_TOKEN=… uv run --locked pytest                # avec un jeton frais : intégration comprise (et le corpus s’il existe)
 git commit -am "version X.Y.Z"
+git push -u origin HEAD && gh pr create --base main --fill
+# après la fusion, seulement quand vous décidez de publier :
+git switch main && git pull --ff-only
 git tag vX.Y.Z
-git push --follow-tags                            # seulement quand vous décidez de publier : le tag déclenche release.yml
+git push origin vX.Y.Z                            # le tag déclenche release.yml
 ```
+
+L’exemple « figer une version » de `main` désigne ce tag dès la fusion : poussez-le sans tarder.
 
 `release.yml` rejoue tout `tests.yml` sur le commit du tag et ne publie que si tout passe. Les versions de `mcpb` et de `uv` figurent dans `tests.yml` (`release.yml` reprend celle de `mcpb`) : les mettre à jour ensemble. Après une montée de versions, relancer `uvx uv@0.9.7 lock --check`.
 
@@ -655,7 +661,7 @@ Le push du tag déclenche le workflow `.github/workflows/release.yml`, qui :
 
 Pour refaire une release existante : onglet *Actions* → *release* → *Run workflow*, avec le tag (les fichiers sont remplacés). Les tags avec tiret (`v0.5.0-rc1`) seraient publiés en préversion, mais `bump_version.py` n’accepte pour l’instant que `X.Y.Z`. Pour tester le bundle avant de taguer, depuis une copie propre (`git archive HEAD | tar -x -C <dossier>`, pour ne pas embarquer de fichier local non suivi) : `npx -y @anthropic-ai/mcpb@2.1.2 validate manifest.json` puis `npx -y @anthropic-ai/mcpb@2.1.2 pack . lex360-X.Y.Z.mcpb`.
 
-Le README et INSTALL.md renvoient vers la dernière release publiée&#8239;: rien à y modifier à chaque version.
+Les liens de téléchargement du README et d’INSTALL.md renvoient vers la dernière release publiée, et les commandes `uvx` par défaut ne portent pas de version. Seul l’exemple facultatif « figer une version » d’[agents-cli.md](agents-cli.md) en a une (`github.com/pgchenu/Lex360@v…`) : `bump_version.py` la fait avancer, et `tests/test_18_bump_version.py` vérifie qu’elle désigne la version du projet.
 
 Le fichier `.mcpbignore` (syntaxe `.gitignore`) exclut du bundle les tests, `scripts/`, `docs/`, `screenshots/`, `bookmarklet.txt`, `logo.svg`, les environnements virtuels et caches d’outils, `.python-version`, tout fichier de jeton, les données locales (`*.sqlite3*`, `*.jsonl`), un éventuel corpus de conversion (`corpus/`, `*.sse`) et `.gitattributes`. Le bundle ne garde que `manifest.json`, `logo.png`, `pyproject.toml`, `uv.lock`, `LICENSE` (requis par hatchling, `license-files`), `README.md`, `INSTALL.md` et le paquet `lex360/` avec `lex360/data/` (~185 Ko compressés).
 

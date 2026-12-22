@@ -58,7 +58,13 @@ Rien à cloner, rien d’autre à installer&nbsp;: `uvx` récupère Lex360 sur G
 
 Lex360 signale aussi les nouvelles versions publiées, à la fin d’une réponse («&nbsp;Une nouvelle version de Lex360 est disponible…&nbsp;»). L’avis parle du fichier `.mcpb` de Claude Desktop&nbsp;: avec un agent en ligne de commande, ignorez cette partie et relancez simplement votre client.
 
-**Figer une version (facultatif).** Pour utiliser exactement une version publiée, et ne changer qu’au moment choisi, ajoutez son numéro à l’adresse dans la configuration du client (liste sur la page des [releases](https://github.com/pgchenu/Lex360/releases))&nbsp;: `git+https://github.com/pgchenu/Lex360@v<version>`. Pour mettre à jour, remplacez le numéro par le nouveau&nbsp;; votre agent peut le faire pour vous («&nbsp;passe Lex360 à la dernière version publiée&nbsp;»).
+**Figer une version (facultatif).** Pour utiliser exactement une version publiée, et ne changer qu’au moment choisi, ajoutez `@v` et son numéro à l’adresse dans la configuration du client. Par exemple, pour la version actuelle&nbsp;:
+
+```bash
+uvx --from git+https://github.com/pgchenu/Lex360@v0.5.1 lex360-mcp
+```
+
+Les mises à jour ne sont alors plus automatiques&nbsp;: quand Lex360 annonce une nouvelle version, remplacez le numéro par le nouveau (liste sur la page des [releases](https://github.com/pgchenu/Lex360/releases))&#8239;; votre agent peut le faire pour vous («&nbsp;passe Lex360 à la dernière version publiée&nbsp;»).
 
 Si jamais une mise à jour ne semble pas prise en compte, videz le cache de Lex360 puis relancez le client (le lancement suivant retélécharge Lex360)&nbsp;:
 

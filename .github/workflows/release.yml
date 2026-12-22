@@ -3,7 +3,7 @@ name: release
 # Pushing a tag vX.Y.Z builds the .mcpb bundle and publishes a GitHub release.
 # workflow_dispatch re-runs the release for an existing tag.
 #
-# guard -> test (all of tests.yml, three OSes) -> build (read-only, runs third-party code)
+# guard -> test (all of tests.yml, three OSes; skippable by hand) -> build (read-only, runs third-party code)
 # -> publish (the only job that can write, runs no third-party code).
 # Actions are pinned by full commit SHA (the tag is in the trailing comment).
 on:
@@ -15,6 +15,11 @@ on:
         description: "Existing tag to (re)release, e.g. v0.4.0"
         required: true
         type: string
+      skip_tests:
+        description: "Skip the test gate (owner only, when runners are unavailable; the commit must have passed tests elsewhere)"
+        required: false
+        default: false
+        type: boolean
 
 permissions: {}
 
@@ -68,6 +73,8 @@ jobs:
   # Lockfile, exact pins, tests on Ubuntu/macOS/Windows, ruff, mypy, manifest, bundle.
   test:
     needs: guard
+    # `inputs` is empty on a tag push: the gate can only be skipped by a manual run.
+    if: ${{ !inputs.skip_tests }}
     permissions:
       contents: read
     uses: ./.github/workflows/tests.yml
@@ -76,12 +83,22 @@ jobs:
 
   build:
     needs: [guard, test]
+    # A skipped `test` is accepted only when the manual run asked for it.
+    if: ${{ !cancelled() && needs.guard.result == 'success' && (needs.test.result == 'success' || (inputs.skip_tests && needs.test.result == 'skipped')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
     env:
       VERSION: ${{ needs.guard.outputs.version }}
     steps:
+      - name: Report the skipped test gate
+        if: ${{ inputs.skip_tests }}
+        env:
+          SHA: ${{ needs.guard.outputs.sha }}
+        run: |
+          echo "::warning::Test gate skipped: ${TAG} (${SHA}) is released without running tests.yml."
+          echo ":warning: Test gate skipped: \`${TAG}\` (\`${SHA}\`) is released without running tests.yml." >> "$GITHUB_STEP_SUMMARY"
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ needs.guard.outputs.sha }}
@@ -108,12 +125,15 @@ jobs:
 
   publish:
     needs: [guard, build]
+    # Without a status function, a skipped `test` further up would skip this job too.
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     env:
       VERSION: ${{ needs.guard.outputs.version }}
       SHA: ${{ needs.guard.outputs.sha }}
+      SKIP_TESTS: ${{ inputs.skip_tests }}
     steps:
       # The check script comes from the commit running the workflow (it may be newer than
       # the tag being re-released); the files it compares against come from the tag.
@@ -157,11 +177,23 @@ jobs:
             exit 1
           fi
           assets=("dist/lex360-${VERSION}.mcpb" "dist/lex360-${VERSION}.mcpb.sha256")
+          note=""
+          if [[ "$SKIP_TESTS" == "true" ]]; then
+            note="> **Warning:** the test gate was skipped for this build (commit ${SHA})."
+          fi
           if gh release view "$TAG" >/dev/null 2>&1; then
-            # Re-run: the release exists, just replace the assets.
+            # Re-run: the release exists, just replace the assets (and flag an untested build).
             gh release upload "$TAG" "${assets[@]}" --clobber
+            if [[ -n "$note" ]]; then
+              body="$(gh release view "$TAG" --json body --jq .body)"
+              if [[ "$body" != *"$note"* ]]; then
+                gh release edit "$TAG" --notes "${note}"$'\n\n'"${body}"
+              fi
+            fi
           else
             flags=()
+            # --notes is prepended to the generated notes.
+            if [[ -n "$note" ]]; then flags+=(--notes "$note"); fi
             # Tags with a hyphen (v0.5.0-rc1) are prereleases.
             if [[ "$TAG" == *-* ]]; then flags+=(--prerelease); fi
             gh release create "$TAG" "${assets[@]}" \

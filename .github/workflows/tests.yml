@@ -1,22 +1,36 @@
 name: tests
 
+# Actions are pinned by full commit SHA (the tag is in the trailing comment).
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
+  # release.yml replays the whole workflow on the commit it is about to publish.
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit to test (empty = the commit of the event)
+        type: string
+        required: false
+        default: ""
+
+permissions: {}
 
 env:
   # Pinned like release.yml (supply-chain policy: latest version at least 7 days old).
   MCPB_VERSION: "2.1.2"
   RUFF_VERSION: "0.17.7"
   MYPY_VERSION: "2.5.0"
+  UV_VERSION: "0.13.15"
 
 jobs:
   pytest:
     # manifest.json declares darwin, win32 and linux: the offline suite runs on all three,
     # with the oldest supported Python (requires-python >= 3.11) and the newest one.
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -31,8 +45,15 @@ jobs:
       # No PYTHONUTF8 on purpose: Windows users run with the legacy code page, so a file
       # opened without encoding="utf-8" must fail here first.
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          # No cache when gating a release (workflow_call): nothing restored from earlier runs.
+          enable-cache: ${{ inputs.ref == '' }}
       - run: uv python install ${{ matrix.python-version }}
       # --locked: fails if uv.lock is out of date instead of silently re-resolving it.
       # No LEX_TOKEN: integration tests are skipped (never run them from CI).
@@ -40,23 +61,63 @@ jobs:
 
   lint:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: ${{ inputs.ref == '' }}
+      # uvx, uv tool and pip ignore uv.lock: pyproject.toml must pin the locked versions.
+      # (Skipped only when re-releasing a tag older than the script.)
+      - name: Exact pins match uv.lock
+        if: ${{ inputs.ref == '' || hashFiles('scripts/pin_deps.py') != '' }}
+        run: python3 scripts/pin_deps.py
       # Rules from [tool.ruff.lint] in pyproject.toml (E, W, F, B, I, UP, SIM, RUF).
-      - run: uvx ruff@${RUFF_VERSION} check .
+      - run: uvx "ruff@${RUFF_VERSION}" check .
       # Types ([tool.mypy] in pyproject.toml), against the locked dependencies so that
       # pydantic, curl_cffi, bs4 and mcp are type-checked with their real versions.
       - run: uv sync --locked
-      - run: uvx mypy@${MYPY_VERSION} --python-executable .venv/bin/python
+      - run: uvx "mypy@${MYPY_VERSION}" --python-executable .venv/bin/python
       # Claude Desktop runs the bundle with its own uv 0.9.7: it must read the lockfile.
       - run: uvx uv@0.9.7 lock --check
 
   manifest:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "20"
-      - run: npx -y "@anthropic-ai/mcpb@${MCPB_VERSION}" validate manifest.json
+      # Third-party code (npx): this job has a read-only token and no secret.
+      - name: Validate manifest and pack bundle
+        run: |
+          npx -y "@anthropic-ai/mcpb@${MCPB_VERSION}" validate manifest.json
+          npx -y "@anthropic-ai/mcpb@${MCPB_VERSION}" pack . "${RUNNER_TEMP}/lex360.mcpb"
+      # Same allow-list as release.yml, so that a new file is noticed before tagging.
+      - name: Check bundle contents
+        if: ${{ inputs.ref == '' || hashFiles('scripts/check_bundle.py') != '' }}
+        run: python3 -I scripts/check_bundle.py "${RUNNER_TEMP}/lex360.mcpb"
+
+  # Single stable name to require in branch protection, whatever the matrix becomes.
+  all-checks:
+    if: ${{ always() }}
+    needs: [pytest, lint, manifest]
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Every job succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          [[ "$RESULTS" == "success success success" ]]

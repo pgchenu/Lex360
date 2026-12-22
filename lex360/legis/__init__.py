@@ -19,6 +19,7 @@ Par où passe un appel :
 
 from lex360.legis.citing import citing_decisions, related_doctrine
 from lex360.legis.codes import format_codes
+from lex360.legis.ids import require_id
 from lex360.legis.links_graph import guard_links
 from lex360.legis.outline import plan
 from lex360.legis.reading import read_legal
@@ -30,4 +31,5 @@ __all__ = [
     "plan",
     "read_legal",
     "related_doctrine",
+    "require_id",
 ]

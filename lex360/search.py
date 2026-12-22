@@ -11,6 +11,8 @@ from typing import Any
 from lex360.models import SearchHit, SearchResponse
 from lex360.transport import Transport
 
+_POURVOI_RE = re.compile(r"^(\d{2})-(\d{2})(\d{3})$")  # n° de pourvoi écrit sans son point
+
 # Agrégations par défaut (toutes les facettes)
 DEFAULT_AGGREGATIONS = [
     "TYPELITIGES", "CLASSEJURIDICTION", "ANNEE", "THEMATIQUE",
@@ -145,7 +147,7 @@ def search_by_number(
     apparaît dans le titre ou les signatures (la décision elle-même),
     excluant les décisions qui ne font que citer ce numéro dans leur corps.
     """
-    number = number.strip()
+    number = _POURVOI_RE.sub(r"\1-\2.\3", number.strip())  # la recherche exacte exige le point
     # Demander plus de résultats pour compenser le filtrage strict
     api_size = size * 3 if strict else size
     response = search(
@@ -158,20 +160,23 @@ def search_by_number(
         aggregations=[],
     )
 
-    if strict and response.data.hits:
-        response.data.hits = [
-            h for h in response.data.hits
-            if _number_matches_hit(number, h)
-        ][:size]
+    if strict:
+        found = [h for h in response.data.hits if _number_matches_hit(number, h)]
+        response.data.hits, response.data.total = found[:size], len(found)
 
     return response
 
 
 def _number_matches_hit(number: str, hit: SearchHit) -> bool:
-    """Vérifie que le numéro apparaît dans le titre ou les signatures du hit."""
-    # Présent dans le titre (ex: "n° 22-84.760")
-    if number in hit.title:
-        return True
-    # Présent dans les signatures (ex: "3#2023-11-28|CJ_IJCASS|22-84.760")
-    signatures = hit.source.document.get("signatures", [])
-    return any(number in sig for sig in signatures)
+    """Vrai si le numéro, entier, figure dans le titre (« n° 22-84.760 ») ou une signature
+    (« 3#2023-11-28|CJ_IJCASS|22-84.760 ») du résultat ; les points ne comptent pas."""
+    texts = [hit.title, *(hit.source.document.get("signatures") or [])]
+    wanted = set(_numbers(number))
+    if not wanted:
+        return any(number in text for text in texts)
+    return wanted <= {n for text in texts for n in _numbers(text)}
+
+
+def _numbers(text: str) -> list[str]:
+    """Numéros contenus dans un texte, sans leurs points : « n° 22-84.760 » → ["22-84760"]."""
+    return [n.replace(".", "") for n in re.findall(r"\d[\d./-]*\d|\d", text)]

@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from lex360.auth import DEFAULT_TOKEN_PATH, TokenManager
+from lex360.doc_ids import family
 from lex360.models import (
     DocumentMetadata,
     NavigationSection,
@@ -20,19 +21,6 @@ logger = logging.getLogger(__name__)
 
 # Seuil sous lequel `get_doctrine` retourne le markdown complet plutôt qu'une ToC
 _TOC_FALLBACK_THRESHOLD = 3000
-
-# Types de documents dont le contenu est structuré (headings) → Markdown
-_STRUCTURED_TYPES = {
-    "DOCTRINE_FASCICULE",
-    "DOCTRINE_REVUE",
-    "DOCTRINE_SYNTHESE",
-    "PRATIQUE",
-    "FORMULE",
-    "ACTUALITIES",
-    "SOURCES_CODE",
-    "SOURCES_LEGISLATION",
-    "PUBLICATION_OFFICIELLE",
-}
 
 
 class Lex360Client:
@@ -155,11 +143,7 @@ class Lex360Client:
         if format == "text":
             return html_to_text(html)
 
-        # Auto : détecter le type depuis le préfixe du docId
-        doc_type = self._guess_type(doc_id)
-        if doc_type in _STRUCTURED_TYPES:
-            return html_to_markdown(html)
-        return html_to_text(html)
+        return html_to_markdown(html) if family(doc_id).markdown else html_to_text(html)
 
     def get_doctrine(
         self,
@@ -250,25 +234,3 @@ class Lex360Client:
         """Récupère la frise chronologique procédurale."""
         from lex360.navigation import get_timeline
         return get_timeline(self.transport, doc_ids)
-
-    # ──────────────────────────────────────────────
-    # Utilitaires internes
-    # ──────────────────────────────────────────────
-
-    @staticmethod
-    def _guess_type(doc_id: str) -> str:
-        """Devine le type de document à partir du préfixe du docId."""
-        prefixes = {
-            "EN_": "DOCTRINE_FASCICULE",
-            "PS_": "DOCTRINE_REVUE",
-            "FP_": "PRATIQUE",
-            "KC_NEWS": "ACTUALITIES",
-            "LG_": "SOURCES_CODE",
-            "JP_": "JURISPRUDENCE_COURCASSATION",
-            "JU_": "JURISPRUDENCE_COUAPPEL",
-            "JK_": "JURISPRUDENCE",
-        }
-        for prefix, doc_type in prefixes.items():
-            if doc_id.startswith(prefix):
-                return doc_type
-        return ""

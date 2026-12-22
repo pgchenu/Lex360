@@ -8,7 +8,7 @@ from dataclasses import dataclass, field, replace
 from lex360.exceptions import NotFoundError
 from lex360.legis.cards import card_line, fetch_card, hit_card, target_from_card
 from lex360.legis.codes import find_code, load_codes
-from lex360.legis.ids import kind_of_id, legi_of, normalize_id
+from lex360.legis.ids import kind_of_id, legi_of, require_id
 from lex360.legis.normalize import article_key, french_date, norm_article
 from lex360.legis.reference import parse_reference
 from lex360.legis.search import F_CC, F_CODES, F_LEGIS, hits, raw_search
@@ -116,9 +116,7 @@ def _ignored_with_code(ref: _Fields) -> str:
 # ── par identifiant ──
 
 def _resolve_id(client, raw_id: str, article: str) -> Resolution:
-    nid = normalize_id(raw_id)
-    if not nid:
-        return Resolution(message=f"Identifiant « {raw_id} » non reconnu (attendu : id Lexis `LG_SLD-LEGIARTI…_0WJN`, `LG_FULLTNC-…`, `SLD-LEGITEXT…`, ou id Légifrance LEGIARTI/LEGISCTA/JORFTEXT/LEGITEXT).")
+    nid = require_id(raw_id)
     if nid.startswith("SLD-LEGITEXT"):
         code = next((c for c in load_codes() if c.get("toc") == nid), None)
         known = code or {}

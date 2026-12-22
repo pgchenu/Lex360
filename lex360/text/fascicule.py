@@ -5,6 +5,7 @@ from __future__ import annotations
 import html as html_mod
 import re
 
+from lex360.exceptions import UserInputError
 from lex360.notices import anomaly, prepend
 from lex360.text.dom import WS_RE
 from lex360.text.toc import HEADING_LINE_RE
@@ -13,28 +14,25 @@ from lex360.text.toc import HEADING_LINE_RE
 # (`<span class="pnum">§ 16 </span>` dans le HTML de Lexis). Les blocs « Mise à jour » propres
 # à un paragraphe sont des titres « ## § 16Exercice du pouvoir… » placés après lui.
 _PNUM_RE = re.compile(r"^(#{1,6}\s+)?§\s*(\d+)(?!\d)")
-_MAX_PARAGRAPHS = 40
+_MAX_PARAGRAPHS = 40  # lus en un appel
 
 
 def parse_paragraph_spec(spec: str) -> list[int]:
-    """« 16 », « 16-18 », « 16, 22, 30-31 » → numéros triés. ValueError si illisible.
-
-    Une plage s'arrête un numéro après le plafond : `extract_paragraphs` voit le dépassement.
-    """
+    """« 16 », « 16-18 », « 16, 22, 30-31 » → numéros triés. UserInputError si illisible."""
     out: set[int] = set()
     spec = re.sub(r"\s*(?:-|–|\bà\b)\s*", "-", (spec or "").replace("§", " ").strip())
     for part in re.split(r"[,;\s]+", spec):
         if not part:
             continue
-        m = re.fullmatch(r"(\d+)(?:[-–à](\d+))?", part)
+        m = re.fullmatch(r"(\d{1,4})(?:[-–à](\d{1,4}))?", part)
         if not m:
-            raise ValueError(f"Paragraphe illisible : « {part} » (ex. « 16 », « 16-18 », « 16,22 »).")
+            raise UserInputError(f"Paragraphe illisible : « {part} » (ex. « 16 », « 16-18 », « 16,22 »).")
         a, b = int(m.group(1)), int(m.group(2) or m.group(1))
         if b < a:
             a, b = b, a
-        out.update(range(a, min(b, a + _MAX_PARAGRAPHS) + 1))
+        out.update(range(a, b + 1))
     if not out:
-        raise ValueError("Indiquez au moins un numéro de paragraphe (ex. « 16 » ou « 16-18 »).")
+        raise UserInputError("Indiquez au moins un numéro de paragraphe (ex. « 16 » ou « 16-18 »).")
     return sorted(out)
 
 
@@ -47,7 +45,7 @@ def extract_paragraphs(full_markdown: str, numbers: list[int]) -> str:
     en tête signale les numéros absents, et ceux qui dépassent le plafond par appel.
     """
     numbers = sorted(numbers)
-    wanted = set(numbers[:_MAX_PARAGRAPHS])
+    wanted, left = set(numbers[:_MAX_PARAGRAPHS]), numbers[_MAX_PARAGRAPHS:]
     blocks: dict[int, list[str]] = {}
     heading = ""
     current: int | None = None
@@ -67,8 +65,8 @@ def extract_paragraphs(full_markdown: str, numbers: list[int]) -> str:
         parts.append("\n".join(blocks[n]).rstrip() if n in blocks else f"<!-- § {n} not found -->")
     missing = sorted(wanted - blocks.keys())
     return prepend([
-        anomaly(f"{_MAX_PARAGRAPHS} paragraphes au plus par appel : la suite, à partir du § {numbers[_MAX_PARAGRAPHS]}, "
-                "n'est pas donnée ici.") if len(numbers) > _MAX_PARAGRAPHS else "",
+        anomaly(f"{_MAX_PARAGRAPHS} paragraphes au plus par appel : la suite, à partir du § {left[0]}, n'est pas donnée ici. "
+                f"Pour la lire : même appel avec `paragraphes=\"{left[0]}-{left[-1]}\"`.") if left else "",
         anomaly(f"paragraphe(s) introuvable(s) dans ce document : § {', '.join(map(str, missing))}.") if missing else "",
     ], "\n\n---\n\n".join(parts))
 

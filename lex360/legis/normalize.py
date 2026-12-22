@@ -6,6 +6,8 @@ import datetime as dt
 import re
 import unicodedata
 
+from lex360.exceptions import UserInputError
+
 NO_END_MS = 3e13  # au-delà, une date de fin de Lexis signifie « sans fin »
 
 RE_DATE_FR = re.compile(
@@ -59,9 +61,9 @@ def iso_to_ms(d: str) -> int:
 
 
 def check_date(d: str) -> str:
-    """La date telle quelle si elle est au format ISO ; ValueError (message français) sinon."""
+    """La date telle quelle si elle est au format ISO ; UserInputError sinon."""
     try:
         dt.date.fromisoformat(d)
     except ValueError as e:
-        raise ValueError(f"Date invalide « {d} » : utilisez le format ISO AAAA-MM-JJ (ex. 2019-01-01).") from e
+        raise UserInputError(f"Date invalide « {d} » : utilisez le format ISO AAAA-MM-JJ (ex. 2019-01-01).") from e
     return d

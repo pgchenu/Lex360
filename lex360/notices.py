@@ -28,3 +28,9 @@ def prepend(notices: list[str], text: str) -> str:
     """`text` précédé des avis non vides ; inchangé s'il n'y en a pas."""
     lines = [notice for notice in notices if notice]
     return "\n".join(lines) + "\n\n" + text if lines else text
+
+
+def split_notices(text: str) -> tuple[list[str], str]:
+    """Inverse de `prepend` : (avis en tête, texte). Permet de répéter les avis sur chaque page."""
+    head, separator, rest = text.partition("\n\n")
+    return ([head], rest) if separator and head.startswith(PREFIX) else ([], text)

@@ -33,7 +33,9 @@ _OPENLEGI_NO_DOCTRINE_HINT = (
     "OpenLégi ne contient pas de doctrine : il ne peut pas remplacer Lexis 360 pour "
     "cette recherche ; réessayez dans quelques instants."
 )
-_DOCTRINE_TOOLS = frozenset({"lire_doctrine", "doctrine_liee"})
+_DOCTRINE_TOOLS = frozenset({"lire_doctrine", "doctrine_liee", "table_des_matieres"})
+# Propres à Lexis (liens entre documents, frise d'une affaire) : aucun repli possible.
+_LEXIS_ONLY_TOOLS = frozenset({"liens_document", "frise_chronologique"})
 
 # Nom de l'outil MCP en cours, posé par le décorateur `tool` pour la durée de l'appel
 # (dans le thread qui exécute le corps) : `handle_error` choisit ainsi la variante de
@@ -46,7 +48,7 @@ def _openlegi_fallback_hint(e: Exception, tool_name: str | None = None, doctrine
 
     Variante « pas de doctrine » pour les outils doctrinaux. Chaîne vide sinon.
     """
-    if not isinstance(e, (NetworkError, ServerError, IncompleteResponseError)):
+    if tool_name in _LEXIS_ONLY_TOOLS or not isinstance(e, (NetworkError, ServerError, IncompleteResponseError)):
         return ""
     if doctrine or tool_name in _DOCTRINE_TOOLS:
         return _OPENLEGI_NO_DOCTRINE_HINT
@@ -86,8 +88,15 @@ REPORT_HINT = (
     "Si le problème persiste : l'outil `diagnostic` en cherche la cause, et "
     "`signaler_probleme` prépare un ticket GitHub pré-rempli (proposez-le à l'utilisateur)."
 )
-_lexis_failures = 0  # pannes passagères de Lexis vues par ce processus
+_lexis_failures = 0  # pannes passagères de Lexis depuis la dernière réponse
 _lexis_failures_lock = threading.Lock()
+
+
+def lexis_answered() -> None:
+    """Un outil a réussi : la prochaine panne sera de nouveau la première."""
+    global _lexis_failures
+    with _lexis_failures_lock:
+        _lexis_failures = 0
 
 
 def _wants_report_hint(e: Exception) -> bool:

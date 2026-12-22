@@ -14,9 +14,9 @@ proche de l'heure courante, sinon aucune recherche ne serait jamais retrouvée.
 
 Durées (fraîcheur, puis conservation pour le repli « copie périmée ») : voir `KINDS`.
 
-Ne sont JAMAIS stockés : erreurs, statuts ≥ 400, réponses non JSON, contenu de document
-sans `<body` (réponse incomplète), sous-ressources d'un document. Aucune trace (journal, log) ne
-contient de clé, de chemin ni d'identifiant de document.
+Ne sont JAMAIS stockés : erreurs, statuts ≥ 400, réponses qui n'ont pas la forme attendue du
+point d'accès, documents incomplets (`transport.validation`), sous-ressources d'un document.
+Aucune trace (journal, log) ne contient de clé, de chemin ni d'identifiant de document.
 
 Stockage : un fichier SQLite (`~/.lex360/cache.sqlite3`, mode WAL, droits 0600, répertoire
 0700), corps compressés (zlib), plafond `LEX360_CACHE_MAX_MB` (100 Mo par défaut) avec
@@ -36,7 +36,6 @@ import hashlib
 import json
 import logging
 import os
-import re
 import sqlite3
 import threading
 import time
@@ -47,6 +46,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from lex360.doc_ids import family
 from lex360.notices import anomaly
 from lex360.private_files import restrict, secure_dir
 from lex360.settings import USER_DIR, env_flag, env_float
@@ -86,9 +86,6 @@ KINDS = {
     "search": Kind("search", 600.0, 600.0, False),
 }
 
-_DECISION_RE = re.compile(r"^J[A-Z]_")
-_DOCTRINE_PREFIXES = ("EN_", "PS_", "FP_", "FO_", "KC_")
-
 # Catégorie imposée par l'appelant (ex. recherches internes de résolution d'un texte).
 _kind_override: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "lex360_cache_kind", default=None)
@@ -108,15 +105,6 @@ def max_bytes() -> int:
 
 
 # ── classification et clé ──
-
-def doc_kind(doc_id: str) -> str:
-    """Type de contenu d'après le préfixe de l'identifiant (inconnu : « legis », le plus court)."""
-    if _DECISION_RE.match(doc_id):
-        return "decision"
-    if doc_id.startswith(_DOCTRINE_PREFIXES):
-        return "doctrine"
-    return "legis"
-
 
 @contextlib.contextmanager
 def kind_override(kind: str):
@@ -147,7 +135,7 @@ def kind_for(method: str, path: str) -> str | None:
                 rest = p[len(prefix):]
                 if "/" in rest or not rest:
                     return None  # sous-ressource (export PDF/DOCX…) : pas de cache
-                return doc_kind(rest)
+                return family(rest).cache
     return None
 
 
@@ -193,11 +181,6 @@ def make_key(account: str, method: str, path: str, params=None, body=None) -> st
          _normalize_body(path, body)],
         sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
-
-
-def records_complete(text: str) -> bool:
-    """Flux SSE d'un document : vrai s'il contient bien le HTML (`<body`)."""
-    return "<body" in (text or "")
 
 
 # ── stockage ──
@@ -336,19 +319,17 @@ def lookup(key: str) -> Entry | None:
             _bump(conn, "miss")
             return None
         kind, stored, expires, _, blob = row
-        text = zlib.decompress(blob).decode("utf-8")
-        fresh = now < expires
-        conn.execute("BEGIN")
         try:
+            text = zlib.decompress(blob).decode("utf-8")
+        except (zlib.error, ValueError):  # ligne abîmée : elle seule est perdue
+            conn.execute("DELETE FROM entries WHERE key = ?", (key,))
+            return None
+        fresh = now < expires
+        # Écritures accessoires : bloquées par un autre processus, elles ne coûtent pas la copie lue.
+        with contextlib.suppress(sqlite3.OperationalError):
             if fresh:
                 conn.execute("UPDATE entries SET accessed = ? WHERE key = ?", (now, key))
-                _bump(conn, "hit")
-            else:
-                _bump(conn, "expired")
-            conn.execute("COMMIT")
-        except Exception:
-            conn.execute("ROLLBACK")
-            raise
+            _bump(conn, "hit" if fresh else "expired")
         k = KINDS.get(kind)
         return Entry(text=text, kind=kind, stored=stored, fresh=fresh,
                      stale_ok=bool(k and k.stale_ok))
@@ -474,12 +455,12 @@ def stats() -> dict:
     return out
 
 
-def clear() -> int:
-    """Vide le cache ; retourne le nombre d'entrées supprimées. Ne lève jamais.
+def clear() -> int | None:
+    """Vide le cache ; nombre d'entrées supprimées, ou None si un autre processus l'occupe.
 
     Vidage par DELETE + VACUUM plutôt que suppression du fichier : un autre processus
     (Claude Desktop) qui l'a ouvert continuerait sinon d'écrire dans un fichier supprimé.
-    Fichier illisible : supprimé.
+    Seul un fichier corrompu est supprimé. Ne lève jamais.
     """
     path = Path(CACHE_PATH)
     if not path.exists():
@@ -490,14 +471,17 @@ def clear() -> int:
             n = conn.execute("SELECT COUNT(*) FROM entries").fetchone()[0]
             conn.execute("DELETE FROM entries")
             conn.execute("DELETE FROM stats")
-            conn.execute("VACUUM")
-            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-            return n
         except Exception as e:
-            logger.debug("cache vidé par suppression du fichier (%s)", type(e).__name__)
+            logger.debug("cache non vidé (%s)", type(e).__name__)
             _close_locked()
+            if not _is_corrupt(e):
+                return None
             _remove_files(path)
             return 0
+        with contextlib.suppress(sqlite3.Error):  # place rendue au disque, si personne ne lit
+            conn.execute("VACUUM")
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        return n
 
 
 def reset_state() -> None:

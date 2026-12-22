@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from lex360.legis.fetch import fetch_html
-from lex360.legis.ids import normalize_id
+from lex360.legis.ids import require_id
 from lex360.legis.resolution import failure_message, resolve
 from lex360.legis.tree import code_tree
 from lex360.legis.uncodified import split_articles
@@ -16,6 +16,7 @@ _MAX_CHARS = 7000
 def plan(client, *, code="", nature="", numero="", nor="", id="", noeud="", profondeur=1, cap=120) -> str:
     """Implémentation de `plan_texte` : codes (arbre élagué) ou textes non codifiés (titres)."""
     depth = max(1, min(int(profondeur or 1), 4))
+    noeud = require_id(noeud) if noeud.strip() else ""
     if not (code or nature or numero or nor or id):
         return "Précisez `code` (libellé), `nature` + `numero`, `nor` ou `id`."
     res = resolve(client, code=code, nature=nature, numero=numero, nor=nor, id=id)
@@ -45,7 +46,7 @@ def _code_plan(client, t: LegisTarget, noeud: str, depth: int, cap: int) -> str:
         return anomaly(f"plan indisponible pour « {t.label} » (arbre vide côté Lexis). "
                        "Ses articles restent lisibles avec `lire_texte_legal`.")
     if noeud:
-        node = _find_node(nodes, normalize_id(noeud) or noeud) or _find_node(nodes, noeud)
+        node = _find_node(nodes, noeud)
         if not node:
             return f"Nœud « {noeud} » introuvable dans {t.label}. Repartez de `plan_texte(code=\"{t.label}\")`."
         nodes = node.get("children") or []

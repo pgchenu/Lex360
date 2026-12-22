@@ -18,10 +18,12 @@ from lex360.legis.article import parse_article_html
 from lex360.legis.citing import juridiction_label
 from lex360.legis.codes import ABBR, find_code, load_codes
 from lex360.legis.ids import kind_of_id, legi_of, lexis_id_from_legi, normalize_id
-from lex360.legis.normalize import norm_article
+from lex360.legis.normalize import iso_to_ms, norm_article
 from lex360.legis.reference import parse_reference
 from lex360.legis.titles import own_date, own_nature, own_number, short_title
 from lex360.legis.uncodified import find_article
+from lex360.legis.versions import VersionLookup, version_at
+from lex360.models import LegisVersion
 from lex360.pagination import paginate
 from lex360.search import TYPEDOC_ALIASES, resolve_typedoc
 from tests.fake_lexis import HANG, Resp
@@ -179,6 +181,35 @@ class TestParse:
         assert find_article(arts, "3-1")[1] == "c"
         assert find_article(arts, "7")[1] is None
 
+    def test_find_article_never_swaps_two_letters(self):
+        arts = {"L. 123-4": "loi", "17": "nu"}
+        assert find_article(arts, "R. 123-4") == (None, None)
+        assert find_article(arts, "123-4")[1] == "loi"  # lettre omise dans la demande
+        assert find_article(arts, "L. 17")[1] == "nu"  # ou dans le texte
+
+    @pytest.mark.parametrize("text, exp", [
+        ("art. L. 1234-9 CT", {"code": "ct", "article": "L. 1234-9"}),
+        ("D. 123-4 CP", {"code": "cp", "article": "D. 123-4"}),
+        ("art. L. 1234-9", {"titre": "art. L. 1234-9"}),  # sans code : à préciser, pas une loi
+        ("L. 91-650", {"nature": "loi", "numero": "91-650"}),
+        ("L. n° 2016-1691, art. 17", {"nature": "loi", "numero": "2016-1691", "article": "17"}),
+        ("D. 2019-1333", {"nature": "décret", "numero": "2019-1333"}),
+    ])
+    def test_article_number_is_not_a_law_number(self, text, exp):
+        assert parse_reference(text) == exp
+
+    def test_version_with_unknown_end_is_not_certain(self):
+        """Sans date de fin, la plus ancienne version l'emportait pour toute date."""
+        def version(vid, start, end):
+            return LegisVersion(vid, iso_to_ms(start), iso_to_ms(end) if end else None)
+        lookup = VersionLookup([version("V1", "2000-01-01", None), version("V2", "2010-01-01", "2016-01-01"),
+                                version("V3", "2016-01-01", None)], "liens")
+        for date, expected in (("2012-06-01", "V2"), ("2020-06-01", "V3")):
+            found, why = version_at(lookup, date)
+            assert (found.id, why) == (expected, "")
+        found, why = version_at(lookup, "2005-06-01")  # rendue, mais avec la réserve
+        assert found.id == "V1" and "date de fin de la version du 2000-01-01 (`V1`) est inconnue" in why
+
 
 # ──────────────────────────────────────────────
 # Article et annotations
@@ -253,6 +284,13 @@ class TestFetchHtml:
         monkeypatch.setattr(disk_cache, "stale_count", iter([0, 1]).__next__)
         fetch.fetch_html(client, ID_700)  # copie périmée : pas gardée en mémoire
         assert ID_700 not in fetch._html_cache
+
+    def test_expires_in_a_long_running_server(self, client, lexis, monkeypatch):
+        fetch.fetch_html(client, ID_1240)
+        real = fetch._now
+        monkeypatch.setattr(fetch, "_now", lambda: real() + fetch._HTML_TTL + 1)
+        fetch.fetch_html(client, ID_1240)
+        assert len(lexis.requests) == 2
 
 
 # ──────────────────────────────────────────────
@@ -332,10 +370,24 @@ class TestTreeCache:
         assert stat.S_IMODE(f.stat().st_mode) == 0o600
         assert stat.S_IMODE(folder.stat().st_mode) == 0o700
 
-    def test_outage_copy_is_not_kept_as_fresh(self, client, folder, cache_on, monkeypatch):
-        monkeypatch.setattr(disk_cache, "stale_count", iter([0, 1]).__next__)
-        assert tree.code_tree(client, TOC_CONSO).get("root")
-        assert not tree._tree_mem and not folder.exists()
+    def test_outage_copy_is_not_saved_as_new(self, client, lexis, folder, cache_on, monkeypatch):
+        tree.code_tree(client, TOC_CONSO)
+        tree.clear_tree_cache()
+        real = disk_cache._now
+        monkeypatch.setattr(disk_cache, "_now", lambda: real() + 2 * disk_cache.DAY)
+        lexis.fail("/codes/", HANG)
+        for _ in range(2):
+            with disk_cache.track_stale() as served:
+                assert tree.code_tree(client, TOC_CONSO).get("root")
+            assert served  # la note « version en cache » accompagne chaque lecture
+        assert not list(folder.glob("tree_*.json"))
+
+    def test_memory_copy_expires(self, client, lexis, folder, monkeypatch):
+        tree.code_tree(client, TOC_CONSO)
+        real = tree._now
+        monkeypatch.setattr(tree, "_now", lambda: real() + tree._TREE_TTL + 1)
+        tree.code_tree(client, TOC_CONSO)
+        assert len(lexis.requests) == 2
 
     def test_caps_and_clear(self, client, lexis, folder, cache_on, monkeypatch):
         monkeypatch.setattr(tree, "_TREE_FILES_MAX", 3)

@@ -1,7 +1,8 @@
-"""Outils d'assistance (`guide`, `diagnostic`, `signaler_probleme`) et textes ajoutés aux
-réponses (avis de mise à jour, copie périmée), par MCP."""
+"""Outils d'assistance (`guide`, `diagnostic`, `effacer_donnees_locales`, `signaler_probleme`) et
+textes ajoutés aux réponses (avis de mise à jour, copie périmée), par MCP."""
 
 import re
+import sqlite3
 import threading
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -10,6 +11,7 @@ import pytest
 
 from lex360 import disk_cache, issue_report, request_log, settings
 from lex360 import update_check as uc
+from lex360.doc_ids import FAMILIES, LEGIFRANCE_PREFIXES
 from tests.fake_lexis import HANG, Resp
 from tests.mcp_client import TIMEOUT
 from tests.samples import ID_1240, ID_DECISION
@@ -131,19 +133,10 @@ class TestDiagnostic:
         mcp.call("diagnostic")
         assert request_log.LOG_PATH.exists() and disk_cache.stats()["entries"] == 1
 
-    @pytest.mark.parametrize("args, done, kept", [
-        ({"vider_cache": True}, ("Cache vidé : 2 entrée(s)", "Arbres de codes supprimés : 1 fichier(s)"), "journal"),
-        ({"effacer_journal": True}, ("Journal effacé : 2 entrée(s)",), "cache"),
-        ({"vider_cache": True, "effacer_journal": True}, ("Journal effacé", "Cache vidé"), ""),
-    ])
-    def test_maintenance_on_request(self, mcp, user_files, args, done, kept):
+    def test_no_longer_deletes_anything(self, mcp, user_files):
         mcp.call("lire_decision", doc_id=ID_DECISION)
-        mcp.call("plan_texte", code="Code de la consommation")
-        out = mcp.call("diagnostic", **args)
-        assert all(line in out for line in done), out
-        assert request_log.LOG_PATH.exists() is (kept == "journal")
-        assert bool(disk_cache.stats()["entries"]) is (kept == "cache")
-        assert bool(list(Path(settings.USER_DIR).glob("cache/tree_*.json"))) is (kept == "cache")
+        assert "`vider_cache`" in mcp.refused("diagnostic", vider_cache=True)
+        assert disk_cache.stats()["entries"] == 1
 
     def test_new_version_is_reported_without_the_usual_notice(self, mcp, github):
         mcp.call("lister_codes")
@@ -154,8 +147,79 @@ class TestDiagnostic:
 
 
 # ──────────────────────────────────────────────
+# effacer_donnees_locales
+# ──────────────────────────────────────────────
+
+
+class TestEffacerDonneesLocales:
+
+    @pytest.mark.parametrize("args, done, kept", [
+        ({"vider_cache": True}, ("Cache vidé : 2 entrée(s)", "Arbres de codes supprimés : 1 fichier(s)"), "journal"),
+        ({"effacer_journal": True}, ("Journal effacé : 2 entrée(s)",), "cache"),
+        ({"vider_cache": True, "effacer_journal": True}, ("Journal effacé", "Cache vidé"), ""),
+        ({}, ("❌ Précisez `vider_cache=True`", "rien n'a été supprimé"), "cache journal"),
+    ])
+    def test_deletes_only_what_is_asked(self, mcp, user_files, args, done, kept):
+        mcp.call("lire_decision", doc_id=ID_DECISION)
+        mcp.call("plan_texte", code="Code de la consommation")
+        out = mcp.call("effacer_donnees_locales", **args)
+        assert all(line in out for line in done), out
+        assert request_log.LOG_PATH.exists() is ("journal" in kept)
+        assert bool(disk_cache.stats()["entries"]) is ("cache" in kept)
+        assert bool(list(Path(settings.USER_DIR).glob("cache/tree_*.json"))) is ("cache" in kept)
+
+    def test_documents_kept_in_memory_are_forgotten_too(self, mcp, lexis, user_files):
+        read = {"code": "Code civil", "article": "1240"}
+        mcp.call("lire_texte_legal", **read)
+        mcp.call("effacer_donnees_locales", vider_cache=True)
+        mcp.call("lire_texte_legal", **read)
+        assert len(lexis.paths("/records/")) == 2
+
+    def test_cache_held_by_another_process_is_kept(self, mcp, user_files):
+        mcp.call("lire_decision", doc_id=ID_DECISION)
+        other = sqlite3.connect(disk_cache.CACHE_PATH, isolation_level=None)
+        disk_cache._connection().execute("PRAGMA busy_timeout=50")
+        other.execute("BEGIN IMMEDIATE")
+        try:
+            assert "❌ Cache non vidé" in mcp.call("effacer_donnees_locales", vider_cache=True)
+        finally:
+            other.execute("ROLLBACK")
+            other.close()
+        assert disk_cache.stats()["entries"] == 1
+
+
+# ──────────────────────────────────────────────
 # signaler_probleme
 # ──────────────────────────────────────────────
+
+
+# Un identifiant par famille connue, plus un préfixe inconnu et ceux de Légifrance.
+MASKED_IDS = [f"{prefix}KABC-0012345_0KRH" for prefix in (*FAMILIES, "ZZ_")] + [
+    f"{prefix}TEXT000012345678" for prefix in LEGIFRANCE_PREFIXES]
+
+
+@pytest.mark.parametrize("doc_id", MASKED_IDS)
+def test_document_ids_are_masked_in_the_ticket(mcp, doc_id):
+    out = mcp.call("signaler_probleme", description=f"échec sur {doc_id}.",
+                   message_erreur=f"❌ GET /api/document/records/{doc_id} « {doc_id} » introuvable")
+    assert doc_id not in out and "0012345" not in out
+    assert "échec sur [id masqué]." in out and "/records/[id masqué] « [id masqué] » introuvable" in out
+
+
+def test_settings_names_are_not_taken_for_ids(mcp):
+    out = mcp.call("signaler_probleme", description="LEX360_NO_CACHE=1 et NO_PROXY sont définis")
+    assert "LEX360_NO_CACHE=1 et NO_PROXY sont définis" in out
+
+
+def test_truncated_document_never_reaches_the_ticket(mcp, lexis):
+    lexis.streams[ID_DECISION] = "id: x\nevent: DOCVIEW\ndata: <html><body><p>Monsieur Exemple soutient"
+    error = mcp.call("lire_decision", doc_id=ID_DECISION)
+    assert error.startswith("❌") and "coupé avant la fin" in error
+    assert "Monsieur Exemple" not in error + mcp.call("signaler_probleme", message_erreur=error)
+
+
+def test_error_message_reduced_to_its_symbol(mcp):
+    assert "problème" in mcp.call("signaler_probleme", message_erreur="❌")
 
 
 def test_signaler_probleme(mcp, lexis):
@@ -234,8 +298,11 @@ class TestStaleCopy:
         real = disk_cache._now
         return lambda days: monkeypatch.setattr(disk_cache, "_now", lambda: real() + days * self.DAY)
 
-    @pytest.mark.parametrize("failure", [HANG, Resp(503, "x"), Resp(200, "id: x\ndata: {}\n")],
-                             ids=["sans réponse", "503", "document vide"])
+    @pytest.mark.parametrize("failure", [
+        HANG, Resp(503, "x"), Resp(200, "id: x\ndata: {}\n"),
+        Resp(200, "<!DOCTYPE html>\n<html><body>Maintenance</body></html>"),
+        Resp(200, "id: x\nevent: DOCVIEW\ndata: <html><body><p>Attendu que"),
+    ], ids=["sans réponse", "503", "document vide", "page HTML", "document coupé"])
     def test_served_with_a_note_first(self, mcp, lexis, later, failure):
         fresh = mcp.call("lire_decision", doc_id=ID_DECISION)
         assert mcp.call("lire_decision", doc_id=ID_DECISION) == fresh and len(lexis.requests) == 1  # cache

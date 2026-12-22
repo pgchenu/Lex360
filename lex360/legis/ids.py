@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import re
 
-RE_LEGI = re.compile(r"(?<![A-Za-z0-9])(LEGIARTI|LEGITEXT|LEGISCTA|JORFTEXT|JORFARTI|JORFSCTA)(\d{12})(?!\d)")
-RE_LEXIS_ID = re.compile(r"^(?:LG_|JP_|JU_|JK_|JA_|EN_|PS_|FP_|JF_|CC_|KC_|IP_|EU_|SLD-)\S+$")
+from lex360 import doc_ids
+from lex360.exceptions import UserInputError
+
+RE_LEGI = re.compile(r"(?<![A-Za-z0-9])(LEGIARTI|LEGITEXT|LEGISCTA|JORFTEXT|JORFARTI|JORFSCTA)([0-9]{12})(?![0-9])")
 RE_NOR = re.compile(r"^[A-Z]{3,4}[A-Z]?\d{7}[A-Z]$")
 
 
@@ -31,17 +33,33 @@ def lexis_id_from_legi(legi: str) -> str | None:
 
 
 def normalize_id(raw: str) -> str | None:
-    """Accepte un id Lexis (tel quel) ou Légifrance (converti). None si inintelligible."""
-    raw = (raw or "").strip()
-    if not raw:
-        return None
-    m = RE_LEGI.fullmatch(raw)
-    if m:
-        return lexis_id_from_legi(raw)
-    if RE_LEXIS_ID.match(raw):
-        return raw
-    m = RE_LEGI.search(raw)
-    return lexis_id_from_legi(m.group(0)) if m else None
+    """Accepte un id Lexis (tel quel) ou Légifrance (converti, même au milieu d'une adresse).
+    None si inintelligible."""
+    text = doc_ids.clean(raw)
+    if doc_ids.is_lexis_id(text):
+        return text
+    legi = legi_of(text)
+    return lexis_id_from_legi(legi) if legi else None
+
+
+def require_id(raw: str) -> str:
+    """Identifiant utilisable dans un chemin de l'API ; UserInputError sinon.
+
+    Passage obligé de tout identifiant reçu d'un client MCP : « ../../user/whoami » atteindrait
+    un autre point d'accès de Lexis avec le jeton de l'utilisateur.
+    """
+    doc_id = normalize_id(raw)
+    if doc_id is None:
+        raise UserInputError(unknown_id(raw))
+    return doc_id
+
+
+def unknown_id(raw: str) -> str:
+    """Message d'un identifiant refusé (valeur citée tronquée)."""
+    shown = raw if len(raw) <= 80 else raw[:79] + "…"
+    return (f"Identifiant « {shown} » non reconnu. Attendu : un id Lexis donné par une recherche "
+            "(`EN_…`, `PS_…`, `JP_…`, `LG_SLD-LEGIARTI…_0WJN`, `LG_FULLTNC-…`, `SLD-LEGITEXT…`), "
+            "ou un id Légifrance (LEGIARTI, LEGISCTA, JORFTEXT ou LEGITEXT suivi de 12 chiffres).")
 
 
 def kind_of_id(docid: str) -> str:
@@ -53,6 +71,6 @@ def kind_of_id(docid: str) -> str:
         return "code"
     if docid.startswith("LG_FULLTNC"):
         return "texte"
-    if docid.startswith(("CC_", "KC_")):
+    if docid.startswith("CC_"):
         return "convention"
     return "autre"

@@ -165,14 +165,13 @@ class TestParagraphs:
 
     @pytest.mark.parametrize("spec, expected", [
         ("16", [16]), ("16-18", [16, 17, 18]), ("16 à 18", [16, 17, 18]), ("18-16", [16, 17, 18]),
-        ("16,22 ; 30–31", [16, 22, 30, 31]), ("§ 5", [5]),
-        ("1-500", list(range(1, 42))),  # un de plus que le plafond : le dépassement sera signalé
+        ("16,22 ; 30–31", [16, 22, 30, 31]), ("§ 5", [5]), ("1-50", list(range(1, 51))),
     ])
     def test_parse_paragraph_spec(self, spec, expected):
         from lex360.text import parse_paragraph_spec
         assert parse_paragraph_spec(spec) == expected
 
-    @pytest.mark.parametrize("spec", ["abc", "", "16-x"])
+    @pytest.mark.parametrize("spec", ["abc", "", "16-x", "1-999999999"])
     def test_parse_paragraph_spec_rejects(self, spec):
         from lex360.text import parse_paragraph_spec
         with pytest.raises(ValueError):

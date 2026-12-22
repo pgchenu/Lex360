@@ -58,11 +58,17 @@ def text_header(html: str) -> tuple[dict, str]:
 def find_article(arts: dict[str, str], wanted: str) -> tuple[str | None, str | None]:
     """(clé, texte) de l'article demandé (« 17 », « L. 123-4 », « 3-1 », « premier »)."""
     w = re.sub(r"[^a-z0-9-]", "", norm(wanted).replace("premier", "1").replace("1er", "1"))
-    for k, v in arts.items():
-        if re.sub(r"[^a-z0-9-]", "", k.lower()) == w:
-            return k, v
-    w2 = re.sub(r"^[a-z]", "", w) if re.match(r"^[lrda]\d", w) else w
-    for k, v in arts.items():
-        if re.sub(r"[^a-z0-9-]", "", k.lower()).lstrip("lrda") == w2:
-            return k, v
+    keys = {k: re.sub(r"[^a-z0-9-]", "", k.lower()) for k in arts}
+    for k, key in keys.items():
+        if key == w:
+            return k, arts[k]
+    # Lettre L, R, D ou A omise d'un côté ; deux lettres différentes sont deux articles différents.
+    bare = _without_letter(w)
+    for k, key in keys.items():
+        if _without_letter(key) == bare and (key == bare or w == bare):
+            return k, arts[k]
     return None, None
+
+
+def _without_letter(number: str) -> str:
+    return re.sub(r"^[lrda](?=\d)", "", number)

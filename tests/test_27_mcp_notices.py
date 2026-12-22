@@ -140,8 +140,15 @@ class TestDocuments:
     def test_too_many_paragraphs(self, notices, lexis):
         lexis.documents["EN_LONG"] = html("<h2>I</h2>" + "".join(
             f'<div><span class="pnum">§ {n} </span><span>Texte.</span></div>' for n in range(1, 61)))
-        assert "à partir du § 41" in notices("lire_doctrine", doc_id="EN_LONG", paragraphes="1-60")
+        for page in (1, 2):  # l'avis vaut pour toutes les pages
+            found = notices("lire_doctrine", doc_id="EN_LONG", paragraphes="1-60", max_car=1000, page=page)
+            assert "à partir du § 41" in found and '`paragraphes="41-60"`' in found and "introuvable" not in found
         assert not notices("lire_doctrine", doc_id="EN_LONG", paragraphes="1-40")
+        assert not notices("lire_doctrine", doc_id="EN_LONG", paragraphes="41-60")
+
+    @pytest.mark.parametrize("tool", ["lire_decision", "lire_texte"])
+    def test_page_beyond_the_last_one(self, mcp, tool):
+        assert mcp.call(tool, doc_id=ID_DECISION, page=9) == "_Page 9 inexistante : 1 page au total (`page=1`)._"
 
     def test_no_table_of_contents(self, notices):
         assert "aucune table des matières" in notices("table_des_matieres", doc_id="EN_SANS")

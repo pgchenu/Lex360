@@ -71,10 +71,14 @@ def maintenance(*, vider_cache: bool = False, effacer_journal: bool = False) -> 
         n = request_log.clear()
         lines.append(f"Journal effacé : {n} entrée(s) supprimée(s) ({home(request_log.LOG_PATH)}).")
     if vider_cache:
+        from lex360.legis.fetch import clear_html_cache
         from lex360.legis.tree import clear_tree_cache, tree_dir
 
-        n = disk_cache.clear()
-        lines.append(f"Cache vidé : {n} entrée(s) supprimée(s) ({home(disk_cache.CACHE_PATH)}).")
+        removed = disk_cache.clear()
+        lines.append("❌ Cache non vidé : un autre programme l'utilise. Réessayez dans un instant."
+                     if removed is None else
+                     f"Cache vidé : {removed} entrée(s) supprimée(s) ({home(disk_cache.CACHE_PATH)}).")
+        clear_html_cache()
         t = clear_tree_cache()
         if t:
             lines.append(f"Arbres de codes supprimés : {t} fichier(s) ({home(tree_dir())}).")

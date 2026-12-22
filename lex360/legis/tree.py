@@ -15,7 +15,7 @@ from lex360.private_files import restrict, write_private
 _TREE_TTL = 7 * 86400
 _TREE_MEM_MAX = 8  # arbres gardés en mémoire (~2 à 4 Mo chacun une fois chargés)
 _TREE_FILES_MAX = 20  # fichiers tree_*.json gardés sur disque (~0,4 Mo chacun)
-_tree_mem: OrderedDict[str, dict] = OrderedDict()
+_tree_mem: OrderedDict[str, tuple[float, dict]] = OrderedDict()  # LRU : code → (heure du chargement, arbre)
 _tree_lock = threading.Lock()
 
 
@@ -23,9 +23,13 @@ def tree_dir() -> Path:
     return settings.USER_DIR / "cache"
 
 
-def _tree_remember(toc: str, tree: dict) -> None:
+def _now() -> float:  # isolée pour les tests
+    return time.time()
+
+
+def _tree_remember(toc: str, tree: dict, loaded: float) -> None:
     with _tree_lock:
-        _tree_mem[toc] = tree
+        _tree_mem[toc] = (loaded, tree)
         _tree_mem.move_to_end(toc)
         while len(_tree_mem) > _TREE_MEM_MAX:
             _tree_mem.popitem(last=False)
@@ -70,32 +74,42 @@ def code_tree(client, toc: str) -> dict:
     Avec LEX360_NO_CACHE, aucun fichier n'est lu ni écrit (seule la mémoire du processus).
     """
     with _tree_lock:
-        cached = _tree_mem.get(toc)
-        if cached is not None:
+        loaded, cached = _tree_mem.get(toc, (0.0, {}))
+        if cached and _now() - loaded < _TREE_TTL:
             _tree_mem.move_to_end(toc)
             return cached
-    use_disk = not disk_cache.disabled()
     f = tree_dir() / f"tree_{toc}.json"
-    if use_disk:
-        try:
-            if f.exists() and time.time() - f.stat().st_mtime < _TREE_TTL:
-                # Arbre et dossier écrits en 0644/0755 par une version antérieure.
-                restrict(f.parent, 0o700)
-                restrict(f)
-                tree = json.loads(f.read_text(encoding="utf-8"))
-                _tree_remember(toc, tree)
-                return tree
-        except (OSError, ValueError):
-            pass
-    # Copie périmée servie pendant une panne : pas gardée, sinon elle passerait ensuite pour fraîche.
+    saved = None if disk_cache.disabled() else _read_tree_file(f)
+    if saved is not None:
+        loaded, tree = saved
+        _tree_remember(toc, tree, loaded)
+        return tree
     stale_before = disk_cache.stale_count()
     tree = client.transport.get(f"/api/navigation/codes/{toc}")
-    if isinstance(tree, dict) and tree.get("root") and disk_cache.stale_count() == stale_before:
-        _tree_remember(toc, tree)
-        if use_disk:
+    if not isinstance(tree, dict):
+        return {}
+    # Copie périmée servie pendant une panne de Lexis : pas gardée, elle passerait pour neuve 7 jours.
+    if tree.get("root") and disk_cache.stale_count() == stale_before:
+        _tree_remember(toc, tree, _now())
+        if not disk_cache.disabled():
             # Dossier 0700, fichier 0600, remplacement atomique : un appel parallèle ne
             # lit jamais un JSON à moitié écrit.
             with contextlib.suppress(OSError):
                 write_private(f, json.dumps(tree, ensure_ascii=False))
             _tree_prune()
-    return tree if isinstance(tree, dict) else {}
+    return tree
+
+
+def _read_tree_file(f: Path) -> tuple[float, dict] | None:
+    """(date, arbre) d'un fichier de moins de 7 jours ; None s'il est absent, vieux ou illisible."""
+    try:
+        saved = f.stat().st_mtime
+        if _now() - saved >= _TREE_TTL:
+            return None
+        # Arbre et dossier écrits en 0644/0755 par une version antérieure.
+        restrict(f.parent, 0o700)
+        restrict(f)
+        tree = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return (saved, tree) if isinstance(tree, dict) and tree.get("root") else None

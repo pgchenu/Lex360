@@ -30,7 +30,6 @@ _CIBLE = (
 
 
 @tool(
-    checks_input=True,
     title="Lire un article ou un texte de loi",
     description=(
         "Lit un article de code ou de texte (loi, ordonnance, décret, arrêté, circulaire, convention collective) "
@@ -65,7 +64,6 @@ def lire_texte_legal(
 
 
 @tool(
-    checks_input=True,
     title="Plan d'un code ou d'un texte",
     description=(
         "Table des matières PARESSEUSE d'un code ou d'un texte : un niveau à la fois, avec la plage d'articles de chaque "
@@ -87,7 +85,6 @@ def plan_texte(
 
 
 @tool(
-    checks_input=True,
     title="Décisions citant un article ou un texte",
     description=(
         "Décisions de justice qui CITENT un article ou un texte (le plus récent d'abord), avec filtres. "
@@ -107,7 +104,7 @@ def jurisprudence_citant(
     juridiction: Annotated[str, Field(description="Libellé de juridiction (« Cour de cassation », « Cour d'appel »…) ; abréviations Cass., CA, CE acceptées.")] = "",
     depuis: Annotated[str, Field(description="AAAA-MM-JJ")] = "", jusqua: Annotated[str, Field(description="AAAA-MM-JJ")] = "",
     q: Annotated[str, Field(description="Mot-clé à retrouver dans les décisions citantes.")] = "",
-    page: int = 1, taille: int = 10, tri: str = "date",
+    page: int = 1, taille: int = 10, tri: Literal["date", "ancien", "pertinence"] = "date",
 ) -> str:
     """Décisions citant un article ou un texte."""
     return legis.citing_decisions(
@@ -117,7 +114,6 @@ def jurisprudence_citant(
 
 
 @tool(
-    checks_input=True,
     title="Doctrine commentant un article ou un texte",
     description=(
         "Doctrine qui commente un article ou un texte : fascicules JurisClasseur (collection, n° de fascicule) ou, avec "

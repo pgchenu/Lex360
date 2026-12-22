@@ -116,7 +116,7 @@ def _timeline_entry(entry) -> str:
         line += f" (n° {', '.join(entry.numeros)})"
     if entry.title:
         line += f"\n  {entry.title}"
-    return line + (f"\n  `{entry.doc_id}`" if entry.doc_id else "")
+    return line + (f"\n  `{entry.doc_id}`" if entry.doc_id else "\n  _(décision absente de Lexis)_")
 
 
 def format_toc(toc: dict) -> str:

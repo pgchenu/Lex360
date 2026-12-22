@@ -8,7 +8,8 @@
    }
   },
   "title": "guideArguments",
-  "type": "object"
+  "type": "object",
+  "additionalProperties": false
  },
  "lire_texte_legal": {
   "properties": {
@@ -104,7 +105,8 @@
    }
   },
   "title": "lire_texte_legalArguments",
-  "type": "object"
+  "type": "object",
+  "additionalProperties": false
  },
  "plan_texte": {
   "properties": {
@@ -170,7 +172,8 @@
    }
   },
   "title": "plan_texteArguments",
-  "type": "object"
+  "type": "object",
+  "additionalProperties": false
  },
  "jurisprudence_citant": {
   "properties": {
@@ -271,12 +274,18 @@
    },
    "tri": {
     "default": "date",
+    "enum": [
+     "date",
+     "ancien",
+     "pertinence"
+    ],
     "title": "Tri",
     "type": "string"
    }
   },
   "title": "jurisprudence_citantArguments",
-  "type": "object"
+  "type": "object",
+  "additionalProperties": false
  },
  "doctrine_liee": {
   "properties": {
@@ -359,7 +368,8 @@
    }
   },
   "title": "doctrine_lieeArguments",
-  "type": "object"
+  "type": "object",
+  "additionalProperties": false
  },
  "lister_codes": {
   "properties": {
@@ -370,7 +380,8 @@
    }
   },
   "title": "lister_codesArguments",
-  "type": "object"
+  "type": "object",
+  "additionalProperties": false
  },
  "rechercher": {
   "properties": {
@@ -385,11 +396,18 @@
    },
    "limite": {
     "default": 10,
+    "description": "Nombre de résultats (1 à 50).",
+    "maximum": 50,
+    "minimum": 1,
     "title": "Limite",
     "type": "integer"
    },
    "tri": {
     "default": "pertinence",
+    "enum": [
+     "pertinence",
+     "date"
+    ],
     "title": "Tri",
     "type": "string"
    },
@@ -404,7 +422,8 @@
    "requete"
   ],
   "title": "rechercherArguments",
-  "type": "object"
+  "type": "object",
+  "additionalProperties": false
  },
  "rechercher_decision": {
   "properties": {
@@ -422,7 +441,8 @@
    "numero"
   ],
   "title": "rechercher_decisionArguments",
-  "type": "object"
+  "type": "object",
+  "additionalProperties": false
  },
  "lire_doctrine": {
   "properties": {
@@ -467,20 +487,33 @@
    "doc_id"
   ],
   "title": "lire_doctrineArguments",
-  "type": "object"
+  "type": "object",
+  "additionalProperties": false
  },
  "lire_decision": {
   "properties": {
    "doc_id": {
     "title": "Doc Id",
     "type": "string"
+   },
+   "page": {
+    "default": 1,
+    "title": "Page",
+    "type": "integer"
+   },
+   "max_car": {
+    "default": 30000,
+    "description": "Taille de page en caractères (1 000 à 60 000).",
+    "title": "Max Car",
+    "type": "integer"
    }
   },
   "required": [
    "doc_id"
   ],
   "title": "lire_decisionArguments",
-  "type": "object"
+  "type": "object",
+  "additionalProperties": false
  },
  "metadata_document": {
   "properties": {
@@ -493,7 +526,8 @@
    "doc_id"
   ],
   "title": "metadata_documentArguments",
-  "type": "object"
+  "type": "object",
+  "additionalProperties": false
  },
  "liens_document": {
   "properties": {
@@ -511,7 +545,8 @@
    "doc_id"
   ],
   "title": "liens_documentArguments",
-  "type": "object"
+  "type": "object",
+  "additionalProperties": false
  },
  "frise_chronologique": {
   "properties": {
@@ -524,7 +559,8 @@
    "doc_id"
   ],
   "title": "frise_chronologiqueArguments",
-  "type": "object"
+  "type": "object",
+  "additionalProperties": false
  },
  "table_des_matieres": {
   "properties": {
@@ -537,7 +573,8 @@
    "doc_id"
   ],
   "title": "table_des_matieresArguments",
-  "type": "object"
+  "type": "object",
+  "additionalProperties": false
  },
  "lire_article_code": {
   "properties": {
@@ -555,20 +592,33 @@
    "doc_id"
   ],
   "title": "lire_article_codeArguments",
-  "type": "object"
+  "type": "object",
+  "additionalProperties": false
  },
  "lire_texte": {
   "properties": {
    "doc_id": {
     "title": "Doc Id",
     "type": "string"
+   },
+   "page": {
+    "default": 1,
+    "title": "Page",
+    "type": "integer"
+   },
+   "max_car": {
+    "default": 30000,
+    "description": "Taille de page en caractères (1 000 à 60 000).",
+    "title": "Max Car",
+    "type": "integer"
    }
   },
   "required": [
    "doc_id"
   ],
   "title": "lire_texteArguments",
-  "type": "object"
+  "type": "object",
+  "additionalProperties": false
  },
  "diagnostic": {
   "properties": {
@@ -577,22 +627,30 @@
     "description": "Tester la connexion à Lexis 360 (une requête légère, ≤ 6 s).",
     "title": "Test Reseau",
     "type": "boolean"
-   },
+   }
+  },
+  "title": "diagnosticArguments",
+  "type": "object",
+  "additionalProperties": false
+ },
+ "effacer_donnees_locales": {
+  "properties": {
    "vider_cache": {
     "default": false,
-    "description": "Vider le cache disque des documents. Uniquement sur demande explicite de l'utilisateur.",
+    "description": "Vider le cache disque des documents.",
     "title": "Vider Cache",
     "type": "boolean"
    },
    "effacer_journal": {
     "default": false,
-    "description": "Effacer le journal des requêtes. Uniquement sur demande explicite de l'utilisateur.",
+    "description": "Effacer le journal des requêtes.",
     "title": "Effacer Journal",
     "type": "boolean"
    }
   },
-  "title": "diagnosticArguments",
-  "type": "object"
+  "title": "effacer_donnees_localesArguments",
+  "type": "object",
+  "additionalProperties": false
  },
  "signaler_probleme": {
   "properties": {
@@ -616,6 +674,7 @@
    }
   },
   "title": "signaler_problemeArguments",
-  "type": "object"
+  "type": "object",
+  "additionalProperties": false
  }
 }

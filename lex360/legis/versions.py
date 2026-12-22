@@ -100,14 +100,15 @@ def _fill_missing_dates(client, v: LegisVersion) -> bool:
 def version_at(vl: VersionLookup, date_iso: str) -> tuple[LegisVersion | None, str]:
     """(version en vigueur à `date_iso`, réserve éventuelle), ou (None, explication).
 
-    Une version sans date de fin connue s'arrête au plus tard au début de la suivante."""
+    Fin inconnue : « en vigueur » pour la dernière version ; pour une autre, elle prend fin au plus
+    tard au début de la suivante, sans certitude (une version peut manquer entre les deux)."""
     ms = iso_to_ms(date_iso)
-    next_starts = [v.debut_ms for v in vl.versions[1:]] + [None]
-    for v, next_start in zip(vl.versions, next_starts, strict=True):
-        if (v.debut_ms or 0) <= ms < (v.fin_ms or next_start or 4e13):
-            unsure = v.debut_ms is None or (v.fin_ms is None and next_start is not None)
-            return v, ("Lexis ne donne pas toutes les dates de cette version : une autre version, absente de la liste, "
-                       "a pu s'appliquer à cette date") if unsure else ""
+    for v, following in itertools.zip_longest(vl.versions, vl.versions[1:]):
+        end = v.fin_ms or (following.debut_ms if following else None) or 4e13
+        if (v.debut_ms or 0) <= ms < end:
+            unknown = "début" if v.debut_ms is None else "fin" if v.fin_ms is None and following else ""
+            return v, (f"la date de {unknown} de la version du {ms_date(v.debut_ms) or '?'} (`{v.id}`) est inconnue, et une "
+                       "autre version, absente de la liste, a pu s'appliquer à cette date") if unknown else ""
     first = vl.versions[0].debut_ms if vl.versions else None
     if first and ms < first:
         return None, "date antérieure à la première version connue"

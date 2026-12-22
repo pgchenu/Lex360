@@ -1,6 +1,6 @@
 """Outils de recherche : plein texte et numéro de décision."""
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import Field
 
@@ -31,8 +31,8 @@ from lex360.server.tooling import tool
 def rechercher(
     requete: str,
     type_doc: str = "",
-    limite: int = 10,
-    tri: str = "pertinence",
+    limite: Annotated[int, Field(ge=1, le=50, description="Nombre de résultats (1 à 50).")] = 10,
+    tri: Literal["pertinence", "date"] = "pertinence",
     collection: Annotated[str, Field(description="Collection JurisClasseur (libellé, même partiel, ou code ENOI_…) ; implique type_doc=DOCTRINE.")] = "",
 ) -> str:
     """Recherche full-text sur Lexis 360."""

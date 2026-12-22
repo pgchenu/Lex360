@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 
+from lex360.exceptions import UserInputError
 from lex360.legis.cards import is_ended
 from lex360.legis.normalize import check_date, iso_to_ms, ms_date, norm
 from lex360.legis.resolution import failure_message, resolve
@@ -146,7 +147,7 @@ def _doctrine_type(type_doc: str) -> str:
     """Filtre Lexis de `type_doc` (mêmes alias que `rechercher`)."""
     api = resolve_typedoc(type_doc or "fascicules").api
     if api not in ("DOCTRINE", "REVUES"):
-        raise ValueError(f"type_doc « {type_doc} » inconnu ici. Valeurs : fascicules, revues.")
+        raise UserInputError(f"type_doc « {type_doc} » inconnu ici. Valeurs : fascicules, revues.")
     return api
 
 

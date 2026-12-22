@@ -36,7 +36,7 @@ _B64URL_RE = re.compile(r"^[A-Za-z0-9_\-]+={0,2}$")
 FIX_DESKTOP = (
     "Dans Claude Desktop : Paramètres → Application de bureau → Extensions → Lex360 "
     "(« Configurer »), collez le jeton copié avec le favori « Lex360 token » "
-    "(voir INSTALL.md), puis redémarrez Claude Desktop."
+    "(voir INSTALL.md) ; redémarrez Claude Desktop seulement si l'erreur persiste."
 )
 
 
@@ -77,17 +77,21 @@ def decode_jwt_payload(token: str) -> dict:
         padding = 4 - len(payload_b64) % 4
         if padding != 4:
             payload_b64 += "=" * padding
-        payload_bytes = base64.urlsafe_b64decode(payload_b64)
-        return json.loads(payload_bytes)
-    except (IndexError, ValueError, TypeError, json.JSONDecodeError) as e:
+        payload = json.loads(base64.urlsafe_b64decode(payload_b64))
+    except (IndexError, ValueError, TypeError) as e:
         raise MalformedTokenError("Impossible de décoder le JWT (contenu illisible).") from e
+    if not isinstance(payload, dict):
+        raise MalformedTokenError("Impossible de décoder le JWT (contenu inattendu).")
+    return payload
 
 
 def get_token_expiry(token: str) -> float | None:
-    """Retourne le timestamp d'expiration du JWT, ou None si absent."""
-    payload = decode_jwt_payload(token)
-    exp = payload.get("exp")
-    return float(exp) if exp is not None else None
+    """Retourne le timestamp d'expiration du JWT, ou None s'il est absent ou illisible."""
+    exp = decode_jwt_payload(token).get("exp")
+    try:
+        return float(exp) if exp is not None else None
+    except (TypeError, ValueError):
+        return None
 
 
 def is_token_expired(token: str) -> bool:

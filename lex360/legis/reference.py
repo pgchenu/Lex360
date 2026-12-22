@@ -9,6 +9,8 @@ from lex360.legis.ids import RE_LEGI, RE_NOR, lexis_id_from_legi, normalize_id
 from lex360.legis.normalize import RE_DATE_FR, norm, norm_article
 
 _RE_ARTICLE = re.compile(r"\bart(?:icles?|\.)?\s*([LRDA]?\.?\s*\d+(?:-\d+)*)", re.I)
+# Fin d'une citation comme « art. L. 1234-9 » ou « D. 123-4 » : le premier nombre n'est pas une année.
+_RE_ARTICLE_NUMBER = re.compile(r"(?:\bart(?:icles?|\.)?\s*[LD]\.\s*[\d-]+|\b[LD]\.\s*(?!(?:19|20)\d\d-)\d{3,4}-\d+)$", re.I)
 # Ordre significatif : les natures composées avant « loi » et « décret ».
 _NATURES_RX = [
     ("loi organique", r"loi\s+organique|l\.\s*org\.?|lo"), ("loi constitutionnelle", r"loi\s+constitutionnelle"),
@@ -51,7 +53,7 @@ def _parse_numbered_text(t: str) -> dict[str, str] | None:
     for nature, rx in _NATURES_RX:
         m = re.search(rf"(?<![\w-])(?:{rx})\s*(?:n°|no|nº|num\.?)?\s*(\d{{2,4}}-\d{{1,5}})\b", t, re.I)
         # « L. 1234-9 » ou « D. 123-4 » suivis d'un nom de code : un article, pas une loi.
-        if not m or (nature in ("décret", "loi") and has_code):
+        if not m or (nature in ("décret", "loi") and (has_code or _RE_ARTICLE_NUMBER.search(t[:m.end()]))):
             continue
         out = {"nature": nature, "numero": m.group(1), **_article_field(t[m.end():])}
         d = RE_DATE_FR.search(t)

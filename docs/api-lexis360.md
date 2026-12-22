@@ -755,13 +755,13 @@ Même structure de requête que `/search`, mais le champ `aggregations` détermi
 | `FORMULE` | Formules | `FORMULE` | Modèles et formules |
 | `PRATIQUE` | Fiches pratiques | **`FICHES_PRATIQUES`** ⚠️ | Fiches pratiques |
 | `JURISPRUDENCE` | Jurisprudence | `JURISPRUDENCE` | Décisions de justice |
-| `SOURCES_CODE` | Codes | ❌ erreur 500 | Articles de codes |
-| `SOURCES_LEGISLATION` | Législation française | ❌ erreur 500 | Textes législatifs et réglementaires |
-| `SOURCES_LEGISLATIONEUROINTER` | Législation euro/inter. | ❌ erreur 500 | Droit européen et international |
-| `SOURCES_CONVCOLL` | Conventions collectives | ❌ erreur 500 | Conventions et accords collectifs |
+| `SOURCES_CODE` | Codes | **`CODES`** ⚠️ | Articles de codes |
+| `SOURCES_LEGISLATION` | Législation française | **`LEGISLATION_FRANCAISE`** ⚠️ | Textes législatifs et réglementaires |
+| `SOURCES_LEGISLATIONEUROINTER` | Législation euro/inter. | ❌ aucun filtre connu | Droit européen et international |
+| `SOURCES_CONVCOLL` | Conventions collectives | **`CONVENTION_COLLECTIVE`** ⚠️ | Conventions et accords collectifs |
 | `PUBLICATION_OFFICIELLE` | Publications officielles | `PUBLICATION_OFFICIELLE` | JORF, BOFiP, rép. ministérielles |
 
-> ⚠️ Les codes marqués d’un avertissement ont un **nom de filtre différent** du code d’agrégation. Le client Python résout automatiquement ces alias.
+> ⚠️ Les codes marqués d’un avertissement ont un **nom de filtre différent** du code d’agrégation, qui provoque une erreur 500 s’il est envoyé comme filtre. Le client Python résout automatiquement ces alias.
 
 ---
 

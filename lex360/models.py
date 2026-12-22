@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -15,10 +15,11 @@ def ms_to_datetime(ms: int | None) -> datetime | None:
 
     Les dates de Lexis (`date` d'un document, d'une décision) valent minuit UTC : lues en
     heure locale, elles tomberaient la veille à l'ouest de Greenwich (Antilles, Guyane).
+    Avant 1970 elles sont négatives, ce que `datetime.fromtimestamp` refuse sous Windows.
     """
     if ms is None:
         return None
-    return datetime.fromtimestamp(ms / 1000, UTC)
+    return datetime(1970, 1, 1, tzinfo=UTC) + timedelta(milliseconds=ms)
 
 
 class LexisModel(BaseModel):
@@ -183,6 +184,8 @@ class SearchData(LexisModel):
     hits: list[SearchHit] = Field(default_factory=list)
     # Posé par lex360.search si `hits` a été filtré localement : résultats examinés.
     examined: int | None = None
+    # Posé par `search_by_number` si Lexis a d'autres résultats que ceux examinés : nombre examiné.
+    examined_first: int | None = None
     combining: CombiningInfo | None = None
     ner_service: dict[str, Any] | None = Field(default=None, alias="ner_service")
 

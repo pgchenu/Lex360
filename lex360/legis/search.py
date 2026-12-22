@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 
 from lex360 import disk_cache
+from lex360.search import EARLIEST_MS
 
 F_CODES = {"name": "typeDoc", "values": ["CODES"]}
 F_LEGIS = {"name": "typeDoc", "values": ["LEGISLATION_FRANCAISE"]}
@@ -12,7 +13,7 @@ F_CC = {"name": "typeDoc", "values": ["CONVENTION_COLLECTIVE"]}
 
 
 def search_body(q, filters, *, size=10, offset=0, sort="SCORE", order="DESC",
-                date_from: int | str = 0, date_to: int | str | None = None, aggregations=None) -> dict:
+                date_from: int | str = EARLIEST_MS, date_to: int | str | None = None, aggregations=None) -> dict:
     return {
         "q": q, "project": "all", "highlight": False, "offset": offset, "size": size,
         "from": str(date_from), "to": str(date_to if date_to is not None else int(time.time() * 1000)),

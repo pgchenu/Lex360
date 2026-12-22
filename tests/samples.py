@@ -169,6 +169,40 @@ def text_hit(doc_id: str, title: str, day: str, *, nor: str = "") -> dict:
                legislation={"dateDebutValidite": ms(day)})
 
 
+# Lois anciennes : titres, dates et ids réels (2026-12-22). `document.date` est la date de signature,
+# négative avant 1970 ; `signatures` est souvent absent.
+OLD_TEXTS = [
+    text_hit("LG_FULLTNC-SLD-JORFTEXT000000509310_0Y6X", "Loi n° 89-462 du 6 juillet 1989 tendant à améliorer les rapports "
+             "locatifs et portant modification de la loi n° 86-1290 du 23 décembre 1986", "1989-07-06"),
+    text_hit("LG_FULLTNC-SLD-JORFTEXT000000537611_0Y6X", "Loi n° 91-647 du 10 juillet 1991 relative à l'aide juridique", "1991-07-10"),
+    text_hit("LG_FULLTNC-SLD-JORFTEXT000000880200_0Y6X", "Loi n° 65-557 du 10 juillet 1965 fixant le statut de la copropriété "
+             "des immeubles bâtis", "1965-07-10"),
+    text_hit("LG_FULLTNC-SLD-JORFTEXT000000886460_0Y6X", "Loi n° 78-17 du 6 janvier 1978 relative à l'informatique, aux fichiers "
+             "et aux libertés", "1978-01-06"),
+    text_hit("LG_FULLTNC-SLD-JORFTEXT000000705065_0Y6X", "Ordonnance n° 58-1067 du 7 novembre 1958 portant loi organique sur le "
+             "Conseil constitutionnel", "1958-11-07"),
+    text_hit("LG_FULLTNC-SLD-JORFTEXT000000877119_0Y6X", "Loi du 29 juillet 1881 sur la liberté de la presse", "1881-07-29"),
+]
+# Ce que Lexis classe avant elles sans borne de date : des textes récents qui ne font que les citer.
+CITING_TEXTS = [
+    text_hit(f"LG_FULLTNC-SLD-JORFTEXT0000460000{n:02}_0Y6X", f"Décret n° 2022-{600 + n} du 2 mai 2022 pris pour l'application "
+             "de la loi n° 89-462 du 6 juillet 1989, de la loi n° 91-647 du 10 juillet 1991, de la loi n° 65-557, de la loi "
+             "n° 78-17, de l'ordonnance n° 58-1067 et de la loi du 29 juillet 1881", "2022-05-02") for n in range(12)]
+
+# Décision dont le n° JurisData n'est entier que dans `ror` et `numeroJurisprudence` (forme réelle).
+JURISDATA_HIT = hit(
+    "JP_KODCASS-0540779_1_0KRH", "JURISPRUDENCE_COURCASSATION",
+    "Cour de cassation, 1re chambre civile, 15 Octobre 2025 – n° 24-15.901", "2025-10-15",
+    signatures=["3#2025-10-15|CJ_IJCASS|24-15.901", "8#PNO_RJURISDATA|2025|017611"],
+    jurisprudence={"classeJuridiction": "Cour de cassation", "numeroJurisprudence": ["24-15.901", "2025-017611"]})
+JURISDATA_HIT["source"]["document"]["ror"] = ["J.D. 2025-017611", "JurisData 2025-017611", "2025-017611"]
+# Arrêt de 1963 : pas de n° dans une signature en clair, date négative.
+VAN_GEND_HIT = hit(
+    "EU_KED-11168891_0ODD", "JURISPRUDENCE_COURJUSTICEUNIONEURO", "Cour de justice de l'Union européenne. Affaire 26-62.",
+    "1963-02-05", signatures=["1#61962CJ0026"],
+    jurisprudence={"classeJuridiction": "Cour de justice de l'Union européenne", "numeroJurisprudence": ["26-62."]})
+
+
 def load_default_content(lexis: FakeLexis) -> None:
     """Contenu présent dans tous les tests : 1240 C. civ., 700 CPC (et son histoire), ordonnance
     2016-131, loi Sapin II, convention Syntec, Code de la consommation, une décision, un fascicule."""

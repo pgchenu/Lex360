@@ -668,7 +668,7 @@ git push origin vX.Y.Z                            # le tag déclenche release.ym
 
 L’exemple « figer une version » de `main` désigne ce tag dès la fusion : poussez-le sans tarder.
 
-`release.yml` rejoue tout `tests.yml` sur le commit du tag et ne publie que si tout passe. Les versions de `mcpb` et de `uv` figurent dans `tests.yml` (`release.yml` reprend celle de `mcpb`) : les mettre à jour ensemble. Après une montée de versions, relancer `uvx uv@0.9.7 lock --check`.
+`release.yml` rejoue tout `tests.yml` sur le commit du tag et ne publie que si tout passe (seule exception : [panne de runners](#publier-une-version), plus bas). Les versions de `mcpb` et de `uv` figurent dans `tests.yml` (`release.yml` reprend celle de `mcpb`) : les mettre à jour ensemble. Après une montée de versions, relancer `uvx uv@0.9.7 lock --check`.
 
 Claude Desktop installe l’extension avec le `uv` du `PATH` s’il y en a un, sinon avec le uv 0.9.7 qu’il embarque (toujours lui sous Windows), et toujours en `--frozen` : `uv.lock` doit être à jour et complet. Les `uv` de 0.4.30 à 0.13.x lisent les révisions 3 et 5 du verrou (testé le 2026-12-16) : aucun format à préserver.
 
@@ -681,6 +681,14 @@ Le push du tag déclenche le workflow `.github/workflows/release.yml`, qui :
 5. crée la release GitHub avec le `.mcpb`, son empreinte `.sha256` et des notes générées à partir des commits.
 
 Pour refaire une release existante : onglet *Actions* → *release* → *Run workflow*, avec le tag (les fichiers sont remplacés). Les tags avec tiret (`v0.5.0-rc1`) seraient publiés en préversion, mais `bump_version.py` n’accepte pour l’instant que `X.Y.Z`. Pour tester le bundle avant de taguer, depuis une copie propre (`git archive HEAD | tar -x -C <dossier>`, pour ne pas embarquer de fichier local non suivi) : `npx -y @anthropic-ai/mcpb@2.1.2 validate manifest.json` puis `npx -y @anthropic-ai/mcpb@2.1.2 pack . lex360-X.Y.Z.mcpb`.
+
+**Publier sans la barrière des tests.** Réservé à une panne de runners (par exemple « job was not acquired » faute de runners macOS disponibles), pour un commit déjà testé ailleurs, et par le propriétaire du dépôt seulement. Vérifier d’abord que les tests passent sur le commit exact du tag, puis :
+
+```bash
+gh workflow run release.yml -f tag=vX.Y.Z -f skip_tests=true
+```
+
+Une exécution encore en cours ou en attente pour ce tag retient la nouvelle : l’annuler d’abord (`gh run cancel <id>`). Le job `test` est alors ignoré ; la vérification de version et le contrôle du bundle restent faits. L’exécution affiche un avertissement et les notes de la release signalent que les tests ont été sautés. Un push de tag exécute toujours les tests.
 
 Les liens de téléchargement du README et d’INSTALL.md renvoient vers la dernière release publiée, et les commandes `uvx` par défaut ne portent pas de version. Seul l’exemple facultatif « figer une version » d’[agents-cli.md](agents-cli.md) en a une (`github.com/pgchenu/Lex360@v…`) : `bump_version.py` la fait avancer, et `tests/test_18_bump_version.py` vérifie qu’elle désigne la version du projet.
 

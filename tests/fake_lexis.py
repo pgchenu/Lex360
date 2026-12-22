@@ -65,9 +65,15 @@ class Stall:
     nbytes: int
 
 
+@dataclass
+class Late:
+    """Réponse normale, mais `seconds` se sont écoulées pour l'appel d'outil (sans plafond de curl)."""
+    seconds: float
+
+
 class Clock:
-    """Horloge virtuelle remplaçant le module `time` de transport.attempts : sleep avance
-    monotonic au lieu d'attendre. `lag` : dépassement ajouté à chaque délai curl expiré,
+    """Horloge virtuelle remplaçant le module `time` de transport.attempts et transport.deadline :
+    sleep avance monotonic au lieu d'attendre. `lag` : dépassement ajouté à chaque délai curl expiré,
     pour simuler une machine lente."""
 
     def __init__(self):
@@ -207,7 +213,7 @@ class FakeLexis:
 
     def fail(self, path: str, *steps) -> None:
         """Étapes jouées par les requêtes dont le chemin contient `path` : `Resp`, exception,
-        HANG, CONNECT, Stall ou None (réponse normale). La dernière se répète."""
+        HANG, CONNECT, Stall, Late ou None (réponse normale). La dernière se répète."""
         self._faults.insert(0, (path, list(steps)))
 
     def recover(self) -> None:
@@ -243,6 +249,9 @@ class FakeLexis:
         step = self._next_fault(path)
         if isinstance(step, Gate):
             step.pass_through()
+            step = None
+        if isinstance(step, Late):
+            self.clock.sleep(step.seconds)
             step = None
         if step is not None:
             return play(step, timeout, self.clock)

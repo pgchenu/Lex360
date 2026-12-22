@@ -64,7 +64,8 @@ Package Python `lex360` (Python >= 3.12, dépendances : `curl_cffi`, `pydantic`,
 | Module | Rôle |
 |--------|------|
 | `app.py` | Instance FastMCP (`StrictFastMCP`, qui refuse un paramètre inconnu) et instructions du serveur |
-| `tooling.py` | Décorateur `tool` : exécution dans un thread, limiteur, erreurs, avis de mise à jour, note de copie périmée |
+| `stdio.py` | Transport stdio qui survit à une annulation croisant une réponse, provisoire (voir [Appels d’outils concurrents](#appels-doutils-concurrents)) |
+| `tooling.py` | Décorateur `tool` : exécution dans un thread, limiteur, durée totale, erreurs, avis de mise à jour, notes de copie périmée et de délai atteint |
 | `session.py` | Client Lexis unique du processus |
 | `errors.py` | Exception → message français, indice OpenLégi, invitation à lancer le diagnostic |
 | `guide.py` | Guide d’orientation selon le contexte juridique |
@@ -93,6 +94,7 @@ Package Python `lex360` (Python >= 3.12, dépendances : `curl_cffi`, `pydantic`,
 | `base.py` | Protocole `Transport` (`start`, `close`, `update_token`, `get`, `post`, `get_text`) et `build_url`, qui refuse tout chemin contenant autre chose que lettres, chiffres, `/`, `_` et `-` |
 | `curl.py` | `CurlCffiTransport` : session `curl_cffi`, empreinte TLS de Chrome épinglée (`IMPERSONATE = "chrome152"`) |
 | `policies.py` | Délais, tentatives et budget par classe d’appel |
+| `deadline.py` | [Durée totale d’un appel](#durée-totale-dun-appel) d’outil, partagée par toutes ses requêtes |
 | `attempts.py`, `curl_errors.py` | Boucle de tentatives sur connexion neuve, nature d’un échec curl |
 | `responses.py` | Statuts HTTP → exceptions |
 | `caching.py` | Lecture et écriture du cache disque, copie périmée en cas de panne |
@@ -109,7 +111,7 @@ Définies dans `lex360/exceptions.py`, toutes dérivées de `Lex360Error` :
 
 - `AuthError` : `MissingTokenError` (aucun jeton), `MalformedTokenError` (pas un JWT), `ExpiredTokenError` (`exp` dépassé), `TokenRejectedError` (401/403 avec un corps JSON ou vide alors que le jeton n’est pas expiré) ;
 - `UserInputError` (aussi une `ValueError`) : paramètre d’outil invalide (identifiant, date, numéros de paragraphes), refusé avant toute requête ;
-- `TransportError` : `NetworkError` (réseau, DNS, TLS, délai), dont `LexisHangError` (toutes les tentatives expirées : requête ignorée ou figée par Lexis, ou connexion impossible) et `CertificateError` (certificat de Lexis non vérifiable) ; `FingerprintBlockedError` (403 HTML : empreinte TLS non reconnue) ;
+- `TransportError` : `NetworkError` (réseau, DNS, TLS, délai), dont `LexisHangError` (toutes les tentatives expirées : requête ignorée ou figée par Lexis, ou connexion impossible), `CallTimeoutError` (durée totale de l’appel d’outil épuisée) et `CertificateError` (certificat de Lexis non vérifiable) ; `FingerprintBlockedError` (403 HTML : empreinte TLS non reconnue) ;
 - `NotFoundError` (404) ;
 - `APIError` : `RateLimitError` (429), `ServerError` (5xx), dont `GraphTimeoutError` (500 « Gateway Timeout » de l’api-graph des liens), `IncompleteResponseError` (statut 200, mais message d’erreur ou document incomplet).
 
@@ -133,17 +135,19 @@ Une réponse inhabituelle ou incomplète le dit, au lieu d’avoir l’air norma
 | Version à une date introuvable ou incertaine, abrogée à cette date ; historique incomplet ; `date` ou `article` sans effet | `legis/reading.py` |
 | Résultats annoncés par Lexis mais non renvoyés ; type absent des premiers résultats (tri à la réception) | `format_search.py`, `legis/citing.py` |
 | Copie en cache servie pendant une panne | `disk_cache.stale_note` |
+| Durée totale de l’appel atteinte, réponse peut-être incomplète | `transport/deadline.py` (`CallLimit.notice`) |
 
 Dans les outils de lecture paginés (`lire_texte_legal`, `lire_doctrine`, `lire_decision`, `lire_texte`), l’avis est répété sur chaque page. Tests : `tests/test_27_mcp_notices.py`, qui vérifie aussi que les réponses normales et les documents du corpus local n’en portent pas.
 
 ### Appels d’outils concurrents
 
-Le corps des outils est synchrone (`curl_cffi` bloquant, jusqu’à ~25&nbsp;s pour un document récalcitrant). FastMCP (`mcp` 1.x) appelle une fonction synchrone **directement dans la boucle d’événements** (`func_metadata.call_fn_with_arg_validation`)&#8239;: un seul appel lent figeait tout le serveur, les appels parallèles d’un agent étaient sérialisés, et ni les pings ni les annulations n’étaient traités.
+Le corps des outils est synchrone (`curl_cffi` bloquant, jusqu’à ~25&nbsp;s pour un document récalcitrant et [45&nbsp;s par appel](#durée-totale-dun-appel)). FastMCP (`mcp` 1.x) appelle une fonction synchrone **directement dans la boucle d’événements** (`func_metadata.call_fn_with_arg_validation`)&#8239;: un seul appel lent figeait tout le serveur, les appels parallèles d’un agent étaient sérialisés, et ni les pings ni les annulations n’étaient traités.
 
 Le décorateur `tool` (`lex360/server/tooling.py`) enregistre donc une coroutine qui exécute le corps dans un thread de travail (`anyio.to_thread.run_sync`). Nom, description et schéma des paramètres sont ceux de la fonction synchrone (`functools.wraps`)&#8239;; le nom du module reste la fonction synchrone (tests, appel direct).
 
 - **Limiteur&nbsp;: 4 appels réseau simultanés** (`MAX_CONCURRENT_CALLS`, `anyio.CapacityLimiter`), les suivants attendent sans bloquer le serveur. Un agent lance rarement plus de 3 à 5 appels parallèles, et chacun enchaîne déjà plusieurs requêtes et jusqu’à 4 tentatives&#8239;; au-delà, on multiplierait les connexions simultanées sur un même jeton nominatif (429, soupçon d’automatisation) sans gain, le temps étant dominé par la latence de Lexis. `guide`, `lister_codes`, `diagnostic`, `effacer_donnees_locales` et `signaler_probleme` ne passent pas par ce limiteur (le test de connexion de `diagnostic`, une requête plafonnée à 6 s, doit répondre même quand 4 appels sont bloqués chez Lexis).
-- **Annulation** (`notifications/cancelled`)&nbsp;: une requête curl ne s’interrompt pas&#8239;; le thread va au bout et garde sa place dans le limiteur, puis un point d’annulation (`anyio.lowlevel.checkpoint_if_cancelled`) écarte le résultat. Sans lui, le SDK MCP tentait une seconde réponse («&nbsp;Request already responded to&nbsp;») et le serveur s’arrêtait. À la fermeture du serveur, un appel en cours est de même attendu (≤&nbsp;25&nbsp;s).
+- **Annulation** (`notifications/cancelled`)&nbsp;: une requête curl ne s’interrompt pas&#8239;; le thread va au bout et garde sa place dans le limiteur, puis un point d’annulation (`anyio.lowlevel.checkpoint_if_cancelled`) écarte le résultat. Sans lui, le SDK MCP tentait une seconde réponse («&nbsp;Request already responded to&nbsp;») et le serveur s’arrêtait ; il vaut aussi quand un outil local lève une exception après l’annulation. À la fermeture du serveur, un appel en cours est de même attendu.
+- **Annulation qui croise la réponse** : avec `mcp` 1.30.0, une annulation reçue entre la fin d’un appel et l’écriture de sa réponse arrête le serveur ([python-sdk #4059](https://github.com/modelcontextprotocol/python-sdk/pull/4059)). Lex360 y était exposé : client qui lit lentement, plusieurs longues réponses annulées ensemble, ou client qui annule à son propre délai juste quand la réponse arrive (reproduit le 2026-12-22 sur le vrai processus stdio). `lex360/server/stdio.py` met donc les réponses dans une file sans jamais rendre la main : la requête est close aussitôt, et l’annulation tardive est ignorée. Seules des interfaces publiques d’`anyio` et de `mcp` servent, sauf l’attribut `_mcp_server` de FastMCP. **À supprimer avec `mcp` 1.30.1**, qui corrige le défaut (publié sur GitHub le 2026-12-21, absent de PyPI le 2026-12-22) : `tests/test_28_mcp_cancellation.py` contient un test `xfail(strict=True)` du SDK seul, qui échouera à la montée de version pour le rappeler.
 - **État partagé**&nbsp;: `curl_cffi.Session` utilise un handle curl par thread (`use_thread_local_curl=True` par défaut)&#8239;; une session remplacée après un échec réseau n’est pas fermée (un autre thread peut encore l’utiliser) et un seul thread la remplace. La relecture du jeton (`TokenManager`, verrou réentrant), la création du client, le cache HTML de `legis` (13 documents, LRU, lecture/insertion/éviction sous verrou) et l’arbre des codes en mémoire (8 au plus, LRU sous verrou) et l’avis de mise à jour («&nbsp;une seule fois&nbsp;» sous verrou) sont protégés&#8239;; l’arbre d’un code et le jeton s’écrivent sur disque en 0600 par fichier temporaire puis `os.replace` (`lex360/private_files.py`) ; le [cache disque](#cache-disque) partage une connexion SQLite sous verrou. L’ensemble `_links_permanent` (articles cités plus d’un million de fois, d’après le décompte de Lexis) n’a besoin que des opérations atomiques du GIL ; plafonné à 1 000 articles, il repart de zéro au-delà. Tous les caches en mémoire sont bornés : HTML 13, arbres 8, bundles de certificats analysés 8 (`lru_cache`), mémos 1 000.
 
 Mesure (2026-12-15, jeton réel, 4 `lire_decision` par `FastMCP.call_tool`)&nbsp;: 0,54&nbsp;s en séquence, 0,14&nbsp;s en parallèle (×&nbsp;3,8)&#8239;; la boucle reste réactive (retard max 3&nbsp;ms sur des ticks de 10&nbsp;ms). Tests hors réseau&nbsp;: `tests/test_26_mcp_concurrency.py`.
@@ -190,7 +194,8 @@ Claude Desktop remplace un booléen par la chaîne `true` ou `false` et applique
 | `LEX360_CACHE_MAX_MB` | 100 (1 à 10 000) | Taille maximale du cache disque, en Mo |
 | `LEX360_NO_REQUEST_LOG` | non | Pas de [journal des requêtes](#journal-des-requêtes) |
 | `LEX360_NO_UPDATE_CHECK` | non | Ni appel à GitHub, ni [avis de mise à jour](#avis-de-mise-à-jour) |
-| `LEX360_TIMEOUT_SCALE` | 1 (0,01 à 20) | Multiplie tous les délais (voir [Fiabilité réseau](#fiabilité-réseau)) |
+| `LEX360_CALL_TIMEOUT` | 45 (10 à 3 600) | [Durée totale d’un appel](#durée-totale-dun-appel) d’outil, en secondes |
+| `LEX360_TIMEOUT_SCALE` | 1 (0,01 à 20) | Multiplie tous les délais, dont la durée totale par défaut (voir [Fiabilité réseau](#fiabilité-réseau)) |
 | `LEX360_MAX_ATTEMPTS` | selon l’appel (1 à 6) | Abaisse le nombre maximal de tentatives par appel |
 | `LEX360_DEBUG` | non | Pile d’appels et tentatives sur stderr (voir [Débogage des erreurs](#débogage-des-erreurs)) |
 | `SSL_CERT_FILE`, `CURL_CA_BUNDLE`, `REQUESTS_CA_BUNDLE` | `certifi` | Fichier de certificats racines, par exemple derrière un proxy d’entreprise |
@@ -370,7 +375,7 @@ def test_exemple(mcp, lexis):
 ```
 
 - **Contrat des outils** (`tests/test_20_mcp_contract.py`) : noms et schémas d’entrée comparés à `tests/fixtures/mcp_contract.json`, longueurs maximales des instructions, descriptions et noms, annotations. Après un changement voulu d’un outil : `uv run pytest tests/test_20_mcp_contract.py --update-contract`, puis relire le diff du fichier.
-- **Bogues connus** : aucun à ce jour. Un bogue qui n’est pas corrigé tout de suite se décrit par le comportement correct attendu, marqué `xfail(strict=True)` : le corriger fait échouer son test tant que le marqueur n’est pas retiré.
+- **Bogues connus** : aucun dans Lex360 (celui de `mcp` 1.30.0 est contourné, voir `tests/test_28_mcp_cancellation.py`). Un bogue qui n’est pas corrigé tout de suite se décrit par le comportement correct attendu, marqué `xfail(strict=True)` : le corriger fait échouer son test tant que le marqueur n’est pas retiré.
 - **Garde réseau** (`tests/network_guard.py`) : toute connexion sortante d’un test non marqué `integration` est refusée et le fait échouer, même si le code testé avale l’exception.
 - **Temps** : les délais et reprises se testent en temps virtuel (`fake_lexis.Clock`), la concurrence avec des barrières (`lexis.hold`) ; aucune assertion ne mesure le temps réel.
 
@@ -426,6 +431,7 @@ Erreurs réseau et serveur distinguées :
 | Classe | Cause | Réessayée ? |
 |---|---|---|
 | `LexisHangError` (`NetworkError`) | la dernière tentative expire (curl 28) : connexion non établie, aucun octet, réponse figée en cours de route ou budget épuisé ; la nature de chaque tentative figure dans les détails | oui, jusqu’à épuisement, sans attente |
+| `CallTimeoutError` (`NetworkError`) | [durée totale de l’appel](#durée-totale-dun-appel) épuisée, pendant une requête ou avant son envoi | non |
 | `CertificateError` (`NetworkError`) | curl 60 (`CertificateVerifyError`) : certificat de Lexis non vérifiable avec le bundle de certificats racines utilisé (bundle trop ancien, proxy ou antivirus qui intercepte TLS) | non |
 | `FingerprintBlockedError` (`TransportError`) | 403 dont le corps est du HTML (ou non JSON) : filtre d’empreinte TLS d’Envoy, le jeton n’est pas en cause | non |
 | `TokenRejectedError` | 401/403 JSON ou à corps vide | non |
@@ -474,8 +480,20 @@ Pourquoi pas la requête « hedgée » (seconde requête parallèle après un co
 
 Nouvelles tentatives : GET et POST de lecture (recherche, frise), sur curl 7/16/18/28/35/52/55/56/92 et HTTP 502/503/504 ou 500 « Gateway Timeout », avec un délai aléatoire de 20 à 150 ms (200 à 500 ms pour les 5xx) et une session curl neuve après un échec réseau. Jamais pour 400/401/403/404. Un 429 n’est rejoué qu’une fois, si `Retry-After` ≤ 2 s. Le 500 api-graph des liens n’est rejoué qu’une fois, après une attente de 3 à 3,5 s (mise à l’échelle) : le calcul continue côté Lexis et se met en cache, donc un nouvel essai immédiat échouerait de nouveau ; si la seconde tentative échoue aussi, `GraphTimeoutError`.
 
+### Durée totale d’un appel
+
+Le budget ci-dessus borne une requête, pas un outil : `lire_texte_legal(historique=True)` peut en enchaîner une vingtaine (recherche, texte, versions voisines, décompte, liens, ancienne version), soit plus de 2 min 30 si chacune frôlait son budget. `lex360/transport/deadline.py` borne donc l’appel entier, à **45 s** par défaut.
+
+- **Pourquoi 45 s.** Au-dessus du besoin : les appels sains les plus lents mesurés (2026-12-22, sans cache) sont ceux du graphe de liens, 7,9 s (art. 696 du CPC avec historique) et 5,5 s (liens de l’art. 455) ; un article dont on interroge jusqu’à 19 requêtes répond en 0,9 s. Le pire cas d’un document (25 s) suivi du pire cas des liens (14 s) tient aussi. En dessous des clients : l’application de bureau de Claude annule un appel vers 60 s sans réglage possible (constat d’utilisateurs, [claude-code #63379](https://github.com/anthropics/claude-code/issues/63379) ; c’est aussi le défaut du SDK MCP TypeScript). L’agent reçoit donc une explication de Lex360 plutôt qu’un « Request timed out ». Claude Code en ligne de commande n’a pas de limite gênante (`MCP_TOOL_TIMEOUT` : environ 28 h ; 30 min sans réponse d’un serveur stdio).
+- **Départ à la réception de l’appel** : l’attente derrière les 4 appels simultanés compte, comme pour le client. Un appel qui obtient sa place trop tard répond aussitôt, sans requête (sauf copie fraîche dans le cache disque).
+- **Dans le transport** : l’échéance est dans une `ContextVar`, qu’anyio copie dans le thread de l’outil. `RequestRun` prend le plus court du budget de la requête et du temps restant ; s’il reste moins de 0,4 s, la requête ne part pas. Ces cas lèvent `CallTimeoutError`, une `NetworkError` : copie périmée, indice OpenLégi et traitement des échecs partiels sont ceux d’une panne de Lexis.
+- **Réponse** : si l’outil peut répondre quand même (article lu mais historique incomplet, copie en cache), la réponse porte en tête `⚠ Anomalie : délai total de l’appel atteint (45 s)…`, ajouté par le décorateur `tool`, donc pour tout outil. Sinon, c’est une erreur `❌ Délai total de l’appel dépassé (45 s…)`.
+- **Annulation** : un appel annulé garde sa place jusqu’à la fin de son thread, donc 45 s au plus après sa réception ; de même à la fermeture du serveur.
+- **Hors champ** : les outils locaux, `diagnostic` (test plafonné à 6 s) et le client Python n’ont pas de durée totale. L’analyse des réponses, une fois reçues, n’est pas interrompue.
+
 Variables d’environnement :
 
+- `LEX360_CALL_TIMEOUT` (secondes, bornes 10 à 3 600) : durée totale d’un appel d’outil. Sans la variable : 45 s, multipliées par `LEX360_TIMEOUT_SCALE` ; une valeur donnée est prise telle quelle. À augmenter seulement si le client MCP attend plus longtemps. En dessous de 25 s, un document n’a plus toutes ses tentatives (le diagnostic le signale).
 - `LEX360_TIMEOUT_SCALE` (défaut `1`, bornes 0,01 à 20) : multiplie tous les plafonds et budgets. Seulement pour une liaison réellement lente (téléchargements de plus de quelques secondes) ; inutile, voire nuisible, contre les requêtes ignorées par Lexis : chaque blocage coûterait autant de fois plus cher avant la reprise.
 - `LEX360_MAX_ATTEMPTS` (bornes 1 à 6) : abaisse le nombre maximal de tentatives par appel ; sans la variable, celui de la classe (4 pour le contenu, 2 pour les liens, 3 sinon).
 
@@ -599,7 +617,7 @@ python3 scripts/pin_deps.py write --upgrade-package <nom> --exclude-newer <date>
 
 Un `uv lock --upgrade` seul ne monte rien : les épingles l’en empêchent. Pas de mise à jour automatique : les tests d’intégration exigent un jeton valide, donc une mise à jour se vérifie à la main. Tous les un ou deux mois : la montée de versions ci-dessus (`--exclude-newer` écarte les versions trop récentes, garde-fou contre les paquets compromis), puis la suite complète avec un jeton (`uv run pytest`), puis commit. Les alertes de sécurité GitHub restent actives.
 
-**curl_cffi** est fixé à `0.17.0` (première version avec `chrome152`) et la montée de versions ne le touche pas : pour en changer, modifier `[tool.lex360]`, lancer `pin_deps.py write` puis les tests d’intégration. Empreinte et certificats revérifiés en direct le 2026-12-16 avec curl_cffi 0.17.0 (`chrome152`, bundle certifi passé explicitement) : les 22 tests d’intégration passent, sans 403 d’empreinte ni curl 60. `mcp` est borné à `<2` (la 2.x renomme `FastMCP`) ; la migration est à faire séparément. Les minimums de `[tool.lex360]` sont ceux que la suite hors réseau valide (vérifié le 2026-12-16) : `mcp>=1.17` (en dessous, `test_26` échoue : ping et annulation pendant un appel lent), `anyio>=4.5` et `pydantic>=2.11` (exigés par `mcp`).
+**curl_cffi** est fixé à `0.17.0` (première version avec `chrome152`) et la montée de versions ne le touche pas : pour en changer, modifier `[tool.lex360]`, lancer `pin_deps.py write` puis les tests d’intégration. Empreinte et certificats revérifiés en direct le 2026-12-16 avec curl_cffi 0.17.0 (`chrome152`, bundle certifi passé explicitement) : les 22 tests d’intégration passent, sans 403 d’empreinte ni curl 60. `mcp` est borné à `<2` (la 2.x renomme `FastMCP`) ; la migration est à faire séparément. Prochaine montée attendue : `mcp` 1.30.1, dès qu’elle a 7 jours sur PyPI (`python3 scripts/pin_deps.py write --upgrade-package mcp --exclude-newer <date d’il y a 7 jours>`), avec la suppression de `lex360/server/stdio.py`. Les minimums de `[tool.lex360]` sont ceux que la suite hors réseau valide (vérifié le 2026-12-16) : `mcp>=1.17` (en dessous, `test_26` échoue : ping et annulation pendant un appel lent), `anyio>=4.5` et `pydantic>=2.11` (exigés par `mcp`).
 
 Le paquet est construit à chaque installation, et `uv.lock` ne couvre pas cette étape : le backend et ses dépendances sont épinglés dans `[build-system] requires`, à monter à la main en même temps que le reste.
 
@@ -662,7 +680,7 @@ LEX_TOKEN="$(python3 -c 'import json,os;print(json.load(open(os.path.expanduser(
   uv run --locked pytest
 ```
 
-Si les 28 tests restent ignorés, lisez la raison affichée en fin de session : le plus souvent le jeton a expiré (validité ~24 h, et la marge de 5 minutes avant `exp` compte déjà comme expiré). Dernier passage avec un jeton frais : le 2026-12-16, sur les 22 tests d’alors (environ 13 s), avant leur réécriture au niveau MCP.
+Si les 28 tests restent ignorés, lisez la raison affichée en fin de session : le plus souvent le jeton a expiré (validité ~24 h, et la marge de 5 minutes avant `exp` compte déjà comme expiré). Dernier passage avec un jeton frais : le 2026-12-22, 28 tests sur 28 (environ 12 s).
 
 Pendant la session de tests, `~/.lex360/token.json` est neutralisé (chemin par défaut redirigé vers un fichier inexistant) : aucun test ne peut utiliser ce fichier par accident.
 

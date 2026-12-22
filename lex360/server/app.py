@@ -9,6 +9,8 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import Tool
 
+from lex360.server.stdio import serve_stdio
+
 STARTED = time.time()  # affiché par `diagnostic` (redémarrage après un nouveau jeton ?)
 
 
@@ -29,6 +31,10 @@ class StrictFastMCP(FastMCP):
             if tool.name == name:
                 _check_arguments(name, arguments, list(tool.inputSchema["properties"]))
         return await super().call_tool(name, arguments)
+
+    async def run_stdio_async(self) -> None:
+        """Une annulation qui croise une réponse n'arrête pas le serveur (voir `server/stdio.py`)."""
+        await serve_stdio(self._mcp_server)
 
 
 def _check_arguments(tool: str, arguments: dict[str, Any], accepted: list[str]) -> None:

@@ -154,13 +154,20 @@ def _update(d: dict) -> Iterator[Finding]:
                      "https://github.com/pgchenu/Lex360/releases/latest.")
 
 
-def _settings(knobs: dict[str, str]) -> Iterator[Finding]:
+def _below(knobs: dict[str, str], name: str, threshold: float) -> bool:
+    """Vrai si le réglage est défini, lisible et inférieur au seuil."""
     try:
-        shortened = float(knobs.get("LEX360_TIMEOUT_SCALE", 1)) < 1
+        return float(knobs.get(name, threshold)) < threshold
     except ValueError:
-        shortened = False
-    if shortened:
+        return False
+
+
+def _settings(knobs: dict[str, str]) -> Iterator[Finding]:
+    if _below(knobs, "LEX360_TIMEOUT_SCALE", 1):
         yield "⚠️", "LEX360_TIMEOUT_SCALE < 1 : délais raccourcis, échecs plus fréquents."
+    if _below(knobs, "LEX360_CALL_TIMEOUT", 25):
+        yield "⚠️", ("LEX360_CALL_TIMEOUT < 25 s : un document que Lexis tarde à envoyer (25 s au pire, "
+                     "nouvelles tentatives comprises) sera abandonné plus tôt.")
     if knobs.get("LEX360_MAX_ATTEMPTS") in ("1", "2"):
         yield "ℹ️", ("LEX360_MAX_ATTEMPTS limite les nouvelles tentatives : les blocages "
                      "passagers de Lexis deviennent des erreurs.")

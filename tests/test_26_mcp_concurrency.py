@@ -10,6 +10,7 @@ import threading
 import pytest
 from mcp import types
 
+from lex360 import legis
 from lex360 import update_check as uc
 from lex360.server import tooling
 from lex360.server.tooling import MAX_CONCURRENT_CALLS
@@ -68,18 +69,40 @@ def test_local_tools_answer_while_every_slot_is_taken(mcp, lexis):
     assert_all_read(futures, DOCS[:MAX_CONCURRENT_CALLS + 1])
 
 
+def cancel_last_call(mcp) -> None:
+    async def cancel():
+        await mcp.session.send_notification(types.ClientNotification(types.CancelledNotification(
+            params=types.CancelledNotificationParams(requestId=mcp.session._request_id - 1))))
+    mcp.run(cancel)
+
+
+def test_cancelled_local_tool_that_fails_does_not_stop_the_server(mcp, monkeypatch):
+    """Les exceptions d'un outil local ne sont pas traduites : elles arrivent après l'annulation."""
+    started, release = threading.Event(), threading.Event()
+
+    def broken(filtre):
+        started.set()
+        release.wait(TIMEOUT)
+        raise RuntimeError("table illisible")
+
+    monkeypatch.setattr(legis, "format_codes", broken)
+    cancelled = mcp.start("lister_codes")
+    assert started.wait(TIMEOUT)
+    cancel_last_call(mcp)
+    with pytest.raises(Exception, match="cancelled"):
+        cancelled.result(TIMEOUT)
+    release.set()
+    assert mcp.call("guide").startswith("#")
+    mcp.run(mcp.session.send_ping)
+
+
 def test_cancelled_call_ends_cleanly(mcp, lexis, caplog):
     """Le client annule : la requête va au bout, rend sa place, sans erreur ni réponse en double."""
     caplog.set_level("INFO")
-
-    async def cancel_pending():
-        await mcp.session.send_notification(types.ClientNotification(types.CancelledNotification(
-            params=types.CancelledNotificationParams(requestId=mcp.session._request_id - 1))))
-
     with lexis.hold("/records/") as gate:
         cancelled = mcp.start("lire_decision", doc_id=DOCS[0])
         assert gate.wait_entered(1)
-        mcp.run(cancel_pending)
+        cancel_last_call(mcp)
         with pytest.raises(Exception, match="cancelled"):
             cancelled.result(TIMEOUT)
         assert tooling.in_flight()[0] == 1  # place gardée tant que la requête court
@@ -87,6 +110,21 @@ def test_cancelled_call_ends_cleanly(mcp, lexis, caplog):
     assert_all_read(start(mcp, DOCS), DOCS)  # les quatre places sont bien rendues
     assert tooling.in_flight()[0] == 0
     assert not [r for r in caplog.records if r.levelname in ("WARNING", "ERROR")]
+
+
+def test_cancelled_call_frees_its_slot_at_the_limit(mcp, lexis):
+    """La durée totale vaut aussi pour un appel annulé, qui garde sa place jusqu'au bout."""
+    with lexis.hold("/search") as gate:
+        cancelled = mcp.start("lire_texte_legal", code="Code civil", article="1240")
+        assert gate.wait_entered(1)
+        cancel_last_call(mcp)
+        with pytest.raises(Exception, match="cancelled"):
+            cancelled.result(TIMEOUT)
+        lexis.clock.sleep(45)
+    assert gate.wait_empty()
+    assert_all_read(start(mcp, DOCS), DOCS)
+    assert tooling.in_flight()[0] == 0
+    assert len(lexis.requests) == 1 + len(DOCS)  # la lecture qui suivait la recherche n'est pas partie
 
 
 def test_update_notice_appears_once_among_simultaneous_calls(mcp, lexis, monkeypatch):

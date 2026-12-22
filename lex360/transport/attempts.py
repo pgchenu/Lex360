@@ -24,6 +24,7 @@ from lex360.exceptions import (
     safe_path,
     useful_headers,
 )
+from lex360.transport import deadline
 from lex360.transport.curl_errors import (
     curl_code,
     curl_message,
@@ -95,7 +96,12 @@ class RequestRun:
         return time.monotonic() - self._started
 
     def _remaining(self) -> float:
-        return self.policy.budget * self.scale - self.elapsed()
+        """Reste du budget de la requête, ou de la durée totale de l'appel s'il est plus court."""
+        return min(self.policy.budget * self.scale - self.elapsed(), deadline.remaining())
+
+    def _call_exhausted(self) -> bool:
+        """Vrai s'il ne reste plus de quoi tenter une requête dans la durée totale de l'appel."""
+        return deadline.remaining() < MIN_USEFUL_ATTEMPT * self.scale
 
     def _attempt_duration(self) -> float:
         return time.monotonic() - self._attempt_started
@@ -103,7 +109,11 @@ class RequestRun:
     # ── tentatives ──
 
     def begin(self) -> bool:
-        """Commence une tentative, si le nombre et le budget le permettent."""
+        """Commence une tentative, si le nombre et le budget le permettent. Lève CallTimeoutError si
+        la durée totale de l'appel est épuisée avant la première."""
+        if not self.count and self._call_exhausted():
+            raise deadline.exceeded().with_context(
+                method=self.method, path=safe_path(self.url), attempts=["aucune : délai total de l'appel déjà écoulé"])
         remaining = self._remaining()
         if self.count >= self.limit or (self.count and remaining < MIN_USEFUL_ATTEMPT * self.scale):
             return False
@@ -220,7 +230,8 @@ class RequestRun:
         if is_timeout(e):
             logger.warning("Lexis n'a pas répondu à %s (%d tentatives en %.1f s) : %s",
                            self.where, len(self.trace), self.elapsed(), trace)
-            error = LexisHangError(len(self.trace), self.elapsed(), self.kinds)
+            error = (deadline.exceeded() if self._call_exhausted()
+                     else LexisHangError(len(self.trace), self.elapsed(), self.kinds))
         elif is_cert_error(e):
             logger.warning("Certificat TLS non vérifié sur %s (certificats=%s).", self.where, ca_bundle)
             error = CertificateError(ca_bundle)

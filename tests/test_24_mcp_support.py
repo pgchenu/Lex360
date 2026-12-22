@@ -312,6 +312,16 @@ class TestStaleCopy:
         assert out.startswith("⚠ Anomalie : Lexis 360 ne répond pas : version en cache du ") and out.endswith("\n\n" + fresh)
         assert "OpenLégi" not in out and "❌" not in out
 
+    def test_served_when_the_call_runs_out_of_time(self, mcp, lexis, later, monkeypatch):
+        fresh = mcp.call("lire_decision", doc_id=ID_DECISION)
+        later(31)
+        monkeypatch.setenv("LEX360_CALL_TIMEOUT", "10")
+        lexis.fail("/records/", HANG)
+        head, _, text = mcp.call("lire_decision", doc_id=ID_DECISION).partition("\n\n")
+        assert text == fresh
+        late, stale = head.split("\n")
+        assert "délai total de l'appel atteint (10 s)" in late and "version en cache du " in stale
+
     def test_no_note_on_an_error(self, mcp, lexis, later):
         """Une partie vient d'une copie périmée, l'autre manque : l'erreur suffit."""
         mcp.call("doctrine_liee", id=ID_1240)

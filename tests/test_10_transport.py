@@ -27,7 +27,7 @@ from lex360.exceptions import (
     technical_details,
 )
 from lex360.server.errors import handle_error
-from lex360.transport import attempts, curl, policies
+from lex360.transport import attempts, curl, deadline, policies
 from lex360.transport.certificates import CA_BUNDLE_ENV_VARS, ca_bundle
 from lex360.transport.curl import IMPERSONATE, CurlCffiTransport
 from lex360.transport.policies import max_attempts, policy_for, timeout_scale
@@ -382,6 +382,18 @@ class TestPolicies:
             assert timeout_scale() == 1.0
         monkeypatch.setenv("LEX360_MAX_ATTEMPTS", "99")
         assert max_attempts() == 6
+
+    @pytest.mark.parametrize("value, scale, seconds", [
+        ("", "1", 45), ("", "2", 90),  # les délais de chaque requête s'allongent, leur total aussi
+        ("30", "2", 30), ("abc", "1", 45), ("1", "1", 10), ("99999", "1", 3600),
+    ])
+    def test_call_timeout(self, monkeypatch, value, scale, seconds):
+        monkeypatch.setenv("LEX360_CALL_TIMEOUT", value)
+        monkeypatch.setenv("LEX360_TIMEOUT_SCALE", scale)
+        assert deadline.call_timeout() == seconds
+
+    def test_no_call_limit_outside_a_tool(self):
+        assert deadline.remaining() == float("inf")
 
 
 class TestCertificates:

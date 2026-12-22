@@ -495,14 +495,14 @@ GET /api/document/metadata/{docId}
 |-------|------|-------------|
 | `q` | string | Terme de recherche. Supporte les opérateurs booléens : `ET`, `OU`, `SAUF`, `PROX1[a b]`, `PROX2[a b]`. Préfixes de champ : `(a) :titre` (recherche dans les titres), `(a) :texte` (recherche dans le texte). Expressions exactes entre guillemets. |
 | `project` | string | Toujours `"all"` |
-| `highlight` | boolean | Active le surlignage des termes trouvés dans les résultats |
+| `highlight` | boolean | Ajoute aux résultats les extraits surlignés (`highlights`) ; sans effet sur les résultats eux-mêmes |
 | `offset` | number | Décalage pour la pagination (0-based) |
 | `size` | number | Nombre de résultats par page (défaut : 10) |
 | `from` | string | Timestamp de début de la plage de dates (en ms, `"0"` = pas de limite) |
 | `to` | string | Timestamp de fin de la plage de dates (en ms) |
 | `filters` | array | Filtres actifs (voir structure ci-dessous) |
 | `sorts` | array | Tri : `{ "field": "SCORE" \| "DOCUMENT_DATE", "order": "DESC" \| "ASC" }` |
-| `aggregations` | array | Facettes à calculer (voir liste complète) |
+| `aggregations` | array | Facettes à calculer (voir liste complète) ; jamais renvoyées par `/search`, seulement par `/aggregate` |
 | `relevanceProfile` | string\|null | Profil de pertinence. `null` pour la recherche générale, `"legal-cases"` pour la jurisprudence filtrée |
 | `combining` | any\|null | Combinaison de versions (texte intégral / analyse JurisData) |
 | `fields` | array\|null | Champs spécifiques à retourner. `null` = tous. Ex. : `["DOCUMENT_ID", "DOCUMENT_ALL_JP", "DOCUMENT_TITLE", "DOCUMENT_TYPE"]` |
@@ -518,6 +518,18 @@ GET /api/document/metadata/{docId}
 | `typeDoc` | Voir tableau ci-dessous |
 | `typeDoc` (sous-types JP) | `JURISPRUDENCE_COURCASSATION`, `JURISPRUDENCE_COUAPPEL`, etc. |
 | `legiFiltre` | ID d’un article de code (ex. : `"LG_SLD-LEGIARTI000006419280_0WJN"`) — filtre la JP citant cet article |
+
+> **Agrégations et surlignage : inutiles dans `/search`** (comparaison en direct, 2026-12-22). Le corps ci-dessus est celui du site ; Lex360 envoie `"aggregations": []` et `"highlight": false`. Mesuré sur 11 recherches (tous types, doctrine, revues, jurisprudence, codes, législation ; tri par pertinence ou date ; pages 1 à 3), 2 fois chacune et par variante :
+>
+> | Variante | Durée p50 | Durée moyenne | Taille moyenne |
+> |---|---|---|---|
+> | 18 agrégations, surlignage | 145 ms | 364 ms (max 3,7 s) | 208 Ko |
+> | sans agrégation, surlignage | 145 ms | 208 ms (max 1,0 s) | 209 Ko |
+> | ni l’un ni l’autre | 104 ms | 136 ms (max 0,3 s) | 198 Ko |
+>
+> - Les agrégations ne changent ni les clés de la réponse, ni `total`, ni les résultats : elles ne sont jamais renvoyées. L’écart de durée moyenne tient surtout à une recherche jamais faite auparavant, il est donc indicatif.
+> - `highlight` ne fait qu’ajouter `highlights` à chaque résultat (`document.text`, parfois `document.tcComment`), soit 5 % de la réponse et environ 40 ms. `source` est identique pour un même document.
+> - **L’ordre des résultats presque à égalité varie d’une requête à l’autre**, options ou non : `score` diffère de quelques millièmes à quelques dixièmes (sans doute selon le serveur qui répond), et avec le tri par date les documents du même jour s’échangent. Une liste peut donc différer légèrement entre deux appels identiques, et une page suivante répéter ou omettre un document. Cas le plus instable (jurisprudence, page 3, 10 requêtes par variante) : 9,07 documents communs sur 10 entre deux requêtes identiques avec options, 9,09 sans, 9,12 entre les deux variantes ; les mêmes 12 documents en tout.
 
 > **Attention — mapping typeDoc filtre ↔ type affiché** (testé le 2026-03-20) :
 >

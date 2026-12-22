@@ -270,6 +270,18 @@ class LexisHangError(NetworkError):
         super().__init__(cause)
 
 
+class CallTimeoutError(NetworkError):
+    """Durée totale d'un appel d'outil épuisée (transport.deadline) : une panne de Lexis comme les
+    autres (copie en cache, réponse partielle, repli), mais aucune requête ne la suivra."""
+
+    def __init__(self, seconds: float):
+        super().__init__(
+            f"Délai total de l'appel dépassé ({seconds:.0f} s, nouvelles tentatives et attente des autres appels "
+            "comprises) : Lexis 360 répond trop lentement ou ignore des requêtes. Réessayez dans quelques instants, "
+            "avec moins d'appels en même temps."
+        )
+
+
 class FingerprintBlockedError(TransportError):
     """Lexis a bloqué le client (403 HTML : empreinte TLS/navigateur non reconnue)."""
 

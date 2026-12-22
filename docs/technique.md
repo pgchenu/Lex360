@@ -283,11 +283,14 @@ Ruff vérifie E, W, F, B, I, UP, SIM et RUF ; sont écartées, avec leur raison 
 
 ### Intégration continue
 
-`.github/workflows/tests.yml` :
+`.github/workflows/tests.yml` (sur `main`, les pull requests, et avant chaque publication) :
 
 - **`pytest`** : matrice `ubuntu-latest`, `macos-latest`, `windows-latest` × Python 3.11 (minimum du projet) et 3.14, plus 3.13 sous Ubuntu, `fail-fast: false`, `uv run --locked` (un `uv.lock` périmé fait échouer le job). Sans jeton ni corpus : tests hors réseau seulement. `LEX360_TEST_TIME_SLACK=3` multiplie les bornes hautes des assertions de chronométrage (runners partagés) ; les bornes basses gardent 20 ms de tolérance pour l’horloge monotone de Windows (pas de ~15,6 ms en Python 3.11). `PYTHONUTF8` n’est volontairement pas défini : sous Windows, un fichier ouvert sans `encoding="utf-8"` doit échouer en CI avant d’échouer chez un utilisateur.
-- **`lint`** : ruff et mypy (versions épinglées ci-dessus), puis `uvx uv@0.9.7 lock --check` (le uv embarqué par Claude Desktop doit lire le verrou).
-- **`manifest`** : `mcpb validate manifest.json` (version épinglée, comme `release.yml`).
+- **`lint`** : `scripts/pin_deps.py` (épingles de `pyproject.toml` conformes au verrou), ruff et mypy (versions épinglées ci-dessus), puis `uvx uv@0.9.7 lock --check` (le uv embarqué par Claude Desktop doit lire le verrou).
+- **`manifest`** : `mcpb validate manifest.json` (version épinglée, comme `release.yml`), construction du bundle et contrôle de son contenu (`scripts/check_bundle.py`).
+- **`all-checks`** : réussit si tous les autres jobs ont réussi ; c’est le seul contrôle à exiger dans la protection de `main`.
+
+Les actions GitHub sont épinglées par le SHA complet du commit (version en commentaire), `uv` à une version exacte (`UV_VERSION`), et aucun job n’a plus que la lecture du dépôt, sauf la publication (`release.yml`).
 
 Portabilité des tests : chemins construits avec `pathlib` et comparés avec le séparateur du système, contrôles de droits POSIX (0600/0700) ignorés sous Windows seulement, fichiers lus et écrits en UTF-8, `.gitattributes` qui garde les fins de ligne LF à l’extraction (fixtures rejouées identiques), `O_BINARY` pour les fichiers ouverts par `os.open` (sinon le CRT de Windows doublerait les `\r`).
 
@@ -474,7 +477,24 @@ Les utilisateurs de Claude Desktop n’ont pas accès à la ligne de commande : 
 
 ## Politique de dépendances
 
-`uv.lock` est versionné : les installations sont reproductibles. Pas de mise à jour automatique : les tests d’intégration exigent un jeton valide, donc une mise à jour se vérifie à la main. Tous les un ou deux mois : `uv lock --upgrade --exclude-newer <date d’il y a 7 jours>` (écarte les versions trop récentes, garde-fou contre les paquets compromis), puis la suite complète avec un jeton (`uv run pytest`), puis commit. Les alertes de sécurité GitHub restent actives. `mcp` est borné à `<2` (la 2.x renomme `FastMCP`) ; la migration est à faire séparément. Les minimums de `pyproject.toml` sont ceux que la suite hors réseau valide (vérifié le 2026-12-16) : `curl_cffi>=0.17,<0.18` (première version avec `chrome152`, empreinte à revalider avec un jeton avant de lever la borne), `mcp>=1.17` (en dessous, `test_13` échoue : ping et annulation pendant un appel lent), `anyio>=4.5` et `pydantic>=2.11` (exigés par `mcp`). Empreinte et certificats revérifiés en direct le 2026-12-16 avec la version verrouillée (curl_cffi 0.17.0, `chrome152`, bundle certifi passé explicitement) : les 22 tests d’intégration passent, sans 403 d’empreinte ni curl 60 ; toute autre version de curl_cffi est à revalider de même avant de lever la borne. Le backend de build est borné (`hatchling>=1.27,<2`) : Claude Desktop construit le paquet à chaque installation. `uv.lock` se régénère normalement avec `uv lock` (format `revision = 5` avec un `uv` récent) : tous les `uv` de 0.4.30 à 0.13.x lisent indifféremment les révisions 3 et 5 et ne réécrivent pas le fichier en `--frozen` (testé le 2026-12-16), y compris le uv 0.9.7 embarqué par Claude Desktop. L’ancienne règle (garder la révision 3 et ajouter les dépendances à la main) est abandonnée ; vérifier seulement, avant une publication, que `uvx uv@0.9.7 lock --check` passe.
+Lex360 est une application, pas une bibliothèque : **tous les modes d’installation reçoivent les mêmes versions exactes**. `uv.lock` est versionné, mais seuls l’extension `.mcpb` et `uv sync` / `uv run` depuis un clone le lisent (et vérifient les empreintes des fichiers) ; `uvx`, `uv tool install` et `pip` ne lisent que les métadonnées du paquet. Toute la fermeture des dépendances d’exécution, indirectes comprises, est donc épinglée en `==` dans `[project] dependencies`, aux versions du verrou (`[tool.uv] constraint-dependencies` ne conviendrait pas : `uvx` l’ignore). Contreparties assumées : `pip install` dans un environnement partagé peut entrer en conflit avec d’autres paquets, et un correctif de sécurité d’une dépendance n’arrive qu’avec une mise à jour de Lex360. Une version de Python plus récente que les roues verrouillées (3.11 à 3.15 aujourd’hui) peut exiger une montée de versions.
+
+Les dépendances directes et leurs plages sont dans `[tool.lex360] direct-dependencies` ; le bloc `[project] dependencies` en est généré et ne se modifie pas à la main :
+
+```bash
+python3 scripts/pin_deps.py                    # vérifie épingles et verrou (lancé par la CI)
+python3 scripts/pin_deps.py write              # après avoir modifié [tool.lex360] : aucune montée de version
+python3 scripts/pin_deps.py write --upgrade --exclude-newer <date d’il y a 7 jours>
+python3 scripts/pin_deps.py write --upgrade-package <nom> --exclude-newer <date>   # alerte de sécurité
+```
+
+Un `uv lock --upgrade` seul ne monte rien : les épingles l’en empêchent. Pas de mise à jour automatique : les tests d’intégration exigent un jeton valide, donc une mise à jour se vérifie à la main. Tous les un ou deux mois : la montée de versions ci-dessus (`--exclude-newer` écarte les versions trop récentes, garde-fou contre les paquets compromis), puis la suite complète avec un jeton (`uv run pytest`), puis commit. Les alertes de sécurité GitHub restent actives.
+
+**curl_cffi** est fixé à `0.17.0` (première version avec `chrome152`) et la montée de versions ne le touche pas : pour en changer, modifier `[tool.lex360]`, lancer `pin_deps.py write` puis les tests d’intégration. Empreinte et certificats revérifiés en direct le 2026-12-16 avec curl_cffi 0.17.0 (`chrome152`, bundle certifi passé explicitement) : les 22 tests d’intégration passent, sans 403 d’empreinte ni curl 60. `mcp` est borné à `<2` (la 2.x renomme `FastMCP`) ; la migration est à faire séparément. Les minimums de `[tool.lex360]` sont ceux que la suite hors réseau valide (vérifié le 2026-12-16) : `mcp>=1.17` (en dessous, `test_13` échoue : ping et annulation pendant un appel lent), `anyio>=4.5` et `pydantic>=2.11` (exigés par `mcp`).
+
+Le paquet est construit à chaque installation, et `uv.lock` ne couvre pas cette étape : le backend et ses dépendances sont épinglés dans `[build-system] requires`, à monter à la main en même temps que le reste.
+
+`uv.lock` se régénère avec un `uv` récent (format `revision = 5`) : tous les `uv` de 0.4.30 à 0.13.x lisent indifféremment les révisions 3 et 5 et ne réécrivent pas le fichier en `--frozen` (testé le 2026-12-16), y compris le uv 0.9.7 embarqué par Claude Desktop. Vérifier seulement, avant une publication, que `uvx uv@0.9.7 lock --check` passe.
 
 ## Publier une version
 
@@ -488,16 +508,16 @@ git tag vX.Y.Z
 git push --follow-tags                            # seulement quand vous décidez de publier : le tag déclenche release.yml
 ```
 
-Avant de taguer, vérifier que le dernier run de `tests.yml` sur `main` est vert sur les trois systèmes (la CI multi-OS n’est pas rejouée par `release.yml`, qui ne teste que sous Ubuntu). Si la CI ou le verrou changent (nouvelle version de ruff, mypy ou mcpb, `uv lock --upgrade`), mettre à jour les versions épinglées dans `tests.yml` et `release.yml` ensemble, et relancer `uvx uv@0.9.7 lock --check`.
+`release.yml` rejoue tout `tests.yml` sur le commit du tag et ne publie que si tout passe. Les versions de `mcpb` et de `uv` figurent dans `tests.yml` (`release.yml` reprend celle de `mcpb`) : les mettre à jour ensemble. Après une montée de versions, relancer `uvx uv@0.9.7 lock --check`.
 
 Claude Desktop installe l’extension avec le `uv` du `PATH` s’il y en a un, sinon avec le uv 0.9.7 qu’il embarque (toujours lui sous Windows), et toujours en `--frozen` : `uv.lock` doit être à jour et complet. Les `uv` de 0.4.30 à 0.13.x lisent les révisions 3 et 5 du verrou (testé le 2026-12-16) : aucun format à préserver.
 
 Le push du tag déclenche le workflow `.github/workflows/release.yml`, qui :
 
 1. vérifie que le tag correspond à la version de `pyproject.toml` et de `manifest.json`&#8239;;
-2. vérifie que `uv.lock` est à jour et lance les tests (sans jeton : les tests live sont ignorés)&#8239;;
-3. valide le manifeste et construit `lex360-X.Y.Z.mcpb` avec `@anthropic-ai/mcpb` (version épinglée dans le workflow)&#8239;;
-4. contrôle le contenu du bundle (ni tests, ni scripts, ni fichier de jeton&#8239;; présence de `manifest.json`, `pyproject.toml`, `uv.lock`, `lex360/data/codes.json`)&#8239;;
+2. rejoue tout `tests.yml` sur ce commit (trois systèmes, épingles et verrou, ruff, mypy, manifeste, bundle&#8239;; sans jeton : les tests live sont ignorés)&#8239;;
+3. valide le manifeste et construit `lex360-X.Y.Z.mcpb` avec `@anthropic-ai/mcpb` (version épinglée), dans un job sans droit d’écriture ni secret, puisqu’il exécute du code tiers (`npx`)&#8239;;
+4. dans un job distinct, contrôle le bundle par liste blanche (`scripts/check_bundle.py`) : exactement les fichiers suivis par git parmi ceux cités ci-dessous, identiques à ceux du tag&#8239;;
 5. crée la release GitHub avec le `.mcpb`, son empreinte `.sha256` et des notes générées à partir des commits.
 
 Pour refaire une release existante : onglet *Actions* → *release* → *Run workflow*, avec le tag (les fichiers sont remplacés). Les tags avec tiret (`v0.5.0-rc1`) seraient publiés en préversion, mais `bump_version.py` n’accepte pour l’instant que `X.Y.Z`. Pour tester le bundle avant de taguer, depuis une copie propre (`git archive HEAD | tar -x -C <dossier>`, pour ne pas embarquer de fichier local non suivi) : `npx -y @anthropic-ai/mcpb@2.1.2 validate manifest.json` puis `npx -y @anthropic-ai/mcpb@2.1.2 pack . lex360-X.Y.Z.mcpb`.

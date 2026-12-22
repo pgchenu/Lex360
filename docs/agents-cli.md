@@ -54,7 +54,7 @@ Rien à cloner, rien d’autre à installer&nbsp;: `uvx` récupère Lex360 sur G
 
 ## Mises à jour
 
-**Rien à faire&nbsp;:** à chaque lancement, `uvx` vérifie si Lex360 a changé sur GitHub et, si c’est le cas, récupère la nouvelle version (ce lancement-là prend quelques secondes de plus). Relancer le client suffit donc à passer à la dernière version.
+**Rien à faire&nbsp;:** à chaque lancement, `uvx` vérifie si Lex360 a changé sur GitHub et, si c’est le cas, récupère la nouvelle version (ce lancement-là prend quelques secondes de plus). Relancer le client suffit donc à passer à la dernière version. Les bibliothèques dont Lex360 dépend (`curl_cffi`, `mcp`…) sont installées aux versions exactes fixées par Lex360, et ne changent qu’avec lui (voir [Versions des dépendances](../README.md#versions-des-dépendances)).
 
 Lex360 signale aussi les nouvelles versions publiées, à la fin d’une réponse («&nbsp;Une nouvelle version de Lex360 est disponible…&nbsp;»). L’avis parle du fichier `.mcpb` de Claude Desktop&nbsp;: avec un agent en ligne de commande, ignorez cette partie et relancez simplement votre client.
 

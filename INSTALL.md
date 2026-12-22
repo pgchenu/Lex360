@@ -15,7 +15,7 @@ Quelques mots employés dans ce guide&nbsp;:
 - [Claude Desktop](https://claude.ai/download) installé
 - Un abonnement [Lexis 360 Intelligence](https://www.lexis360intelligence.fr/) actif
 
-Rien d’autre à installer&nbsp;: ni Python, ni `uv`. Claude Desktop embarque son propre environnement d’exécution pour les extensions.
+Rien d’autre à installer&nbsp;: ni Python, ni `uv`. Claude Desktop embarque son propre environnement d’exécution pour les extensions. À l’installation, il télécharge les bibliothèques dont Lex360 a besoin, aux versions exactes fixées par cette version de l’extension (une connexion à Internet est nécessaire)&#8239;; voir [Versions des dépendances](README.md#versions-des-dépendances).
 
 ## Étape 1. Télécharger le fichier `.mcpb`
 

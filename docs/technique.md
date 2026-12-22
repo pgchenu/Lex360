@@ -361,7 +361,7 @@ uv run pytest
 Trois familles de tests :
 
 - **hors réseau** (la grande majorité) : réponses de Lexis rejouées (`tests/fixtures/`, transport simulé), aucun fichier écrit dans le vrai `~/.lex360` (fixtures de session de `tests/conftest.py`) ;
-- **intégration** (marqueur `integration`, 28 tests) : vrai service, jeton requis, voir [Lancer les tests live sans risque](#lancer-les-tests-live-sans-risque) ;
+- **intégration** (marqueur `integration`, 32 tests) : vrai service, jeton requis, voir [Lancer les tests live sans risque](#lancer-les-tests-live-sans-risque) ;
 - **corpus** (marqueur `corpus`) : conversion HTML sur de vrais documents gardés hors du dépôt, voir [Corpus local de conversion](#corpus-local-de-conversion).
 
 Deux niveaux, visibles au numéro du fichier :

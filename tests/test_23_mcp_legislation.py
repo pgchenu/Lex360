@@ -152,6 +152,14 @@ class TestLireArticle:
         assert f"## Code de procédure civile, art. 700 — `{ID_700}`" in mcp.call(
             "lire_texte_legal", code="CPC", article="700", date="2023-01-01")
 
+    def test_only_the_last_version_is_listed_as_in_force(self, mcp, lexis):
+        """Une version intermédiaire sans date de fin n'est pas dite « en vigueur »."""
+        lexis.metadata[ID_700_V2]["legislation"]["dateFinValidite"] = None
+        out = mcp.call("lire_texte_legal", code="CPC", article="700", date="2005-01-01")
+        assert f"- 1992-01-01 → fin inconnue `{ID_700_V2}` ← lue" in out
+        assert f"- 2022-02-27 → en vigueur `{ID_700}`" in out
+        assert out.count("→ en vigueur") == 1
+
     def test_version_found_in_the_link_graph(self, mcp, lexis):
         """Article peu cité : la version qui manque aux ids consécutifs vient de /links."""
         found = "LG_SLD-LEGIARTI000028422083_0WJN"

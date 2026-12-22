@@ -121,7 +121,7 @@ def format_versions(vl: VersionLookup, read_id: str | None = None) -> str:
     for v in vl.versions:
         if prev is not None and prev.fin_ms and v.debut_ms and prev.fin_ms < v.debut_ms:
             lines.append(f"- ⚠ {ms_date(prev.fin_ms)} → {ms_date(v.debut_ms)} : version(s) NON récupérable(s) via Lexis")
-        fin = ms_date(v.fin_ms) or "en vigueur"
+        fin = ms_date(v.fin_ms) or ("en vigueur" if v is vl.versions[-1] else "fin inconnue")
         mark = " ← lue" if v.id == read_id else ""
         lines.append(f"- {ms_date(v.debut_ms) or '?'} → {fin} `{v.id}`{mark}")
         prev = v

@@ -29,7 +29,7 @@ from lex360.exceptions import (
 )
 from lex360.server import session
 from lex360.server.tools.documents import lire_decision
-from lex360.transport_curl import CurlCffiTransport
+from lex360.transport import CurlCffiTransport
 from tests.conftest import _b64, sse_stream
 
 DAY = 86400
@@ -117,7 +117,6 @@ class TestKinds:
         ("GET", META_DEC, "decision"),
         ("GET", DOCTRINE, "doctrine"),
         ("GET", "/api/document/records/PS_KPRE-1234", "doctrine"),
-        ("GET", "/api/navigation/encyclos/fascicule/EN_KEJC-238100_0KR8", "doctrine"),
         ("GET", "/api/navigation/generate-toc/EN_KEJC-238100_0KR8", "doctrine"),
         ("GET", CODE_ART, "legis"),
         ("GET", "/api/document/records/XX_INCONNU", "legis"),

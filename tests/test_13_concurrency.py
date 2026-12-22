@@ -17,7 +17,7 @@ from lex360.legis import fetch
 from lex360.mcp_server import mcp
 from lex360.server import session, tooling
 from lex360.server.tooling import MAX_CONCURRENT_CALLS
-from lex360.transport_curl import CurlCffiTransport
+from lex360.transport import CurlCffiTransport
 from tests.conftest import TIME_SLACK, make_jwt, sse_stream, stub_client
 
 TOOLS = mcp._tool_manager._tools

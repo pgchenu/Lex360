@@ -14,7 +14,7 @@ from lex360.models import (
     SearchResponse,
     TimelineEntry,
 )
-from lex360.transport_curl import CurlCffiTransport
+from lex360.transport import CurlCffiTransport
 
 logger = logging.getLogger(__name__)
 

@@ -22,7 +22,7 @@ from lex360.auth import (
 )
 from lex360.client import Lex360Client
 from lex360.exceptions import MalformedTokenError
-from lex360.transport_curl import CurlCffiTransport
+from lex360.transport import CurlCffiTransport
 
 # DocIds de test connus
 DOC_ID_FASCICULE = "EN_KEJC-238100_0KR8"  # Fasc. 212 Alsace-Moselle
@@ -260,10 +260,10 @@ class _NoNetworkCurl:
 def _no_diagnostic_network():
     """Le test de connexion de `diagnostic` ne contacte jamais Lexis pendant les tests ;
     les tests du diagnostic remplacent eux-mêmes `_curl_factory`."""
-    from lex360 import diagnostic
+    from lex360.diagnostic import connection_test
 
     mp = pytest.MonkeyPatch()
-    mp.setattr(diagnostic, "_curl_factory", _NoNetworkCurl)
+    mp.setattr(connection_test, "_curl_factory", _NoNetworkCurl)
     yield
     mp.undo()
 

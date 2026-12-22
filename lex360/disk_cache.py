@@ -47,12 +47,11 @@ from pathlib import Path
 from typing import Any
 
 from lex360.private_files import restrict, secure_dir
-from lex360.update_check import env_flag
+from lex360.settings import USER_DIR, env_flag, env_float
 
 logger = logging.getLogger(__name__)
 
-# Même répertoire que le jeton et le journal des requêtes (voir lex360/auth.py).
-CACHE_PATH = Path.home() / ".lex360" / "cache.sqlite3"
+CACHE_PATH = USER_DIR / "cache.sqlite3"
 ENV_DISABLE = "LEX360_NO_CACHE"
 ENV_MAX_MB = "LEX360_CACHE_MAX_MB"
 DEFAULT_MAX_MB = 100.0
@@ -103,11 +102,7 @@ def disabled() -> bool:
 
 def max_bytes() -> int:
     """Plafond du cache en octets (LEX360_CACHE_MAX_MB, 1 à 10 000 Mo, défaut 100)."""
-    try:
-        mb = float(os.environ.get(ENV_MAX_MB, "") or DEFAULT_MAX_MB)
-    except ValueError:
-        mb = DEFAULT_MAX_MB
-    return int(min(10000.0, max(1.0, mb)) * 1024 * 1024)
+    return int(env_float(ENV_MAX_MB, DEFAULT_MAX_MB, 1.0, 10000.0) * 1024 * 1024)
 
 
 # ── classification et clé ──
@@ -145,8 +140,7 @@ def kind_for(method: str, path: str) -> str | None:
         return "legis"
     if m == "GET":
         for prefix in ("/api/document/records/", "/api/document/metadata/",
-                       "/api/navigation/generate-toc/", "/api/navigation/jurisprudence/toc/",
-                       "/api/navigation/encyclos/fascicule/"):
+                       "/api/navigation/generate-toc/"):
             if p.startswith(prefix):
                 rest = p[len(prefix):]
                 if "/" in rest or not rest:

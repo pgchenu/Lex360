@@ -23,7 +23,8 @@ from lex360.mcp_server import mcp
 from lex360.server import errors, session
 from lex360.server.errors import handle_error
 from lex360.server.guide import build_guide
-from lex360.transport_curl import CurlCffiTransport, check_status
+from lex360.transport import CurlCffiTransport
+from lex360.transport.responses import check_status
 from tests.conftest import make_jwt
 
 

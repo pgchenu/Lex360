@@ -29,16 +29,16 @@ import math
 import os
 import sys
 import threading
+from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 
 from lex360.private_files import O_BINARY, restrict, secure_dir, write_private
-from lex360.update_check import env_flag
+from lex360.settings import USER_DIR, env_flag
 
 logger = logging.getLogger(__name__)
 
-# Même répertoire que le jeton et le cache de mise à jour (voir lex360/auth.py).
-LOG_PATH = Path.home() / ".lex360" / "requests.jsonl"
+LOG_PATH = USER_DIR / "requests.jsonl"
 ENV_DISABLE = "LEX360_NO_REQUEST_LOG"
 
 MAX_ENTRIES = 500  # plafond d'entrées conservées
@@ -149,35 +149,39 @@ def _percentile(sorted_values: list[float], p: float) -> float:
     return sorted_values[min(rank, len(sorted_values)) - 1]
 
 
+def _failure_key(entry: dict) -> str:
+    """« no_byte », « curl_7 », « http_5xx (503) »…"""
+    outcome = str(entry.get("outcome", ""))
+    if outcome.startswith("http_") and entry.get("status") is not None:
+        return f"{outcome} ({entry['status']})"
+    return outcome or "erreur"
+
+
+def _policy_summary(group: list[dict]) -> dict:
+    """Agrégats des requêtes d'une même politique (au moins une)."""
+    n = len(group)
+    durations = sorted(float(e.get("duration", 0)) for e in group)
+    failures = Counter(_failure_key(e) for e in group if e.get("outcome") != "ok")
+    n_ok = n - failures.total()
+    n_retry = sum(1 for e in group if int(e.get("attempts", 1)) > 1)
+    return {
+        "count": n,
+        "ok": n_ok,
+        "success_rate": n_ok / n,
+        "p50": round(_percentile(durations, 50), 2),
+        "p95": round(_percentile(durations, 95), 2),
+        "max": round(durations[-1], 2),
+        "retry_share": n_retry / n,
+        "failures": dict(failures),
+    }
+
+
 def summarize(entries: list[dict]) -> dict:
     """Agrégats de diagnostic (hors ligne) : par politique, durées, reprises, échecs."""
     by_policy: dict[str, list[dict]] = {}
     for e in entries:
         by_policy.setdefault(str(e.get("policy", "?")), []).append(e)
-    policies = {}
-    for name, group in sorted(by_policy.items()):
-        durations = sorted(float(e.get("duration", 0)) for e in group)
-        n = len(group)
-        n_ok = sum(1 for e in group if e.get("outcome") == "ok")
-        n_retry = sum(1 for e in group if int(e.get("attempts", 1)) > 1)
-        failures: dict[str, int] = {}
-        for e in group:
-            outcome = str(e.get("outcome", ""))
-            if outcome != "ok":
-                key = outcome if outcome.startswith("http_") else outcome or "erreur"
-                if outcome.startswith("http_") and e.get("status") is not None:
-                    key = f"{outcome} ({e['status']})"
-                failures[key] = failures.get(key, 0) + 1
-        policies[name] = {
-            "count": n,
-            "ok": n_ok,
-            "success_rate": n_ok / n if n else 0.0,
-            "p50": round(_percentile(durations, 50), 2),
-            "p95": round(_percentile(durations, 95), 2),
-            "max": round(durations[-1], 2) if durations else 0.0,
-            "retry_share": n_retry / n if n else 0.0,
-            "failures": failures,
-        }
+    policies = {name: _policy_summary(group) for name, group in sorted(by_policy.items())}
     timestamps = sorted(str(e.get("ts", "")) for e in entries if e.get("ts"))
     return {
         "count": len(entries),
